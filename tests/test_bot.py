@@ -571,6 +571,7 @@ def test_painel(monkeypatch):
     # menu lateral + atalhos + PWA (sem fila longa de abas)
     assert 'id="nav-toggle"' in r.text and "Menu" in r.text
     assert 'class="nav-atalhos"' in r.text
+    assert 'class="nav-drawer"' in r.text
     assert "nav-grupo" in r.text and "Dia a dia" in r.text
     assert 'rel="manifest"' in r.text and "/sw.js" in r.text
     assert c.get("/static/manifest.webmanifest").status_code == 200

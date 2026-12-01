@@ -110,26 +110,27 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .nav-toggle:hover{background:var(--navy-mid)}
 .nav-toggle .bars{display:inline-grid;gap:4px}
 .nav-toggle .bars i{display:block;width:16px;height:2px;background:#fff;border-radius:2px}
-.nav{display:none;flex-direction:column;gap:4px}
-.nav .nav-grupo{display:block;margin:12px 4px 6px;font-size:10px;font-weight:700;
+/* drawer fora do nav-bar: fixed no viewport (não herda sticky/filter) */
+.nav-backdrop{display:none;position:fixed;inset:0;z-index:1000;border:0;padding:0;
+  border-radius:0;background:rgba(7,21,54,.45);cursor:pointer}
+.nav-drawer{display:none;position:fixed;z-index:1001;top:0;right:0;bottom:0;
+  width:min(90vw,340px);margin:0;padding:calc(18px + env(safe-area-inset-top,0px)) 14px
+    calc(20px + env(safe-area-inset-bottom,0px));
+  overflow-y:auto;overscroll-behavior:contain;background:var(--white);
+  border-left:1px solid var(--line);box-shadow:-16px 0 40px #0b1f4a33;
+  flex-direction:column;gap:4px}
+.nav-drawer .nav-grupo{display:block;margin:12px 4px 6px;font-size:10px;font-weight:700;
   letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
-.nav .nav-grupo:first-child{margin-top:0}
-.nav a,.nav-item{display:flex;align-items:center;gap:8px;padding:14px 16px;min-height:48px;
+.nav-drawer .nav-grupo:first-child{margin-top:4px}
+.nav-drawer a{display:flex;align-items:center;gap:8px;padding:14px 16px;min-height:48px;
   border-radius:12px;color:var(--ink);font-size:15px;font-weight:600;
   background:transparent;border:1px solid transparent;-webkit-tap-highlight-color:transparent}
-.nav a:hover,.nav-item:hover{background:#e4e8ef}
-.nav a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
-.nav a.sair{margin-top:10px;border-color:var(--line);justify-content:center;color:var(--muted)}
-.nav-backdrop{display:none}
+.nav-drawer a:hover{background:#e4e8ef}
+.nav-drawer a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.nav-drawer a.sair{margin-top:10px;border-color:var(--line);justify-content:center;color:var(--muted)}
 body.nav-aberta{overflow:hidden;touch-action:none}
-body.nav-aberta .nav-backdrop{display:block;position:fixed;inset:0;z-index:50;
-  background:rgba(7,21,54,.42);border:0;padding:0;border-radius:0}
-body.nav-aberta .nav{
-  display:flex;position:fixed;z-index:60;top:0;right:0;bottom:0;width:min(90vw,340px);
-  margin:0;padding:calc(18px + env(safe-area-inset-top,0px)) 14px
-    calc(20px + env(safe-area-inset-bottom,0px));
-  overflow-y:auto;background:var(--white);border-left:1px solid var(--line);
-  box-shadow:-16px 0 40px #0b1f4a22;animation:nav-in .22s ease-out}
+body.nav-aberta .nav-backdrop{display:block}
+body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .install-tip{display:none;margin:0 0 14px;padding:12px 14px;border-radius:12px;
   border:1px solid var(--line);background:var(--white);font-size:13px;line-height:1.45;color:var(--muted)}
 .install-tip[hidden]{display:none !important}
@@ -197,8 +198,7 @@ body.login-body{background:
   radial-gradient(800px 420px at 100% 0%,#16336e18 0%,transparent 50%),
   linear-gradient(180deg,#e7ecf5 0%,#eef1f5 40%,#e8ebf0 100%)}
 .nav-bar{position:sticky;top:0;z-index:40;padding:8px 0 10px;
-  background:linear-gradient(180deg,rgba(238,241,245,.96) 70%,rgba(238,241,245,0));
-  backdrop-filter:blur(8px)}
+  background:rgba(238,241,245,.97)}
 @media(max-width:760px){
   .brand-name span{display:none}
   .card,.panel{padding:14px}
@@ -206,8 +206,7 @@ body.login-body{background:
   .shell{padding:12px 12px calc(28px + env(safe-area-inset-bottom,0px))}
   .topline{margin-bottom:10px}
   input,select,textarea,button{font-size:16px}
-  .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line);
-    background:rgba(238,241,245,.92)}
+  .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
   .install-tip{display:block}
 }
 @keyframes nav-in{from{transform:translateX(12px);opacity:.6}to{transform:none;opacity:1}}
@@ -378,7 +377,7 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Menu do salão"
-    return f"""
+    barra = f"""
 <div class="nav-bar">
   <div class="nav-atalhos" aria-label="Atalhos">{"".join(atalhos)}</div>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false"
@@ -386,18 +385,20 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     Menu
   </button>
-  <nav class="nav" id="nav-principal" aria-label="{label}">
-    {"".join(menu)}
-  </nav>
-</div>
-<button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Fechar menu"></button>"""
+</div>"""
+    portal = f"""
+<button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Fechar menu" hidden></button>
+<nav class="nav-drawer" id="nav-principal" aria-label="{label}" hidden>
+  {"".join(menu)}
+</nav>"""
+    return barra, portal
 
 
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
            admin: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
-    nav = _montar_nav(admin=admin, caminho=caminho) if logado else ""
+    nav_barra, nav_portal = _montar_nav(admin=admin, caminho=caminho) if logado else ("", "")
     tip = ""
     if logado and not admin:
         tip = """<div class="install-tip" id="install-tip" hidden>
@@ -421,10 +422,21 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <script>
 (function(){
   var body=document.body, toggle=document.getElementById('nav-toggle'),
+      drawer=document.getElementById('nav-principal'),
       back=document.getElementById('nav-backdrop'), tip=document.getElementById('install-tip'),
       btn=document.getElementById('install-btn'), deferred=null;
-  function fechar(){body.classList.remove('nav-aberta'); if(toggle) toggle.setAttribute('aria-expanded','false');}
-  function abrir(){body.classList.add('nav-aberta'); if(toggle) toggle.setAttribute('aria-expanded','true');}
+  function fechar(){
+    body.classList.remove('nav-aberta');
+    if(toggle) toggle.setAttribute('aria-expanded','false');
+    if(drawer){ drawer.hidden=true; }
+    if(back){ back.hidden=true; }
+  }
+  function abrir(){
+    body.classList.add('nav-aberta');
+    if(toggle) toggle.setAttribute('aria-expanded','true');
+    if(drawer){ drawer.hidden=false; }
+    if(back){ back.hidden=false; }
+  }
   if(toggle){toggle.addEventListener('click',function(){
     if(body.classList.contains('nav-aberta')) fechar(); else abrir();
   });}
@@ -467,10 +479,11 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     </div>
     <div class="owner-chip" aria-label="Conta">{e(chip)}</div>
   </header>
-  {nav}
+  {nav_barra}
   {tip}
   <main>{corpo}</main>
 </div>
+{nav_portal}
 {script}
 </body></html>""")
 
