@@ -15,13 +15,16 @@ import os
 import secrets
 import sqlite3
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
@@ -33,8 +36,13 @@ from barbearia import google_calendar as gcal  # noqa: E402
 app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
 db.criar_tabelas()
 
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+if _STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
 COOKIE_SESSAO = "painel_sessao"
 SESSAO_DIAS = 7
+_caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
 
 
 class PrecisaLogin(Exception):
@@ -87,13 +95,47 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
   border:1px solid var(--line)}
-.nav{display:flex;gap:6px;overflow-x:auto;padding:0 2px 8px;margin:0 -2px 18px;
-  scrollbar-width:thin;-webkit-overflow-scrolling:touch}
-.nav a,.nav-item{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;
-  border-radius:999px;color:var(--muted);font-size:13px;font-weight:600;
-  background:transparent;border:1px solid transparent;white-space:nowrap}
-.nav a:hover,.nav-item:hover{background:#e4e8ef;color:var(--ink)}
-.nav a.sair{margin-left:auto;color:var(--muted);font-weight:500}
+.nav-bar{display:flex;align-items:center;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.nav-atalhos{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch}
+.nav-atalhos::-webkit-scrollbar{display:none}
+.nav-atalhos a{flex:0 0 auto;display:inline-flex;align-items:center;min-height:44px;
+  padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--white);
+  color:var(--muted);font-size:13px;font-weight:650;-webkit-tap-highlight-color:transparent}
+.nav-atalhos a:hover{background:#e4e8ef;color:var(--ink)}
+.nav-atalhos a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
+  background:var(--navy);color:#fff;font-weight:700;font-size:14px;margin-left:auto}
+.nav-toggle:hover{background:var(--navy-mid)}
+.nav-toggle .bars{display:inline-grid;gap:4px}
+.nav-toggle .bars i{display:block;width:16px;height:2px;background:#fff;border-radius:2px}
+/* drawer fora do nav-bar: fixed no viewport (não herda sticky/filter) */
+.nav-backdrop{display:none;position:fixed;inset:0;z-index:1000;border:0;padding:0;
+  border-radius:0;background:rgba(7,21,54,.45);cursor:pointer}
+.nav-drawer{display:none;position:fixed;z-index:1001;top:0;right:0;bottom:0;
+  width:min(90vw,340px);margin:0;padding:calc(18px + env(safe-area-inset-top,0px)) 14px
+    calc(20px + env(safe-area-inset-bottom,0px));
+  overflow-y:auto;overscroll-behavior:contain;background:var(--white);
+  border-left:1px solid var(--line);box-shadow:-16px 0 40px #0b1f4a33;
+  flex-direction:column;gap:4px}
+.nav-drawer .nav-grupo{display:block;margin:12px 4px 6px;font-size:10px;font-weight:700;
+  letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.nav-drawer .nav-grupo:first-child{margin-top:4px}
+.nav-drawer a{display:flex;align-items:center;gap:8px;padding:14px 16px;min-height:48px;
+  border-radius:12px;color:var(--ink);font-size:15px;font-weight:600;
+  background:transparent;border:1px solid transparent;-webkit-tap-highlight-color:transparent}
+.nav-drawer a:hover{background:#e4e8ef}
+.nav-drawer a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.nav-drawer a.sair{margin-top:10px;border-color:var(--line);justify-content:center;color:var(--muted)}
+body.nav-aberta{overflow:hidden;touch-action:none}
+body.nav-aberta .nav-backdrop{display:block}
+body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
+.install-tip{display:none;margin:0 0 14px;padding:12px 14px;border-radius:12px;
+  border:1px solid var(--line);background:var(--white);font-size:13px;line-height:1.45;color:var(--muted)}
+.install-tip[hidden]{display:none !important}
+.install-tip strong{color:var(--ink)}
+.install-tip button{margin-top:8px}
 .card,.panel{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
   padding:18px;margin-bottom:14px}
 .card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:14px;color:var(--ink)}
@@ -155,10 +197,21 @@ body.login-body{background:
   radial-gradient(1000px 520px at 15% -20%,#0b1f4a22 0%,transparent 55%),
   radial-gradient(800px 420px at 100% 0%,#16336e18 0%,transparent 50%),
   linear-gradient(180deg,#e7ecf5 0%,#eef1f5 40%,#e8ebf0 100%)}
+.nav-bar{position:sticky;top:0;z-index:40;padding:8px 0 10px;
+  background:rgba(238,241,245,.97)}
 @media(max-width:760px){
   .brand-name span{display:none}
   .card,.panel{padding:14px}
   td,th{padding:8px 6px;font-size:.9rem}
+  .shell{padding:12px 12px calc(28px + env(safe-area-inset-bottom,0px))}
+  .topline{margin-bottom:10px}
+  input,select,textarea,button{font-size:16px}
+  .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .install-tip{display:block}
+}
+@keyframes nav-in{from{transform:translateX(12px);opacity:.6}to{transform:none;opacity:1}}
+@supports(padding:max(0px)){
+  body{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 }
 """
 
@@ -234,6 +287,27 @@ async def autenticar_admin(request: Request) -> dict[str, Any]:
     return user
 
 
+@app.middleware("http")
+async def _guardar_caminho(request: Request, call_next):
+    token = _caminho_req.set(request.url.path)
+    try:
+        return await call_next(request)
+    finally:
+        _caminho_req.reset(token)
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    caminho = _STATIC_DIR / "sw.js"
+    if not caminho.is_file():
+        raise HTTPException(404, "Service worker não encontrado.")
+    return FileResponse(
+        caminho,
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
 @app.exception_handler(PrecisaLogin)
 def precisa_login(request: Request, _exc: PrecisaLogin):
     nxt = request.url.path
@@ -252,25 +326,87 @@ def erro_agenda(_request, exc: agenda.ErroAgenda):
     return pagina("Erro", f"<div class=card><p>⚠️ {e(str(exc))}</p><a href=/>Voltar</a></div>")
 
 
+def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> str:
+    classes = []
+    if sair:
+        classes.append("sair")
+    ativo = caminho == href or (href != "/" and caminho.startswith(href + "/"))
+    if ativo:
+        classes.append("ativo")
+    cls = f' class="{" ".join(classes)}"' if classes else ""
+    aria = ' aria-current="page"' if ativo else ""
+    return f'<a href="{href}"{cls}{aria}>{e(rotulo)}</a>'
+
+
+def _montar_nav(*, admin: bool, caminho: str) -> str:
+    if admin:
+        atalhos = [
+            _link_nav("/admin", "Salões", caminho),
+            _link_nav("/admin/usuarios", "Usuários", caminho),
+        ]
+        menu = [
+            '<span class="nav-grupo">Admin</span>',
+            _link_nav("/admin", "Salões", caminho),
+            _link_nav("/admin/usuarios", "Usuários", caminho),
+            _link_nav("/sair", "Sair", caminho, sair=True),
+        ]
+        label = "Administração"
+    else:
+        atalhos = [
+            _link_nav("/", "Agenda", caminho),
+            _link_nav("/estoque", "Estoque", caminho),
+            _link_nav("/whatsapp", "WhatsApp", caminho),
+            _link_nav("/salao", "Salão", caminho),
+        ]
+        menu = [
+            '<span class="nav-grupo">Dia a dia</span>',
+            _link_nav("/", "Agenda", caminho),
+            _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/avaliacoes", "Avaliações", caminho),
+            '<span class="nav-grupo">Casa</span>',
+            _link_nav("/profissionais", "Barbeiros", caminho),
+            _link_nav("/servicos", "Tabela de valores", caminho),
+            _link_nav("/estoque", "Estoque", caminho),
+            _link_nav("/despesas", "Despesas", caminho),
+            '<span class="nav-grupo">Conexões</span>',
+            _link_nav("/integracoes", "Agenda Google", caminho),
+            _link_nav("/whatsapp", "WhatsApp", caminho),
+            _link_nav("/sem-chat", "Sem chat", caminho),
+            '<span class="nav-grupo">Salão</span>',
+            _link_nav("/salao", "Salão", caminho),
+            _link_nav("/sair", "Sair", caminho, sair=True),
+        ]
+        label = "Menu do salão"
+    barra = f"""
+<div class="nav-bar">
+  <div class="nav-atalhos" aria-label="Atalhos">{"".join(atalhos)}</div>
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false"
+    aria-controls="nav-principal">
+    <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
+    Menu
+  </button>
+</div>"""
+    portal = f"""
+<button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Fechar menu" hidden></button>
+<nav class="nav-drawer" id="nav-principal" aria-label="{label}" hidden>
+  {"".join(menu)}
+</nav>"""
+    return barra, portal
+
+
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
            admin: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
-    nav = ""
-    if logado and admin:
-        nav = """<nav class="nav" aria-label="Administração">
-<a href="/admin">Salões</a><a href="/admin/usuarios">Usuários</a>
-<a class="sair" href="/sair">Sair</a></nav>"""
-    elif logado:
-        nav = """<nav class="nav" aria-label="Principal">
-<a href="/">Agenda</a><a href="/bloqueios">Folgas</a>
-<a href="/avaliacoes">Avaliações</a>
-<a href="/profissionais">Barbeiros</a><a href="/servicos">Tabela de valores</a>
-<a href="/estoque">Estoque</a>
-<a href="/despesas">Despesas</a><a href="/integracoes">Agenda Google</a>
-<a href="/whatsapp">WhatsApp</a>
-<a href="/salao">Salão</a>
-<a href="/sem-chat">Sem chat</a>
-<a class="sair" href="/sair">Sair</a></nav>"""
+    caminho = _caminho_req.get()
+    nav_barra, nav_portal = _montar_nav(admin=admin, caminho=caminho) if logado else ("", "")
+    tip = ""
+    if logado and not admin:
+        tip = """<div class="install-tip" id="install-tip" hidden>
+<strong>Instalar no celular.</strong>
+No iPhone: Compartilhar → Adicionar à Tela de Início.
+No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
+<button type="button" id="install-btn" hidden>Instalar Agendbarber</button>
+</div>"""
     if admin:
         salao = "Administração"
         chip = "A"
@@ -282,9 +418,57 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
         chip = "·"
     marca = (config.NOME_APP[:1] or "A").upper()
     body_cls = "login-body" if not logado else ""
+    script = """
+<script>
+(function(){
+  var body=document.body, toggle=document.getElementById('nav-toggle'),
+      drawer=document.getElementById('nav-principal'),
+      back=document.getElementById('nav-backdrop'), tip=document.getElementById('install-tip'),
+      btn=document.getElementById('install-btn'), deferred=null;
+  function fechar(){
+    body.classList.remove('nav-aberta');
+    if(toggle) toggle.setAttribute('aria-expanded','false');
+    if(drawer){ drawer.hidden=true; }
+    if(back){ back.hidden=true; }
+  }
+  function abrir(){
+    body.classList.add('nav-aberta');
+    if(toggle) toggle.setAttribute('aria-expanded','true');
+    if(drawer){ drawer.hidden=false; }
+    if(back){ back.hidden=false; }
+  }
+  if(toggle){toggle.addEventListener('click',function(){
+    if(body.classList.contains('nav-aberta')) fechar(); else abrir();
+  });}
+  if(back) back.addEventListener('click', fechar);
+  document.addEventListener('keydown', function(ev){ if(ev.key==='Escape') fechar(); });
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});
+  }
+  window.addEventListener('beforeinstallprompt', function(ev){
+    ev.preventDefault(); deferred=ev;
+    if(tip) tip.hidden=false;
+    if(btn){ btn.hidden=false; btn.onclick=function(){
+      deferred.prompt(); deferred.userChoice.finally(function(){ deferred=null; btn.hidden=true; });
+    };}
+  });
+  var ua=navigator.userAgent||'';
+  var ios=/iPad|iPhone|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  var standalone=window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if(tip && !standalone && (ios || /Android/i.test(ua))) tip.hidden=false;
+  if(standalone && tip) tip.hidden=true;
+})();
+</script>"""
     return HTMLResponse(f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">{meta}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{meta}
 <meta name="theme-color" content="#0b1f4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="{e(config.NOME_APP)}">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
 <style>{ESTILO}</style></head><body class="{body_cls}">
 <div class="shell">
@@ -295,9 +479,12 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
     </div>
     <div class="owner-chip" aria-label="Conta">{e(chip)}</div>
   </header>
-  {nav}
+  {nav_barra}
+  {tip}
   <main>{corpo}</main>
 </div>
+{nav_portal}
+{script}
 </body></html>""")
 
 
