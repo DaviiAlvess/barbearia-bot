@@ -568,6 +568,13 @@ def test_painel(monkeypatch):
     assert 'aria-label="Outros dias"' in r.text  # faixa para trocar de dia
     assert f'href="/?data={SABADO}"' in r.text
     assert "<script>alert" not in r.text and "&lt;script&gt;" in r.text  # protegido contra XSS
+    # mobile menu + PWA
+    assert 'id="nav-toggle"' in r.text and "Menu" in r.text
+    assert 'rel="manifest"' in r.text and "/sw.js" in r.text
+    assert c.get("/static/manifest.webmanifest").status_code == 200
+    assert c.get("/static/icons/icon-192.png").status_code == 200
+    assert c.get("/sw.js").status_code == 200
+    assert "serviceWorker" in r.text
     # nome + endereço + WhatsApp do dono pelo painel
     assert c.get("/salao").status_code == 200 and "Nome do salão" in c.get("/salao").text
     assert "WhatsApp do dono" in c.get("/salao").text
