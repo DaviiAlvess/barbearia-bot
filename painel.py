@@ -45,104 +45,118 @@ e = html.escape  # nunca colocar texto do cliente no HTML sem escapar
 # Tipografia: Cormorant (marca) + Manrope (UI). Paleta navalha: carvão + ouro.
 ESTILO = """
 :root{
-  --ink:#141210;--paper:#f3eee6;--panel:#fffcf7;--line:#e4dcd0;
-  --gold:#c9a227;--gold-soft:#f0e2b0;--muted:#6f675c;--danger:#a33b32;--ok:#2f6b45;
+  --navy:#0b1f4a;--navy-deep:#071536;--navy-mid:#16336e;--navy-soft:#e7ecf5;
+  --ink:#1a2332;--muted:#6b7280;--paper:#eef1f5;--line:#d5dbe6;--white:#fff;
+  --danger:#9b2c2c;--warn:#8a4b18;--warn-soft:#f7eee4;--ok:#2f6b45;
+  --radius:14px;
+  font-family:"Avenir Next","Segoe UI",Helvetica,sans-serif;color:var(--ink);
+  background:var(--paper)
 }
 *{box-sizing:border-box}
-body{
-  margin:0;color:var(--ink);
-  font-family:"Manrope",system-ui,sans-serif;
-  background:
-    radial-gradient(900px 420px at 10% -10%,#efe6d4 0%,transparent 55%),
-    radial-gradient(700px 380px at 100% 0%,#e8dfc8 0%,transparent 50%),
-    var(--paper);
-  min-height:100vh;
-}
-header{
-  background:linear-gradient(180deg,#1a1714 0%,#12100e 100%);
-  color:var(--gold-soft);padding:18px 20px 16px;
-  border-bottom:1px solid #2a2621;
-}
-header .brand{
-  font-family:"Cormorant Garamond",Georgia,serif;
-  font-size:clamp(1.45rem,4vw,1.85rem);font-weight:600;letter-spacing:.02em;margin:0;
-}
-header .sub{margin:4px 0 0;font-size:.78rem;color:#9a9184;font-weight:500;letter-spacing:.08em;text-transform:uppercase}
-main{max-width:920px;margin:0 auto;padding:18px 16px 40px}
-.nav{
-  display:flex;gap:8px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;
-  padding:10px 4px 14px;margin:0 0 8px;scrollbar-width:none;
-}
-.nav::-webkit-scrollbar{display:none}
-.nav a{
-  flex:0 0 auto;text-decoration:none;color:var(--ink);font-size:.9rem;font-weight:600;
-  padding:8px 12px;border:1px solid transparent;border-radius:999px;white-space:nowrap;
-}
-.nav a:hover{background:#ebe4d8}
+body{margin:0;min-height:100vh;color:var(--ink);background:
+  radial-gradient(1200px 480px at 10% -10%,#d9e0ec 0%,transparent 55%),
+  radial-gradient(900px 420px at 100% 0%,#cfd7e6 0%,transparent 50%),
+  var(--paper)}
+a{color:inherit;text-decoration:none}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer;border:0;background:var(--navy);color:#fff;border-radius:12px;
+  padding:11px 16px;font-size:14px;font-weight:650}
+button:hover{background:var(--navy-mid)}
+button:disabled{opacity:.55;cursor:wait}
+button.perigo{background:var(--danger);padding:8px 12px;font-size:.85rem}
+button.perigo:hover{background:#7f2222}
+button.largo,.primary{width:100%}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible{outline:3px solid #7f92b8;outline-offset:2px}
+input,select,textarea{min-width:0;width:100%;color:var(--ink);background:var(--white);
+  border:1px solid var(--line);border-radius:8px;padding:11px 12px;margin:6px 0 12px}
+textarea{min-height:84px;resize:vertical}
+label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin-top:4px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
+.shell{max-width:960px;margin:0 auto;padding:18px 16px 40px}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;
+  border-radius:11px 11px 11px 4px;background:var(--navy);color:#fff;
+  font:700 26px/1 Georgia,serif;padding-bottom:3px;flex-shrink:0}
+.brand-name{font:700 22px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.04em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-name span{color:var(--muted);font-weight:500;font-size:14px}
+.owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
+  border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
+  border:1px solid var(--line)}
+.nav{display:flex;gap:6px;overflow-x:auto;padding:0 2px 8px;margin:0 -2px 18px;
+  scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.nav a,.nav-item{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;
+  border-radius:999px;color:var(--muted);font-size:13px;font-weight:600;
+  background:transparent;border:1px solid transparent;white-space:nowrap}
+.nav a:hover,.nav-item:hover{background:#e4e8ef;color:var(--ink)}
 .nav a.sair{margin-left:auto;color:var(--muted);font-weight:500}
-.card{
-  background:var(--panel);border:1px solid var(--line);border-radius:14px;
-  padding:18px;margin-bottom:14px;
-}
-.card h2,.card h3{
-  font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;margin:0 0 12px;
-  font-size:1.45rem;letter-spacing:.01em;
-}
+.card,.panel{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
+  padding:18px;margin-bottom:14px}
+.card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:14px;color:var(--ink)}
+.page-head{margin-bottom:16px}
+.page-head .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
+  color:var(--muted);margin-bottom:8px}
+.page-head h1{font-size:clamp(26px,5vw,34px);font-weight:650;margin-bottom:6px}
+.page-head p{color:var(--muted);font-size:14px;line-height:1.5}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
-.toolbar a{color:var(--ink);text-decoration:none;font-size:1.2rem;padding:4px 8px}
+.toolbar a{color:var(--navy-mid);font-size:1.2rem;padding:4px 8px;font-weight:650}
 .toolbar b{font-size:1rem}
 .toolbar form{display:flex;gap:8px;align-items:center;margin:0}
 .toolbar input[type=date]{width:auto;margin:0;padding:8px 10px}
-.semana{
-  display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;
-  padding:4px 0 12px;margin:0 0 4px;scrollbar-width:none;
-}
+.semana{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;
+  padding:4px 0 12px;margin:0 0 4px;scrollbar-width:none}
 .semana::-webkit-scrollbar{display:none}
-.semana a{
-  flex:1 0 3.4rem;min-width:3.4rem;text-align:center;text-decoration:none;color:var(--ink);
-  border:1px solid var(--line);border-radius:12px;padding:8px 4px;background:#fff;
-  font-size:.78rem;font-weight:600;line-height:1.25;
-}
-.semana a:hover{background:#ebe4d8}
-.semana a.hoje{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold-soft)}
-.semana a.ativo{background:var(--ink);color:#f7f1e6;border-color:var(--ink)}
+.semana a{flex:1 0 3.4rem;min-width:3.4rem;text-align:center;color:var(--ink);
+  border:1px solid var(--line);border-radius:12px;padding:8px 4px;background:var(--white);
+  font-size:.78rem;font-weight:600;line-height:1.25}
+.semana a:hover{background:var(--navy-soft)}
+.semana a.hoje{border-color:var(--navy-mid);box-shadow:inset 0 0 0 1px #c5d0e6}
+.semana a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
 .semana a .n{display:block;font-size:1.05rem;font-weight:700;margin-top:2px}
 .semana a .vazio-dia{color:var(--muted);font-weight:500}
-.semana a.ativo .vazio-dia{color:#cfc6b8}
-table{width:100%;border-collapse:collapse}
-td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.semana a.ativo .vazio-dia{color:#c5d0e6}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;min-width:480px}
+th,td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;
+  vertical-align:top;font-size:13px}
+th{color:var(--muted);font-size:12px;font-weight:650}
 td small{color:var(--muted)}
-button{
-  background:var(--ink);color:#f7f1e6;border:0;border-radius:10px;
-  padding:10px 16px;cursor:pointer;font:600 .95rem "Manrope",system-ui,sans-serif;
-}
-button:hover{filter:brightness(1.08)}
-button.perigo{background:var(--danger);padding:8px 12px;font-size:.85rem}
-button.largo{width:100%}
-input,select{
-  padding:11px 12px;border:1px solid var(--line);border-radius:10px;
-  font:500 1rem "Manrope",system-ui,sans-serif;width:100%;margin:6px 0 12px;
-  background:#fff;color:var(--ink);
-}
-label{font-size:.82rem;font-weight:650;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
-.vazio{color:var(--muted)}.ok{color:var(--ok);font-weight:700}
-.aviso{color:#8a6a1f}.erro{color:var(--danger);font-weight:600}
-.qr{
-  display:block;margin:18px auto;max-width:300px;width:100%;
-  background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;
-}
-.passos{line-height:1.65;padding-left:1.2rem;color:#3a342c}
-.login-wrap{min-height:70vh;display:grid;place-items:center;padding:12px}
-.login-box{width:100%;max-width:380px;margin:0}
-.login-box .hint{margin:14px 0 0;font-size:.85rem;color:var(--muted);line-height:1.45}
+.vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
+.aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
+.qr{display:block;margin:18px auto;max-width:300px;width:100%;background:var(--white);
+  border:1px solid var(--line);border-radius:12px;padding:10px}
+.passos{line-height:1.65;padding-left:1.2rem;color:var(--ink)}
+.text-link{color:var(--navy-mid);font-weight:650;font-size:13px}
+.text-link:hover{text-decoration:underline}
 .form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
 .form-row > *{flex:1 1 140px;margin:0}
 .form-row button{flex:0 0 auto;margin-bottom:12px}
-@media(max-width:560px){
+.stack-form{display:grid;gap:12px}
+.stack-form label{display:grid;gap:6px}
+.alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
+.login-screen{min-height:calc(100vh - 90px);display:grid;place-items:center;padding:8px 0 24px}
+.login-card{width:100%;max-width:420px;background:var(--white);border:1px solid var(--line);
+  border-radius:18px;padding:28px 24px 24px;box-shadow:0 18px 40px #0b1f4a12}
+.login-card .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
+  color:var(--muted);margin-bottom:10px}
+.login-card h1{font-size:clamp(28px,5vw,34px);margin-bottom:8px;color:var(--navy)}
+.login-card .lead{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:18px}
+.login-card .hint{margin:16px 0 0;font-size:.85rem;color:var(--muted);line-height:1.45}
+.login-card form label{margin-top:8px}
+.login-hero-bar{height:6px;border-radius:999px;margin-bottom:18px;
+  background:linear-gradient(90deg,var(--navy),var(--navy-mid),#6b7280)}
+body.login-body{background:
+  radial-gradient(1000px 520px at 15% -20%,#0b1f4a22 0%,transparent 55%),
+  radial-gradient(800px 420px at 100% 0%,#16336e18 0%,transparent 50%),
+  linear-gradient(180deg,#e7ecf5 0%,#eef1f5 40%,#e8ebf0 100%)}
+@media(max-width:760px){
+  .brand-name span{display:none}
+  .card,.panel{padding:14px}
   td,th{padding:8px 6px;font-size:.9rem}
-  .card{padding:14px}
 }
 """
 
@@ -255,23 +269,32 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
 <a class="sair" href="/sair">Sair</a></nav>"""
     if admin:
         salao = "Administração"
+        chip = "A"
     elif logado and tenancy.salao_id(obrigatorio=False) is not None:
         salao = db.nome_salao()
+        chip = "D"
     else:
         salao = "Painel do salão"
+        chip = "·"
+    marca = (config.NOME_APP[:1] or "A").upper()
+    body_cls = "login-body" if not logado else ""
     return HTMLResponse(f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
+<meta name="theme-color" content="#0b1f4a">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&amp;family=Manrope:wght@500;600;700&amp;display=swap"
- rel="stylesheet">
-<style>{ESTILO}</style></head><body>
-<header>
-  <p class="brand">{e(config.NOME_APP)}</p>
-  <p class="sub">{e(salao)}</p>
-</header>
-<main>{nav}{corpo}</main></body></html>""")
+<style>{ESTILO}</style></head><body class="{body_cls}">
+<div class="shell">
+  <header class="topline">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">{e(marca)}</span>
+      <div class="brand-name">{e(config.NOME_APP)} <span>· {e(salao)}</span></div>
+    </div>
+    <div class="owner-chip" aria-label="Conta">{e(chip)}</div>
+  </header>
+  {nav}
+  <main>{corpo}</main>
+</div>
+</body></html>""")
 
 
 def _status_whatsapp() -> dict:
@@ -283,20 +306,25 @@ def _status_whatsapp() -> dict:
 
 def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
     msg = f'<p class="erro">{e(erro)}</p>' if erro else ""
-    return f"""<div class="login-wrap"><div class="card login-box">
-    <h2>Entrar</h2>
+    return f"""<div class="login-screen"><div class="login-card">
+    <div class="login-hero-bar" aria-hidden="true"></div>
+    <span class="eyebrow">ACESSO</span>
+    <h1>Entrar</h1>
+    <p class="lead">Painel em azul-marinho — agenda, equipe e WhatsApp do salão.</p>
     {msg}
-    <form method=post action=/login>
+    <form class="stack-form" method=post action=/login>
     <input type=hidden name=next value="{e(next)}">
-    <label for=username>Usuário</label>
-    <input id=username name=username value="{e(username)}" placeholder="dono" maxlength=40
-     autocomplete=username autocapitalize=none spellcheck=false>
-    <label for=senha>Senha</label>
-    <input id=senha type=password name=senha required autocomplete=current-password autofocus>
-    <button class="largo" type=submit>Entrar</button>
+    <label for=username>Usuário
+      <input id=username name=username value="{e(username)}" placeholder="dono" maxlength=40
+       autocomplete=username autocapitalize=none spellcheck=false>
+    </label>
+    <label for=senha>Senha
+      <input id=senha type=password name=senha required autocomplete=current-password autofocus>
+    </label>
+    <button class="largo primary" type=submit>Entrar</button>
     </form>
-    <p class="hint">{e(config.NOME_APP)} — painel do salão. Dono do salão principal:
-    deixe o usuário em branco (ou <b>dono</b>).</p>
+    <p class="hint">Dono do salão principal: usuário <b>dono</b> (pode deixar em branco).
+    Admin: usuário <b>admin</b>.</p>
     </div></div>"""
 
 
