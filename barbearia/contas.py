@@ -31,33 +31,33 @@ def verificar_senha(senha: str, armazenado: str) -> bool:
 
 
 def garantir_plataforma() -> None:
-    """Cria salão padrão + admin/dono iniciais se ainda não existirem."""
+    """Cria salão padrão + admin/dono iniciais se ainda não existirem.
+
+    Idempotente: bot e painel podem chamar juntos no boot.
+    """
     with db.conexao() as con:
-        n = con.execute("SELECT COUNT(*) AS n FROM saloes").fetchone()["n"]
-        if n == 0:
-            con.execute(
-                """INSERT INTO saloes (id, slug, nome, endereco, telefone_dono, ativo)
-                   VALUES (1, 'principal', ?, ?, ?, 1)""",
-                (config.NOME_BARBEARIA, config.ENDERECO, os.getenv("TELEFONE_DONO") or ""),
-            )
+        con.execute(
+            """INSERT INTO saloes (id, slug, nome, endereco, telefone_dono, ativo)
+               SELECT 1, 'principal', ?, ?, ?, 1
+               WHERE NOT EXISTS (SELECT 1 FROM saloes WHERE id = 1)""",
+            (config.NOME_BARBEARIA, config.ENDERECO, os.getenv("TELEFONE_DONO") or ""),
+        )
         admin_user = (os.getenv("ADMIN_USER") or "admin").strip() or "admin"
         admin_pass = (os.getenv("ADMIN_SENHA") or os.getenv("PAINEL_SENHA") or "").strip()
-        if admin_pass and not con.execute(
-            "SELECT 1 FROM usuarios WHERE username = ?", (admin_user,)
-        ).fetchone():
+        if admin_pass:
             con.execute(
                 """INSERT INTO usuarios (username, senha_hash, papel, salao_id, ativo)
-                   VALUES (?, ?, 'admin', NULL, 1)""",
-                (admin_user, hash_senha(admin_pass)),
+                   SELECT ?, ?, 'admin', NULL, 1
+                   WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE username = ?)""",
+                (admin_user, hash_senha(admin_pass), admin_user),
             )
         # dono do salão 1: username "dono" (compatível com painel antigo)
         dono_pass = (os.getenv("PAINEL_SENHA") or admin_pass or "").strip()
-        if dono_pass and not con.execute(
-            "SELECT 1 FROM usuarios WHERE username = ?", ("dono",)
-        ).fetchone():
+        if dono_pass:
             con.execute(
                 """INSERT INTO usuarios (username, senha_hash, papel, salao_id, ativo)
-                   VALUES ('dono', ?, 'dono', 1, 1)""",
+                   SELECT 'dono', ?, 'dono', 1, 1
+                   WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE username = 'dono')""",
                 (hash_senha(dono_pass),),
             )
 
