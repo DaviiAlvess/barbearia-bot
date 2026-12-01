@@ -221,7 +221,7 @@ class Atendente:
                          for h in hist[inicio_turno:] for p in h["parts"])
             if not apagou:  # se o cliente pediu para apagar os dados, não guarda nem a conversa
                 db.salvar_conversa(telefone, _cortar_historico(hist), agora)
-            limpa = guardrails.sanitizar_resposta(resposta)
+            limpa = humanizar.suavizar_tom(guardrails.sanitizar_resposta(resposta))
             return humanizar.em_baloes(limpa) or ["Desculpa, não entendi bem. Pode me explicar de novo?"]
         finally:
             trava.release()
