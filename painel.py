@@ -1,7 +1,9 @@
-"""Painel web Agendbarber: agenda, salão, QR do WhatsApp.
+"""Painel web Agendbarber multi-salão: dono (agenda, salão, QR do WhatsApp) + admin global.
 
 Rodar:  uvicorn painel:app --port 8080
-Abrir:  http://localhost:8080  (senha: PAINEL_SENHA do .env)
+Abrir:  http://localhost:8080
+Dono:   usuário "dono" (ou criado no admin) + PAINEL_SENHA do .env
+Admin:  ADMIN_USER / ADMIN_SENHA — cria salões e donos em /admin
 """
 from __future__ import annotations
 
@@ -11,8 +13,10 @@ import hmac
 import html
 import os
 import secrets
+import sqlite3
 import time
 from datetime import timedelta
+from typing import Any
 from urllib.parse import quote
 
 from dotenv import load_dotenv
@@ -22,7 +26,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 load_dotenv()
 
 import config  # noqa: E402
-from barbearia import agenda, db  # noqa: E402
+from barbearia import agenda, contas, db, tenancy  # noqa: E402
 from barbearia import evolution as evo  # noqa: E402
 
 app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
@@ -143,35 +147,75 @@ label{font-size:.82rem;font-weight:650;color:var(--muted);letter-spacing:.04em;t
 """
 
 
+class IrParaAdmin(Exception):
+    """Admin abriu uma página de dono: manda para /admin."""
+
+
 def _segredo() -> bytes:
-    senha = os.getenv("PAINEL_SENHA") or ""
-    return hashlib.sha256(f"barbearia-painel|{senha}".encode()).digest()
+    senhas = f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
+    return hashlib.sha256(f"barbearia-painel|{senhas}".encode()).digest()
 
 
-def _token_sessao() -> str:
-    ts = str(int(time.time()))
-    sig = hmac.new(_segredo(), f"dono|{ts}".encode(), hashlib.sha256).hexdigest()
-    return f"{ts}.{sig}"
+def _assinar(dados: str) -> str:
+    return hmac.new(_segredo(), dados.encode(), hashlib.sha256).hexdigest()
 
 
-def _sessao_ok(token: str | None) -> bool:
+def _token_sessao(user: dict[str, Any]) -> str:
+    sid = user.get("salao_id")
+    dados = f"{user['username']}|{user['papel']}|{'' if sid is None else int(sid)}|{int(time.time())}"
+    return f"{dados}.{_assinar(dados)}"
+
+
+def _usuario_da_sessao(token: str | None) -> dict[str, Any] | None:
+    """Valida assinatura e validade do cookie e confere o usuário no banco (ativo, papel, salão)."""
     if not token or "." not in token:
-        return False
-    ts, sig = token.split(".", 1)
-    esperado = hmac.new(_segredo(), f"dono|{ts}".encode(), hashlib.sha256).hexdigest()
-    if not secrets.compare_digest(sig, esperado):
-        return False
+        return None
+    dados, sig = token.rsplit(".", 1)
+    if not secrets.compare_digest(sig, _assinar(dados)):
+        return None
+    partes = dados.rsplit("|", 3)
+    if len(partes) != 4:
+        return None
+    username, papel, sid_txt, ts = partes
     try:
-        return int(time.time()) - int(ts) < SESSAO_DIAS * 86400
+        if int(time.time()) - int(ts) >= SESSAO_DIAS * 86400:
+            return None
+        sid = int(sid_txt) if sid_txt else None
     except ValueError:
-        return False
+        return None
+    atual = contas.obter_usuario(username)
+    if not atual or not atual["ativo"] or atual["papel"] != papel or atual["salao_id"] != sid:
+        return None
+    return {"username": username, "papel": papel, "salao_id": sid}
 
 
-def autenticar(request: Request) -> None:
-    if not os.getenv("PAINEL_SENHA"):
-        raise HTTPException(503, "Defina PAINEL_SENHA no .env para usar o painel.")
-    if not _sessao_ok(request.cookies.get(COOKIE_SESSAO)):
+def _sessao(request: Request) -> dict[str, Any]:
+    if not (os.getenv("PAINEL_SENHA") or os.getenv("ADMIN_SENHA")):
+        raise HTTPException(503, "Defina PAINEL_SENHA (e ADMIN_SENHA para o admin) no .env.")
+    user = _usuario_da_sessao(request.cookies.get(COOKIE_SESSAO))
+    if not user:
         raise PrecisaLogin()
+    return user
+
+
+# async: o salão definido aqui precisa valer para a rota (sync roda numa cópia deste contexto)
+async def autenticar(request: Request) -> dict[str, Any]:
+    """Páginas do dono: restaura o salão do cookie. Admin vai para /admin."""
+    user = _sessao(request)
+    if user["papel"] != "dono":
+        raise IrParaAdmin()
+    if not user["salao_id"]:
+        raise HTTPException(403, "Dono sem salão vinculado.")
+    tenancy.definir_salao(int(user["salao_id"]))
+    return user
+
+
+async def autenticar_admin(request: Request) -> dict[str, Any]:
+    user = _sessao(request)
+    if user["papel"] != "admin":
+        raise HTTPException(403, "Só o admin pode acessar esta área.")
+    tenancy.definir_salao(None)
+    return user
 
 
 @app.exception_handler(PrecisaLogin)
@@ -182,15 +226,25 @@ def precisa_login(request: Request, _exc: PrecisaLogin):
     return RedirectResponse(f"/login?next={quote(nxt, safe='/')}", status_code=303)
 
 
+@app.exception_handler(IrParaAdmin)
+def ir_para_admin(_request: Request, _exc: IrParaAdmin):
+    return RedirectResponse("/admin", status_code=303)
+
+
 @app.exception_handler(agenda.ErroAgenda)
 def erro_agenda(_request, exc: agenda.ErroAgenda):
     return pagina("Erro", f"<div class=card><p>⚠️ {e(str(exc))}</p><a href=/>Voltar</a></div>")
 
 
-def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True) -> HTMLResponse:
+def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
+           admin: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     nav = ""
-    if logado:
+    if logado and admin:
+        nav = """<nav class="nav" aria-label="Administração">
+<a href="/admin">Salões</a><a href="/admin/usuarios">Usuários</a>
+<a class="sair" href="/sair">Sair</a></nav>"""
+    elif logado:
         nav = """<nav class="nav" aria-label="Principal">
 <a href="/">Agenda</a><a href="/bloqueios">Folgas</a>
 <a href="/avaliacoes">Avaliações</a><a href="/servicos">Serviços</a>
@@ -199,7 +253,12 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
 <a href="/salao">Salão</a>
 <a href="/sem-chat">Sem chat</a>
 <a class="sair" href="/sair">Sair</a></nav>"""
-    salao = db.nome_salao()
+    if admin:
+        salao = "Administração"
+    elif logado and tenancy.salao_id(obrigatorio=False) is not None:
+        salao = db.nome_salao()
+    else:
+        salao = "Painel do salão"
     return HTMLResponse(f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
@@ -222,19 +281,39 @@ def _status_whatsapp() -> dict:
         return {"conectado": False, "temQr": False, "erro": str(exc)}
 
 
-def _corpo_login(next: str, erro: str = "") -> str:
+def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
     msg = f'<p class="erro">{e(erro)}</p>' if erro else ""
     return f"""<div class="login-wrap"><div class="card login-box">
     <h2>Entrar</h2>
     {msg}
     <form method=post action=/login>
     <input type=hidden name=next value="{e(next)}">
+    <label for=username>Usuário</label>
+    <input id=username name=username value="{e(username)}" placeholder="dono" maxlength=40
+     autocomplete=username autocapitalize=none spellcheck=false>
     <label for=senha>Senha</label>
     <input id=senha type=password name=senha required autocomplete=current-password autofocus>
     <button class="largo" type=submit>Entrar</button>
     </form>
-    <p class="hint">{e(config.NOME_APP)} — painel do salão.</p>
+    <p class="hint">{e(config.NOME_APP)} — painel do salão. Dono do salão principal:
+    deixe o usuário em branco (ou <b>dono</b>).</p>
     </div></div>"""
+
+
+def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
+    for nome in dict.fromkeys((username, username.lower())):
+        user = contas.autenticar(nome, senha)
+        if user:
+            return user
+    # dono do salão principal: PAINEL_SENHA do .env continua valendo (como antes do multi-salão)
+    esperada = os.getenv("PAINEL_SENHA") or ""
+    if username.lower() == "dono" and esperada and secrets.compare_digest(senha, esperada):
+        if not contas.obter_usuario("dono"):
+            contas.garantir_plataforma()
+        atual = contas.obter_usuario("dono")
+        if atual and atual["ativo"] and atual["papel"] == "dono":
+            return {"username": "dono", "papel": "dono", "salao_id": atual["salao_id"]}
+    return None
 
 
 @app.get("/login")
@@ -243,15 +322,20 @@ def login_form(next: str = "/"):
 
 
 @app.post("/login")
-def login_post(request: Request, senha: str = Form(...), next: str = Form("/")):
-    esperada = os.getenv("PAINEL_SENHA") or ""
-    if not esperada or not secrets.compare_digest(senha, esperada):
-        return pagina("Entrar", _corpo_login(next, "Senha incorreta."), logado=False)
-    destino = next if next.startswith("/") else "/"
+def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
+               username: str = Form("")):
+    username = (username or "").strip() or "dono"
+    user = _verificar_login(username, senha)
+    if not user:
+        corpo = _corpo_login(next, "Senha incorreta ou usuário inexistente.", username)
+        return pagina("Entrar", corpo, logado=False)
+    destino = next if next.startswith("/") and not next.startswith("//") else "/"
+    if user["papel"] == "admin" and not destino.startswith("/admin"):
+        destino = "/admin"
     resp = RedirectResponse(destino, status_code=303)
     proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
     resp.set_cookie(
-        COOKIE_SESSAO, _token_sessao(),
+        COOKIE_SESSAO, _token_sessao(user),
         httponly=True, samesite="lax", secure=(proto == "https"),
         max_age=SESSAO_DIAS * 86400,
     )
@@ -324,7 +408,8 @@ def ver_agenda(data: str | None = None):
 @app.post("/cancelar", dependencies=[Depends(autenticar)])
 def cancelar(id: int = Form(...), data: str = Form(...)):
     with db.conexao() as con:
-        row = con.execute("SELECT telefone FROM agendamentos WHERE id = ?", (id,)).fetchone()
+        row = con.execute("SELECT telefone FROM agendamentos WHERE salao_id = ? AND id = ?",
+                          (db._sid(), id)).fetchone()
     if row:
         agenda.cancelar(row["telefone"], id)
     return RedirectResponse(f"/?data={data}", status_code=303)
@@ -333,8 +418,8 @@ def cancelar(id: int = Form(...), data: str = Form(...)):
 @app.get("/bloqueios", dependencies=[Depends(autenticar)])
 def ver_bloqueios():
     with db.conexao() as con:
-        rows = con.execute("SELECT * FROM bloqueios WHERE data >= ? ORDER BY data",
-                           (agenda.agora().date().isoformat(),)).fetchall()
+        rows = con.execute("SELECT * FROM bloqueios WHERE salao_id = ? AND data >= ? ORDER BY data",
+                           (db._sid(), agenda.agora().date().isoformat())).fetchall()
     linhas = "".join(
         f"<tr><td>{e(r['data'])}</td><td>{e(r['barbeiro'] or 'Barbearia toda')}</td>"
         f"<td>{e(r['motivo'] or '')}</td><td><form method=post action=/desbloquear>"
@@ -697,9 +782,24 @@ def ver_avaliacoes():
     return pagina("Avaliações", corpo)
 
 
+def _whatsapp_deste_salao() -> bool:
+    """A instância Evolution deste servidor pertence a um salão só (EVOLUTION_SALAO_ID, padrão 1)."""
+    return db._sid() == int(os.getenv("EVOLUTION_SALAO_ID") or 1)
+
+
+def exigir_whatsapp_do_salao() -> None:
+    if not _whatsapp_deste_salao():
+        raise HTTPException(404, "WhatsApp deste salão não está ligado neste servidor.")
+
+
 @app.get("/whatsapp", dependencies=[Depends(autenticar)])
 def ver_whatsapp(ok: str | None = None):
     """Só status + QR para conectar o celular. Não mostra conversas."""
+    if not _whatsapp_deste_salao():
+        corpo = """<div class=card><h3>WhatsApp</h3>
+        <p class=aviso>O WhatsApp deste salão ainda não foi ligado neste servidor.</p>
+        <p class=vazio>Cada salão usa um número próprio. Fale com o administrador para ativar.</p></div>"""
+        return pagina("WhatsApp", corpo)
     st = _status_whatsapp()
     if st.get("erro") and not st.get("conectado") and not st.get("temQr"):
         corpo = f"""<div class=card><h3>WhatsApp</h3>
@@ -758,7 +858,7 @@ def ver_whatsapp(ok: str | None = None):
     return pagina("WhatsApp", corpo, refresh=5)
 
 
-@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar)])
+@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
 def whatsapp_qr_png():
     png = evo.qr_png_bytes()
     if not png:
@@ -769,14 +869,14 @@ def whatsapp_qr_png():
     )
 
 
-@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar)])
+@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
 def whatsapp_reiniciar():
     with contextlib.suppress(Exception):
         evo.reiniciar_qr()
     return RedirectResponse("/whatsapp", status_code=303)
 
 
-@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar)])
+@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
 def whatsapp_desconectar():
     """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo."""
     with contextlib.suppress(Exception):
@@ -784,3 +884,156 @@ def whatsapp_desconectar():
     with contextlib.suppress(Exception):
         evo.conectar()  # gera QR novo para o próximo aparelho
     return RedirectResponse("/whatsapp?ok=desconectado", status_code=303)
+
+
+# ---------- admin global: salões e donos ----------
+def _msg_admin(ok: str | None, erro: str | None, textos: dict[str, str]) -> str:
+    if erro:
+        return f'<p class="erro">{e(erro)}</p>'
+    if ok and ok in textos:
+        return f'<p class="ok">{e(textos[ok])}</p>'
+    return ""
+
+
+@app.get("/admin")
+def admin_saloes(ok: str | None = None, erro: str | None = None,
+                 _user: dict[str, Any] = Depends(autenticar_admin)):
+    msg = _msg_admin(ok, erro, {"criado": "Salão criado. Agora crie o dono em Usuários.",
+                                "desativado": "Salão desativado (e os donos dele)."})
+    linhas = ""
+    forms = ""
+    for s in contas.listar_saloes(apenas_ativos=False):
+        resumo = contas.resumo_salao(s["id"])
+        acao = ""
+        if s["ativo"] and s["id"] != 1:
+            fid = f"des-{s['id']}"
+            forms += (
+                f'<form id="{fid}" method=post action=/admin/saloes/desativar style="display:none">'
+                f'<input type=hidden name=salao_id value="{s["id"]}"></form>'
+            )
+            acao = (
+                f'<button class=perigo type=submit form="{fid}" '
+                f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar</button>"
+            )
+        status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
+        linhas += (
+            f"<tr><td>{s['id']}</td><td>{e(resumo['nome'])}<br><small>{e(s['slug'])}</small></td>"
+            f"<td>{status_txt}</td>"
+            f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
+            f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small></td>"
+            f"<td>{acao}</td></tr>"
+        )
+    corpo = f"""<div class=card>
+    <h2>Salões</h2>
+    <p class=vazio>Cada salão tem agenda, clientes, conversas e catálogo separados.
+    O salão 1 é o principal (dados de antes do multi-salão).</p>
+    {msg}
+    {forms}
+    <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
+    </div>
+    <div class=card>
+    <h3>Novo salão</h3>
+    <form method=post action=/admin/saloes/criar>
+      <div class=form-row>
+        <div><label>Identificador</label><input name=slug required maxlength=40
+         placeholder="navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize=none></div>
+        <div><label>Nome</label><input name=nome required maxlength=80 placeholder="Barbearia Centro"></div>
+      </div>
+      <div class=form-row>
+        <div><label>Endereço</label><input name=endereco maxlength=200 placeholder="Opcional"></div>
+        <div><label>WhatsApp do dono</label><input name=telefone_dono maxlength=20
+         inputmode=numeric placeholder="5575999990000"></div>
+      </div>
+      <button type=submit>Criar salão</button>
+    </form>
+    <p class=vazio>O bot de WhatsApp de cada salão roda separado, com <code>SALAO_ID</code> no .env.</p>
+    </div>"""
+    return pagina("Salões", corpo, admin=True)
+
+
+@app.post("/admin/saloes/criar", dependencies=[Depends(autenticar_admin)])
+def admin_criar_salao(slug: str = Form(...), nome: str = Form(...),
+                      endereco: str = Form(""), telefone_dono: str = Form("")):
+    try:
+        contas.criar_salao(slug, nome, endereco, telefone_dono)
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        erro = "Esse identificador já existe." if isinstance(exc, sqlite3.IntegrityError) else str(exc)
+        return RedirectResponse("/admin?erro=" + quote(erro), status_code=303)
+    return RedirectResponse("/admin?ok=criado", status_code=303)
+
+
+@app.post("/admin/saloes/desativar", dependencies=[Depends(autenticar_admin)])
+def admin_desativar_salao(salao_id: int = Form(...)):
+    try:
+        contas.desativar_salao(salao_id)
+    except ValueError as exc:
+        return RedirectResponse("/admin?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/admin?ok=desativado", status_code=303)
+
+
+@app.get("/admin/usuarios")
+def admin_usuarios(ok: str | None = None, erro: str | None = None,
+                   user: dict[str, Any] = Depends(autenticar_admin)):
+    msg = _msg_admin(ok, erro, {"criado": "Dono criado. Ele entra com esse usuário e senha.",
+                                "desativado": "Usuário desativado."})
+    opcoes = "".join(
+        f'<option value="{s["id"]}">#{s["id"]} {e(s["nome"])}</option>'
+        for s in contas.listar_saloes(apenas_ativos=True)
+    )
+    linhas = ""
+    forms = ""
+    for i, u in enumerate(contas.listar_usuarios()):
+        acao = ""
+        if u["ativo"] and u["papel"] != "admin" and u["username"] != user["username"]:
+            fid = f"desu-{i}"
+            forms += (
+                f'<form id="{fid}" method=post action=/admin/usuarios/desativar style="display:none">'
+                f'<input type=hidden name=username value="{e(u["username"])}"></form>'
+            )
+            acao = (
+                f'<button class=perigo type=submit form="{fid}" '
+                f"onclick=\"return confirm('Desativar {e(u['username'])}?')\">Desativar</button>"
+            )
+        status_txt = '<span class="ok">ativo</span>' if u["ativo"] else '<span class="vazio">inativo</span>'
+        salao_txt = f"#{u['salao_id']} {u['salao_nome']}" if u["salao_id"] else "—"
+        linhas += (
+            f"<tr><td>{e(u['username'])}</td><td>{e(u['papel'])}</td>"
+            f"<td>{e(salao_txt)}</td><td>{status_txt}</td><td>{acao}</td></tr>"
+        )
+    corpo = f"""<div class=card>
+    <h2>Usuários</h2>
+    <p class=vazio>Cada dono só enxerga o próprio salão. O admin cuida dos salões e contas.</p>
+    {msg}
+    {forms}
+    <table><tr><th>Usuário</th><th>Papel</th><th>Salão</th><th>Status</th><th></th></tr>{linhas}</table>
+    </div>
+    <div class=card>
+    <h3>Novo dono</h3>
+    <form method=post action=/admin/usuarios/criar class=form-row>
+      <div><label>Usuário</label><input name=username required maxlength=40 minlength=3
+       placeholder="dono-centro" autocapitalize=none spellcheck=false></div>
+      <div><label>Senha</label><input name=senha type=password required minlength=6
+       autocomplete=new-password></div>
+      <div><label>Salão</label><select name=salao_id required>{opcoes}</select></div>
+      <button type=submit>Criar dono</button>
+    </form>
+    </div>"""
+    return pagina("Usuários", corpo, admin=True)
+
+
+@app.post("/admin/usuarios/criar", dependencies=[Depends(autenticar_admin)])
+def admin_criar_dono(username: str = Form(...), senha: str = Form(...), salao_id: int = Form(...)):
+    try:
+        contas.criar_dono(username, senha, salao_id)
+    except ValueError as exc:
+        return RedirectResponse("/admin/usuarios?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/admin/usuarios?ok=criado", status_code=303)
+
+
+@app.post("/admin/usuarios/desativar", dependencies=[Depends(autenticar_admin)])
+def admin_desativar_usuario(username: str = Form(...)):
+    try:
+        contas.desativar_usuario(username)
+    except ValueError as exc:
+        return RedirectResponse("/admin/usuarios?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/admin/usuarios?ok=desativado", status_code=303)

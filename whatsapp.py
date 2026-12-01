@@ -16,13 +16,14 @@ from fastapi import BackgroundTasks, FastAPI, Request, Response
 
 load_dotenv()
 
-from barbearia import configurar_log  # noqa: E402
+from barbearia import configurar_log, tenancy  # noqa: E402
 from barbearia.atendente import Atendente  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
 from barbearia.ia import Gemini  # noqa: E402
 
 configurar_log()
 log = logging.getLogger("whatsapp")
+log.info("Bot preso ao salao_id=%s", tenancy.usar_salao_do_ambiente())
 TOKEN = os.getenv("WHATSAPP_TOKEN")
 PHONE_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 VERIFY = os.getenv("WHATSAPP_VERIFY_TOKEN", "barbearia123")

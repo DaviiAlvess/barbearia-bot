@@ -21,10 +21,17 @@ TEL = "5575911112222"
 
 @pytest.fixture(autouse=True)
 def ambiente(tmp_path, monkeypatch):
+    from barbearia import tenancy
     monkeypatch.setattr(db, "CAMINHO_BANCO", str(tmp_path / "t.db"))
     monkeypatch.setattr(agenda, "agora", lambda: AGORA)
     monkeypatch.delenv("TELEFONE_DONO", raising=False)
+    monkeypatch.delenv("SALAO_ID", raising=False)
+    monkeypatch.delenv("EVOLUTION_SALAO_ID", raising=False)
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_USER", "admin")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
     atendente._recentes.clear()
+    tenancy.definir_salao(1)
     db.criar_tabelas()
 
 
@@ -676,3 +683,179 @@ def test_evolution_extrair_mensagem():
     assert evo.extrair_telefone("120363@g.us") is None
     assert evo.extrair_texto_mensagem({"conversation": " oi "}) == "oi"
     assert "áudio" in (evo.extrair_texto_mensagem({"audioMessage": {}}, "audioMessage") or "")
+
+
+# ---------------- multi-salão ----------------
+def _banco_legado(caminho):
+    """Esquema de antes do multi-salão (produção atual), com dados."""
+    import sqlite3
+    con = sqlite3.connect(caminho)
+    con.executescript("""
+    CREATE TABLE clientes (telefone TEXT PRIMARY KEY, nome TEXT, barbeiro_preferido TEXT, observacoes TEXT,
+        aceita_mensagens INTEGER NOT NULL DEFAULT 1, criado_em TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE agendamentos (id INTEGER PRIMARY KEY AUTOINCREMENT, telefone TEXT NOT NULL, nome_cliente TEXT,
+        barbeiro TEXT NOT NULL, servico TEXT NOT NULL, preco REAL, inicio TEXT NOT NULL, fim TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'confirmado', lembrete_vespera INTEGER NOT NULL DEFAULT 0,
+        lembrete_proximo INTEGER NOT NULL DEFAULT 0, pedido_avaliacao INTEGER NOT NULL DEFAULT 0,
+        nota INTEGER, comentario TEXT, criado_em TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE INDEX idx_ag_barbeiro_inicio ON agendamentos (barbeiro, inicio);
+    CREATE TABLE conversas (telefone TEXT PRIMARY KEY, historico TEXT NOT NULL DEFAULT '[]',
+        atualizado_em REAL NOT NULL, humano_ate REAL NOT NULL DEFAULT 0, avisos TEXT NOT NULL DEFAULT '[]',
+        followup_em REAL NOT NULL DEFAULT 0);
+    CREATE TABLE lista_espera (id INTEGER PRIMARY KEY AUTOINCREMENT, telefone TEXT NOT NULL, data TEXT NOT NULL,
+        servico TEXT NOT NULL, barbeiro TEXT, avisado INTEGER NOT NULL DEFAULT 0,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE bloqueios (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, barbeiro TEXT, motivo TEXT);
+    CREATE TABLE configuracoes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+    """)
+    con.execute("INSERT INTO clientes (telefone, nome, aceita_mensagens) VALUES (?, 'Ana', 0)", (TEL,))
+    con.execute("""INSERT INTO agendamentos (telefone, nome_cliente, barbeiro, servico, preco, inicio, fim)
+                   VALUES (?, 'Ana', 'Rafael', 'Corte', 35, '2026-11-21 09:00', '2026-11-21 09:30')""", (TEL,))
+    con.execute("""INSERT INTO conversas (telefone, historico, atualizado_em, followup_em)
+                   VALUES (?, '[{"role": "user", "parts": [{"text": "oi"}]}]', 123.0, 7.0)""", (TEL,))
+    con.execute("INSERT INTO lista_espera (telefone, data, servico) VALUES (?, '2026-11-21', 'Corte')", (TEL,))
+    con.execute("INSERT INTO bloqueios (data, motivo) VALUES (?, 'Feriado')", (QUARTA,))
+    con.execute("INSERT INTO configuracoes (chave, valor) VALUES ('nome_salao', 'Navalha Antiga')")
+    con.execute("""INSERT INTO configuracoes (chave, valor)
+                   VALUES ('sem_bot', '[{"telefone": "5575988887777", "nome": "Mae"}]')""")
+    con.commit()
+    con.close()
+
+
+def test_banco_de_producao_vira_salao_1(tmp_path, monkeypatch):
+    import sqlite3
+
+    from barbearia import contas, tenancy
+    caminho = tmp_path / "prod.db"
+    _banco_legado(caminho)
+    monkeypatch.setattr(db, "CAMINHO_BANCO", str(caminho))
+    db.criar_tabelas()
+    db.criar_tabelas()  # idempotente
+
+    assert (tmp_path / "prod.db.pre-multisalao.bak").exists()
+    con = sqlite3.connect(caminho)
+    pk = {r[1]: r[5] for r in con.execute("PRAGMA table_info(clientes)")}
+    assert pk["salao_id"] and pk["telefone"]  # PK composta
+    for tabela in ("clientes", "agendamentos", "conversas", "lista_espera", "bloqueios", "configuracoes"):
+        assert con.execute(f"SELECT COUNT(*) FROM {tabela} WHERE salao_id != 1").fetchone()[0] == 0
+        assert con.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0] >= 1
+    assert not [r for r in con.execute("SELECT name FROM sqlite_master WHERE name LIKE '%__old'")]
+    con.close()
+
+    tenancy.definir_salao(1)
+    assert db.nome_salao() == "Navalha Antiga"
+    assert db.obter_cliente(TEL)["nome"] == "Ana" and not db.aceita_mensagens(TEL)
+    assert db.carregar_conversa(TEL)[0][0]["parts"][0]["text"] == "oi"
+    assert db.eh_sem_bot("75988887777")
+    assert len(agenda.agenda_do_dia(agenda.ler_data(SABADO))) == 1
+    assert agenda.horarios_livres(QUARTA, "Corte")["fechado"]
+    assert contas.obter_salao(1)["ativo"] == 1
+    assert contas.autenticar("dono", "s3nha")["salao_id"] == 1
+    assert contas.autenticar("admin", "admin123")["papel"] == "admin"
+
+    # salão novo começa vazio
+    tenancy.definir_salao(contas.criar_salao("outro", "Outro Salão"))
+    assert db.obter_cliente(TEL) is None and db.carregar_conversa(TEL)[0] == []
+    assert not db.eh_sem_bot("75988887777") and db.nome_salao() == "Outro Salão"
+    assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
+    assert not agenda.horarios_livres(QUARTA, "Corte").get("fechado")
+
+
+def test_dois_saloes_nao_misturam_dados():
+    from barbearia import contas, tenancy
+    agenda.agendar(TEL, "Cliente A", SABADO, "09:00", "Corte", "Rafael")
+    db.salvar_cliente(TEL, nome="Cliente A")
+    db.salvar_conversa(TEL, [{"role": "user", "parts": [{"text": "salão 1"}]}], 100.0)
+    db.salvar_servicos({"Corte VIP": (80.0, 60)})
+    db.adicionar_sem_bot("75911110000", "Amigo")
+
+    sid2 = contas.criar_salao("outra", "Outra Barbearia", "Rua 2", "5575900001111")
+    tenancy.definir_salao(sid2)
+    assert db.endereco() == "Rua 2" and db.telefone_dono_cadastrado() == "5575900001111"
+    assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
+    assert db.obter_cliente(TEL) is None and db.carregar_conversa(TEL)[0] == []
+    assert "Corte VIP" not in db.listar_servicos() and not db.eh_sem_bot("75911110000")
+    agenda.agendar(TEL, "Cliente B", SABADO, "09:00", "Corte", "Rafael")  # mesmo horário, outro salão
+    db.salvar_conversa(TEL, [{"role": "user", "parts": [{"text": "salão 2"}]}], 200.0)
+    with pytest.raises(agenda.ErroAgenda):  # não cancela agendamento de outro salão pelo id
+        agenda.cancelar(TEL, 1)
+
+    tenancy.definir_salao(1)
+    dia = agenda.agenda_do_dia(agenda.ler_data(SABADO))
+    assert len(dia) == 1 and dia[0]["nome_cliente"] == "Cliente A"
+    assert db.carregar_conversa(TEL)[0][0]["parts"][0]["text"] == "salão 1"
+    assert list(db.listar_servicos()) == ["Corte VIP"]
+    assert [c["telefone"] for c in db.conversas_esquecidas(100.0 + 3 * 3600)] == [TEL]
+    resumo = contas.resumo_salao(sid2)
+    assert resumo["nome"] == "Outra Barbearia" and resumo["servicos"] == len(config.SERVICOS)
+
+
+def test_bot_usa_salao_do_ambiente(monkeypatch):
+    import threading
+
+    from barbearia import tenancy
+    tenancy.limpar_salao()
+    assert tenancy.usar_salao_do_ambiente() == 1  # instalação antiga sem SALAO_ID
+    tenancy.limpar_salao()
+    monkeypatch.setenv("SALAO_ID", "3")
+    assert tenancy.usar_salao_do_ambiente() == 3
+    visto = []
+    t = threading.Thread(target=lambda: visto.append(tenancy.salao_id()))
+    t.start()
+    t.join()
+    assert visto == [3]  # threads do bot (pool/lembretes) enxergam o mesmo salão
+
+
+def test_painel_admin_e_donos_separados(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import evolution as evo
+    monkeypatch.setattr(evo, "status_para_painel", lambda: {"conectado": False, "temQr": True})
+    monkeypatch.setattr(evo, "qr_png_bytes", lambda: b"\x89PNG\r\n\x1a\nfake")
+    agenda.agendar(TEL, "Cliente do Um", SABADO, "09:00", "Corte", "Rafael")
+
+    admin = TestClient(painel.app)
+    r = admin.post("/login", data={"username": "admin", "senha": "admin123", "next": "/"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin"
+    assert admin.get("/", follow_redirects=False).headers["location"] == "/admin"  # admin não vê agenda de dono
+    assert "Salões" in admin.get("/admin").text
+    r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Barbearia Centro"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and "ok=criado" in r.headers["location"]
+    r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Repetido"}, follow_redirects=False)
+    assert "erro=" in r.headers["location"]
+    r = admin.post("/admin/usuarios/criar", data={"username": "dono2", "senha": "senha22", "salao_id": "2"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and "ok=criado" in r.headers["location"]
+    assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
+
+    dono2 = TestClient(painel.app)
+    r = dono2.post("/login", data={"username": "Dono2", "senha": "senha22", "next": "/"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    r = dono2.get(f"/?data={SABADO}")
+    assert "Barbearia Centro" in r.text and "Cliente do Um" not in r.text
+    assert dono2.get("/admin").status_code == 403
+    # a instância Evolution deste servidor é do salão 1
+    assert "ainda não foi ligado" in dono2.get("/whatsapp").text
+    assert dono2.get("/whatsapp/qr.png").status_code == 404
+    assert dono2.post("/whatsapp/desconectar").status_code == 404
+
+    dono1 = TestClient(painel.app)
+    r = dono1.post("/login", data={"username": "", "senha": "s3nha", "next": "/"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert "Cliente do Um" in dono1.get(f"/?data={SABADO}").text
+    assert "Escaneie o QR" in dono1.get("/whatsapp").text
+
+    # desativar o dono derruba a sessão dele na hora
+    r = admin.post("/admin/usuarios/desativar", data={"username": "dono2"}, follow_redirects=False)
+    assert "ok=desativado" in r.headers["location"]
+    assert "/login" in dono2.get("/", follow_redirects=False).headers["location"]
+    assert dono2.post("/login", data={"username": "dono2", "senha": "senha22"}).status_code == 200
+
+    # cookie adulterado (troca de salão) não vale
+    token = dono1.cookies.get(painel.COOKIE_SESSAO)
+    falso = token.replace("|dono|1|", "|dono|2|")
+    intruso = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: falso})
+    assert "/login" in intruso.get("/", follow_redirects=False).headers["location"]

@@ -343,7 +343,8 @@ class Atendente:
             return f"▶️ Bot religado para {arg}."
         if cmd == "#cancelar" and arg.isdigit():
             with db.conexao() as con:
-                row = con.execute("SELECT telefone FROM agendamentos WHERE id = ?", (int(arg),)).fetchone()
+                row = con.execute("SELECT telefone FROM agendamentos WHERE salao_id = ? AND id = ?",
+                                  (db._sid(), int(arg))).fetchone()
             if not row:
                 return "Não achei esse agendamento."
             r = ferramentas.executar("cancelar_agendamento", {"id": int(arg)}, row["telefone"], self.enviar)

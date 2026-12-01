@@ -22,7 +22,7 @@ from fastapi import BackgroundTasks, FastAPI, Request, Response
 
 load_dotenv()
 
-from barbearia import configurar_log, db  # noqa: E402
+from barbearia import configurar_log, db, tenancy  # noqa: E402
 from barbearia import evolution as evo  # noqa: E402
 from barbearia.atendente import Atendente, _eh_dono, telefone_dono  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
@@ -30,6 +30,9 @@ from barbearia.ia import Gemini  # noqa: E402
 
 configurar_log()
 log = logging.getLogger("whatsapp")
+# Cada processo de bot atende um salão só (uma instância Evolution por salão)
+SALAO_ATUAL = tenancy.usar_salao_do_ambiente()
+log.info("Bot preso ao salao_id=%s", SALAO_ATUAL)
 
 _vistos: OrderedDict[str, None] = OrderedDict()
 _VISTOS_MAX = 2000
