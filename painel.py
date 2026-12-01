@@ -95,25 +95,41 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
   border:1px solid var(--line)}
-.nav-bar{display:flex;align-items:center;gap:8px;margin:0 0 16px}
-.nav-toggle{display:none;align-items:center;justify-content:center;gap:8px;
-  min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);
-  background:var(--white);color:var(--navy);font-weight:700;font-size:14px}
+.nav-bar{display:flex;align-items:center;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.nav-atalhos{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch}
+.nav-atalhos::-webkit-scrollbar{display:none}
+.nav-atalhos a{flex:0 0 auto;display:inline-flex;align-items:center;min-height:44px;
+  padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--white);
+  color:var(--muted);font-size:13px;font-weight:650;-webkit-tap-highlight-color:transparent}
+.nav-atalhos a:hover{background:#e4e8ef;color:var(--ink)}
+.nav-atalhos a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
+  background:var(--navy);color:#fff;font-weight:700;font-size:14px;margin-left:auto}
+.nav-toggle:hover{background:var(--navy-mid)}
 .nav-toggle .bars{display:inline-grid;gap:4px}
-.nav-toggle .bars i{display:block;width:16px;height:2px;background:var(--navy);border-radius:2px}
-.nav{display:flex;gap:6px;overflow-x:auto;padding:0 2px 8px;margin:0;flex:1;
-  scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;
-  mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 18px),transparent);
-  -webkit-mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 18px),transparent)}
-.nav::-webkit-scrollbar{display:none}
-.nav a,.nav-item{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;
-  min-height:44px;border-radius:999px;color:var(--muted);font-size:13px;font-weight:600;
-  background:transparent;border:1px solid transparent;white-space:nowrap;scroll-snap-align:start;
-  -webkit-tap-highlight-color:transparent}
-.nav a:hover,.nav-item:hover{background:#e4e8ef;color:var(--ink)}
+.nav-toggle .bars i{display:block;width:16px;height:2px;background:#fff;border-radius:2px}
+.nav{display:none;flex-direction:column;gap:4px}
+.nav .nav-grupo{display:block;margin:12px 4px 6px;font-size:10px;font-weight:700;
+  letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.nav .nav-grupo:first-child{margin-top:0}
+.nav a,.nav-item{display:flex;align-items:center;gap:8px;padding:14px 16px;min-height:48px;
+  border-radius:12px;color:var(--ink);font-size:15px;font-weight:600;
+  background:transparent;border:1px solid transparent;-webkit-tap-highlight-color:transparent}
+.nav a:hover,.nav-item:hover{background:#e4e8ef}
 .nav a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
-.nav a.sair{margin-left:auto;color:var(--muted);font-weight:500}
+.nav a.sair{margin-top:10px;border-color:var(--line);justify-content:center;color:var(--muted)}
 .nav-backdrop{display:none}
+body.nav-aberta{overflow:hidden;touch-action:none}
+body.nav-aberta .nav-backdrop{display:block;position:fixed;inset:0;z-index:50;
+  background:rgba(7,21,54,.42);border:0;padding:0;border-radius:0}
+body.nav-aberta .nav{
+  display:flex;position:fixed;z-index:60;top:0;right:0;bottom:0;width:min(90vw,340px);
+  margin:0;padding:calc(18px + env(safe-area-inset-top,0px)) 14px
+    calc(20px + env(safe-area-inset-bottom,0px));
+  overflow-y:auto;background:var(--white);border-left:1px solid var(--line);
+  box-shadow:-16px 0 40px #0b1f4a22;animation:nav-in .22s ease-out}
 .install-tip{display:none;margin:0 0 14px;padding:12px 14px;border-radius:12px;
   border:1px solid var(--line);background:var(--white);font-size:13px;line-height:1.45;color:var(--muted)}
 .install-tip[hidden]{display:none !important}
@@ -180,6 +196,9 @@ body.login-body{background:
   radial-gradient(1000px 520px at 15% -20%,#0b1f4a22 0%,transparent 55%),
   radial-gradient(800px 420px at 100% 0%,#16336e18 0%,transparent 50%),
   linear-gradient(180deg,#e7ecf5 0%,#eef1f5 40%,#e8ebf0 100%)}
+.nav-bar{position:sticky;top:0;z-index:40;padding:8px 0 10px;
+  background:linear-gradient(180deg,rgba(238,241,245,.96) 70%,rgba(238,241,245,0));
+  backdrop-filter:blur(8px)}
 @media(max-width:760px){
   .brand-name span{display:none}
   .card,.panel{padding:14px}
@@ -187,24 +206,8 @@ body.login-body{background:
   .shell{padding:12px 12px calc(28px + env(safe-area-inset-bottom,0px))}
   .topline{margin-bottom:10px}
   input,select,textarea,button{font-size:16px}
-  .nav-bar{position:sticky;top:0;z-index:40;margin:0 -12px 14px;padding:8px 12px;
-    background:rgba(238,241,245,.92);backdrop-filter:blur(10px);
-    border-bottom:1px solid var(--line)}
-  .nav-toggle{display:inline-flex}
-  .nav{display:none}
-  body.nav-aberta{overflow:hidden;touch-action:none}
-  body.nav-aberta .nav-backdrop{display:block;position:fixed;inset:0;z-index:50;
-    background:rgba(7,21,54,.42)}
-  body.nav-aberta .nav{
-    display:flex;flex-direction:column;gap:4px;position:fixed;z-index:60;
-    top:0;right:0;bottom:0;width:min(86vw,320px);margin:0;padding:
-      calc(18px + env(safe-area-inset-top,0px)) 14px calc(20px + env(safe-area-inset-bottom,0px));
-    overflow-y:auto;background:var(--white);border-left:1px solid var(--line);
-    box-shadow:-16px 0 40px #0b1f4a22;mask-image:none;-webkit-mask-image:none;
-    scroll-snap-type:none;animation:nav-in .22s ease-out}
-  body.nav-aberta .nav a{width:100%;border-radius:12px;justify-content:flex-start;
-    padding:14px 16px;font-size:15px;border:1px solid transparent}
-  body.nav-aberta .nav a.sair{margin:10px 0 0;border-color:var(--line);justify-content:center}
+  .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line);
+    background:rgba(238,241,245,.92)}
   .install-tip{display:block}
 }
 @keyframes nav-in{from{transform:translateX(12px);opacity:.6}to{transform:none;opacity:1}}
@@ -338,37 +341,53 @@ def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> st
 
 def _montar_nav(*, admin: bool, caminho: str) -> str:
     if admin:
-        links = [
+        atalhos = [
+            _link_nav("/admin", "Salões", caminho),
+            _link_nav("/admin/usuarios", "Usuários", caminho),
+        ]
+        menu = [
+            '<span class="nav-grupo">Admin</span>',
             _link_nav("/admin", "Salões", caminho),
             _link_nav("/admin/usuarios", "Usuários", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Administração"
     else:
-        links = [
+        atalhos = [
+            _link_nav("/", "Agenda", caminho),
+            _link_nav("/estoque", "Estoque", caminho),
+            _link_nav("/whatsapp", "WhatsApp", caminho),
+            _link_nav("/salao", "Salão", caminho),
+        ]
+        menu = [
+            '<span class="nav-grupo">Dia a dia</span>',
             _link_nav("/", "Agenda", caminho),
             _link_nav("/bloqueios", "Folgas", caminho),
             _link_nav("/avaliacoes", "Avaliações", caminho),
+            '<span class="nav-grupo">Casa</span>',
             _link_nav("/profissionais", "Barbeiros", caminho),
             _link_nav("/servicos", "Tabela de valores", caminho),
             _link_nav("/estoque", "Estoque", caminho),
             _link_nav("/despesas", "Despesas", caminho),
+            '<span class="nav-grupo">Conexões</span>',
             _link_nav("/integracoes", "Agenda Google", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
-            _link_nav("/salao", "Salão", caminho),
             _link_nav("/sem-chat", "Sem chat", caminho),
+            '<span class="nav-grupo">Salão</span>',
+            _link_nav("/salao", "Salão", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
-        label = "Principal"
+        label = "Menu do salão"
     return f"""
 <div class="nav-bar">
+  <div class="nav-atalhos" aria-label="Atalhos">{"".join(atalhos)}</div>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false"
     aria-controls="nav-principal">
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     Menu
   </button>
   <nav class="nav" id="nav-principal" aria-label="{label}">
-    {"".join(links)}
+    {"".join(menu)}
   </nav>
 </div>
 <button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Fechar menu"></button>"""
