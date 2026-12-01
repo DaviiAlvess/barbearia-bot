@@ -11,7 +11,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from datetime import timedelta
 
-from barbearia import agenda, db, ferramentas, guardrails, humanizar, persona
+from barbearia import agenda, contexto_conversa, db, ferramentas, guardrails, humanizar, persona
 from barbearia.ia import ErroIA, _limpar_part
 
 log = logging.getLogger(__name__)
@@ -65,12 +65,16 @@ _PALAVRAS_ATENDIMENTO = (
 _CONFIRMACOES = {
     "sim", "s", "ss", "ssim", "siim", "yes", "pode", "pode sim", "pode ser",
     "fechou", "fecha", "fechado", "blz", "beleza", "show", "ok", "okay", "certo",
-    "isso", "isso aí", "isso ai", "uhum", "ahm", "confirma", "confirmo", "manda",
-    "marca", "pode marcar", "quero sim",
+    "isso", "isso aí", "isso ai", "uhum", "uhm", "ahm", "confirma", "confirmo",
+    "manda", "marca", "pode marcar", "quero sim", "fechou então", "fechou entao",
+    "vamos", "bora", "tá", "ta", "tá bom", "ta bom", "tudo bem", "combinado",
+    "positivo", "isso mesmo", "exato", "pode ir", "manda ver", "fechado então",
 }
 _NEGACOES = {
     "nao", "não", "n", "nn", "no", "nop", "negativo", "deixa", "deixa quieto",
     "depois", "agora nao", "agora não", "cancela", "melhor nao", "melhor não",
+    "deixa pra depois", "deixa para depois", "só olhando",
+    "so olhando", "ainda não", "ainda nao", "vou pensar", "mais tarde",
 }
 
 
@@ -192,9 +196,19 @@ class Atendente:
                 conversa_nova = False
 
             pendentes = agenda.agendamentos_futuros(telefone)
+            cliente = db.obter_cliente(telefone)
+            coach = contexto_conversa.dica_turno(
+                texto, hist=hist, cliente=cliente, pendentes=pendentes,
+            )
+            if coach:
+                texto_ia = f"{coach}\n{texto_ia}"
+                # conversa já rolando + pedido concreto → não reabre recepção
+                if hist and any(x in coach for x in ("serviço=", "quando=", "hora=", "marcar")):
+                    conversa_nova = False
+
             modo_dono = _eh_dono(telefone)
             instrucoes = persona.montar(
-                db.obter_cliente(telefone),
+                cliente,
                 db.ultimo_atendimento(telefone),
                 conversa_nova,
                 pendentes=pendentes,

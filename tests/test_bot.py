@@ -379,8 +379,29 @@ def test_dica_sim_nao_curto():
     from barbearia.atendente import _dica_resposta_curta
     assert "confirmou" in _dica_resposta_curta("sim").lower()
     assert "confirmou" in _dica_resposta_curta("blz").lower()
+    assert "confirmou" in _dica_resposta_curta("combinado").lower()
     assert "recusou" in _dica_resposta_curta("não").lower()
+    assert "recusou" in _dica_resposta_curta("vou pensar").lower()
     assert _dica_resposta_curta("quero marcar sábado") is None
+
+
+def test_contexto_conversa_extrai_slots_e_intencao():
+    from barbearia import contexto_conversa
+    dica = contexto_conversa.dica_turno(
+        "kero corte sabado 15h com o Rafael, sou o João",
+        hist=[],
+        cliente=None,
+        pendentes=[],
+    )
+    assert dica and "marcar" in dica
+    assert "serviço=Corte" in dica
+    assert "barbeiro=Rafael" in dica
+    assert "quando=" in dica and "hora=15:00" in dica
+    assert "Não peça de novo" in dica
+
+    hist = [{"role": "model", "parts": [{"text": "Prefere 14:00 ou 15:00?"}]}]
+    amb = contexto_conversa.dica_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
+    assert amb and "mais de um horário" in amb.lower()
 
 
 def test_baloes():
@@ -389,13 +410,15 @@ def test_baloes():
     assert 0.5 < humanizar.tempo_digitando("oi") < 7
     assert humanizar.suavizar_tom("Claro! Beleza, Marcos.") == "Beleza, Marcos."
     assert "Perfeito" not in humanizar.em_baloes("Perfeito! Fechou às 14h.")[0]
+    baloes_pin = humanizar.em_baloes("Fechado, Marcos! Sábado às 14:00.\n📍 Rua Exemplo, 123")
+    assert len(baloes_pin) == 2 and "📍" in baloes_pin[1]
     txt = persona.montar(None, None, True)
-    assert "tom humano" in txt.lower() or "ecoe" in txt.lower()
+    assert "MENTALIDADE DE ATENDIMENTO" in txt
     assert "Claro!" in txt  # anti-exemplo na persona
     assert "PERSONALIDADE" in txt
     assert "google_agenda" in txt.lower() or "Google Agenda" in txt
     assert "NUNCA diga que está marcado" in txt
-    assert "Remarcar (fluxo completo)" in persona.montar(None, None, True)
+    assert "JOGADAS DE MESTRE" in persona.montar(None, None, True)
 
 
 def test_agendar_salva_no_app_e_tenta_google(monkeypatch):
