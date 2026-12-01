@@ -728,9 +728,9 @@ def test_painel_whatsapp_qr(monkeypatch):
     monkeypatch.setenv("PAINEL_SENHA", "s3nha")
     monkeypatch.setattr(
         evo, "status_para_painel",
-        lambda: {"conectado": False, "temQr": True, "idadeQrSegundos": 2},
+        lambda instance=None: {"conectado": False, "temQr": True, "idadeQrSegundos": 2},
     )
-    monkeypatch.setattr(evo, "qr_png_bytes", lambda: b"\x89PNG\r\n\x1a\nfake")
+    monkeypatch.setattr(evo, "qr_png_bytes", lambda instance=None: b"\x89PNG\r\n\x1a\nfake")
 
     c = TestClient(painel.app)
     assert c.get("/whatsapp", follow_redirects=False).status_code == 303
@@ -745,9 +745,9 @@ def test_painel_whatsapp_qr(monkeypatch):
     monkeypatch.setenv("TELEFONE_DONO", "557581829675")
     monkeypatch.setattr(
         evo, "status_para_painel",
-        lambda: {"conectado": True, "temQr": False, "numero": "5575999990000"},
+        lambda instance=None: {"conectado": True, "temQr": False, "numero": "5575999990000"},
     )
-    monkeypatch.setattr(evo, "numero_conectado", lambda: "5575999990000")
+    monkeypatch.setattr(evo, "numero_conectado", lambda instance=None: "5575999990000")
     r = c.get("/whatsapp")
     assert r.status_code == 200 and "Conectado" in r.text
     assert "5575999990000" in r.text  # aparelho do QR
@@ -756,8 +756,16 @@ def test_painel_whatsapp_qr(monkeypatch):
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
     chamado = {"logout": 0, "conectar": 0}
-    monkeypatch.setattr(evo, "logout", lambda: chamado.__setitem__("logout", chamado["logout"] + 1))
-    monkeypatch.setattr(evo, "conectar", lambda: chamado.__setitem__("conectar", chamado["conectar"] + 1) or {})
+
+    def _logout(instance=None):
+        chamado["logout"] += 1
+
+    def _conectar(instance=None):
+        chamado["conectar"] += 1
+        return {}
+
+    monkeypatch.setattr(evo, "logout", _logout)
+    monkeypatch.setattr(evo, "conectar", _conectar)
     r = c.post("/whatsapp/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "/whatsapp" in r.headers["location"]
     assert chamado["logout"] == 1 and chamado["conectar"] == 1
@@ -897,9 +905,17 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     from fastapi.testclient import TestClient
 
     import painel
+    from barbearia import contas
     from barbearia import evolution as evo
-    monkeypatch.setattr(evo, "status_para_painel", lambda: {"conectado": False, "temQr": True})
-    monkeypatch.setattr(evo, "qr_png_bytes", lambda: b"\x89PNG\r\n\x1a\nfake")
+    monkeypatch.setattr(
+        evo, "status_para_painel",
+        lambda instance=None: {"conectado": False, "temQr": True, "instance": instance or "x"},
+    )
+    monkeypatch.setattr(evo, "qr_png_bytes", lambda instance=None: b"\x89PNG\r\n\x1a\nfake")
+    monkeypatch.setattr(evo, "numero_conectado", lambda instance=None: None)
+    monkeypatch.setattr(evo, "reiniciar_qr", lambda instance=None: {})
+    monkeypatch.setattr(evo, "logout", lambda instance=None: None)
+    monkeypatch.setattr(evo, "conectar", lambda instance=None: {})
     agenda.agendar(TEL, "Cliente do Um", SABADO, "09:00", "Corte", "Rafael")
 
     admin = TestClient(painel.app)
@@ -918,16 +934,53 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
 
+    # admin troca senha e usuário
+    r = admin.post(
+        "/admin/usuarios/dono2/senha",
+        data={"senha": "senha99"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=senha" in r.headers["location"]
+    r = admin.post(
+        "/admin/usuarios/dono2/renomear",
+        data={"novo_username": "dono-centro"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "dono-centro" in r.headers["location"]
+    assert contas.instance_evolution(2).startswith("salao-2-")
+
     dono2 = TestClient(painel.app)
-    r = dono2.post("/login", data={"username": "Dono2", "senha": "senha22", "next": "/"}, follow_redirects=False)
+    r = dono2.post(
+        "/login",
+        data={"username": "dono-centro", "senha": "senha99", "next": "/"},
+        follow_redirects=False,
+    )
     assert r.status_code == 303 and r.headers["location"] == "/"
     r = dono2.get(f"/?data={SABADO}")
     assert "Barbearia Centro" in r.text and "Cliente do Um" not in r.text
     assert dono2.get("/admin").status_code == 403
-    # a instância Evolution deste servidor é do salão 1
-    assert "ainda não foi ligado" in dono2.get("/whatsapp").text
-    assert dono2.get("/whatsapp/qr.png").status_code == 404
-    assert dono2.post("/whatsapp/desconectar").status_code == 404
+    # chave Gemini só no Perfil do dono
+    perfil = dono2.get("/salao")
+    assert perfil.status_code == 200 and "Perfil" in perfil.text and "Chave Gemini" in perfil.text
+    r = dono2.post(
+        "/salao",
+        data={
+            "nome": "Barbearia Centro",
+            "endereco": "Rua A, 1",
+            "telefone_dono": "5575999990000",
+            "gemini_api_key": "AIzaSyDonoCentro999",
+            "manter_gemini": "1",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and contas.gemini_api_key(2) == "AIzaSyDonoCentro999"
+    # cada salão tem WhatsApp próprio (instância Evolution separada)
+    wa2 = dono2.get("/whatsapp")
+    assert wa2.status_code == 200 and "Escaneie o QR" in wa2.text
+    assert contas.instance_evolution(2) in wa2.text
+    assert "Perfil" in wa2.text  # aviso aponta para o perfil
+    assert dono2.get("/whatsapp/qr.png").status_code == 200
+    assert dono2.post("/whatsapp/desconectar", follow_redirects=False).status_code == 303
 
     dono1 = TestClient(painel.app)
     r = dono1.post("/login", data={"username": "", "senha": "s3nha", "next": "/"}, follow_redirects=False)
@@ -936,10 +989,14 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     assert "Escaneie o QR" in dono1.get("/whatsapp").text
 
     # desativar o dono derruba a sessão dele na hora
-    r = admin.post("/admin/usuarios/desativar", data={"username": "dono2"}, follow_redirects=False)
+    r = admin.post(
+        "/admin/usuarios/desativar",
+        data={"username": "dono-centro"},
+        follow_redirects=False,
+    )
     assert "ok=desativado" in r.headers["location"]
     assert "/login" in dono2.get("/", follow_redirects=False).headers["location"]
-    assert dono2.post("/login", data={"username": "dono2", "senha": "senha22"}).status_code == 200
+    assert dono2.post("/login", data={"username": "dono-centro", "senha": "senha99"}).status_code == 200
 
     # cookie adulterado (troca de salão) não vale
     token = dono1.cookies.get(painel.COOKIE_SESSAO)

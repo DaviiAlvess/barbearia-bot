@@ -356,7 +356,7 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/", "Agenda", caminho),
             _link_nav("/estoque", "Estoque", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
-            _link_nav("/salao", "Salão", caminho),
+            _link_nav("/salao", "Perfil", caminho),
         ]
         menu = [
             '<span class="nav-grupo">Dia a dia</span>',
@@ -372,8 +372,8 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/integracoes", "Agenda Google", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
             _link_nav("/sem-chat", "Sem chat", caminho),
-            '<span class="nav-grupo">Salão</span>',
-            _link_nav("/salao", "Salão", caminho),
+            '<span class="nav-grupo">Conta</span>',
+            _link_nav("/salao", "Perfil", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Menu do salão"
@@ -488,9 +488,9 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 </body></html>""")
 
 
-def _status_whatsapp() -> dict:
+def _status_whatsapp(instance: str | None = None) -> dict:
     try:
-        return evo.status_para_painel()
+        return evo.status_para_painel(instance or contas.instance_evolution())
     except Exception as exc:  # noqa: BLE001
         return {"conectado": False, "temQr": False, "erro": str(exc)}
 
@@ -677,19 +677,33 @@ def desbloquear(data: str = Form(...), barbeiro: str = Form("")):
 
 @app.get("/salao", dependencies=[Depends(autenticar)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
+    """Perfil do dono: dados do salão + chave Gemini deste perfil."""
     nome = db.nome_salao()
     end = db.endereco()
     tel_dono = db.telefone_dono_cadastrado()
+    sid = int(tenancy.salao_id())
+    gemini = contas.gemini_api_key(sid)
+    gemini_mask = contas.mascarar_chave(gemini)
+    instance = contas.instance_evolution(sid)
     msg = ""
-    if ok:
-        msg = '<p class="ok">Dados do salão salvos. O WhatsApp já usa nome, endereço e número do dono.</p>'
+    if ok == "1":
+        msg = '<p class="ok">Perfil salvo.</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
-    corpo = f"""<div class=card>
+    gemini_atual = (
+        e(gemini_mask) if gemini_mask
+        else ("usando padrão do servidor" if sid == 1 else "não cadastrada")
+    )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">CONTA</span>
+      <h1>Perfil</h1>
+      <p>Dados do seu salão e a chave Gemini deste perfil.</p>
+    </section>
+    <div class=card>
     <h2>Seu salão</h2>
     <p class=vazio>Nome e endereço aparecem no painel, nas conversas e nos lembretes.
-    O <b>WhatsApp do dono</b> cadastrado aqui recebe #agenda, alertas e comandos
-    (o app continua sendo {e(config.NOME_APP)}).</p>
+    O WhatsApp do dono recebe #agenda e alertas.</p>
     {msg}
     <form method=post action=/salao>
       <label for=nome>Nome do salão</label>
@@ -702,10 +716,21 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       <input id=telefone_dono name=telefone_dono maxlength=20 required
        value="{e(tel_dono)}" inputmode=numeric pattern="[0-9]+"
        placeholder="Ex.: 557581829675 (55 + DDD + número)">
-      <button type=submit>Salvar</button>
+      <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+      <h3>Chave Gemini</h3>
+      <p class=vazio>Cole aqui a chave deste perfil
+      (<a class=text-link href="https://aistudio.google.com/apikey" target=_blank rel=noopener>Google AI Studio</a>).
+      Cada salão usa a sua. Atual: <b>{gemini_atual}</b></p>
+      <label for=gemini>Chave Gemini</label>
+      <input id=gemini name=gemini_api_key maxlength=200 autocomplete=off
+       placeholder="AIza… (deixe em branco para não alterar)">
+      <input type=hidden name=manter_gemini value="1">
+      <p class=vazio>WhatsApp deste perfil: instância <code>{e(instance)}</code>
+      — conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
+      <button type=submit>Salvar perfil</button>
     </form>
     </div>"""
-    return pagina("Salão", corpo)
+    return pagina("Perfil", corpo)
 
 
 @app.post("/salao", dependencies=[Depends(autenticar)])
@@ -713,6 +738,8 @@ def salvar_salao(
     nome: str = Form(...),
     endereco: str = Form(...),
     telefone_dono: str = Form(...),
+    gemini_api_key: str = Form(""),
+    manter_gemini: str = Form(""),
 ):
     nome = (nome or "").strip()[:80]
     if not nome:
@@ -721,6 +748,12 @@ def salvar_salao(
         db.salvar_config("nome_salao", nome)
         db.salvar_endereco(endereco)
         db.salvar_telefone_dono(telefone_dono)
+        # só grava Gemini se o campo veio preenchido (em branco = não altera)
+        chave = (gemini_api_key or "").strip()
+        if chave:
+            contas.salvar_gemini_api_key(int(tenancy.salao_id()), chave)
+        elif manter_gemini == "0":
+            contas.salvar_gemini_api_key(int(tenancy.salao_id()), "")
     except ValueError as exc:
         return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/salao?ok=1", status_code=303)
@@ -1191,49 +1224,50 @@ def ver_avaliacoes():
     return pagina("Avaliações", corpo)
 
 
-def _whatsapp_deste_salao() -> bool:
-    """A instância Evolution deste servidor pertence a um salão só (EVOLUTION_SALAO_ID, padrão 1)."""
-    return db._sid() == int(os.getenv("EVOLUTION_SALAO_ID") or 1)
-
-
-def exigir_whatsapp_do_salao() -> None:
-    if not _whatsapp_deste_salao():
-        raise HTTPException(404, "WhatsApp deste salão não está ligado neste servidor.")
+def _instance_whatsapp_atual() -> str:
+    return contas.instance_evolution(int(tenancy.salao_id()))
 
 
 @app.get("/whatsapp", dependencies=[Depends(autenticar)])
 def ver_whatsapp(ok: str | None = None):
-    """Só status + QR para conectar o celular. Não mostra conversas."""
-    if not _whatsapp_deste_salao():
-        corpo = """<div class=card><h3>WhatsApp</h3>
-        <p class=aviso>O WhatsApp deste salão ainda não foi ligado neste servidor.</p>
-        <p class=vazio>Cada salão usa um número próprio. Fale com o administrador para ativar.</p></div>"""
-        return pagina("WhatsApp", corpo)
-    st = _status_whatsapp()
+    """Status + QR do WhatsApp deste salão (instância Evolution própria)."""
+    instance = _instance_whatsapp_atual()
+    st = _status_whatsapp(instance)
+    gemini_ok = bool(contas.gemini_api_key(int(tenancy.salao_id())))
+    aviso_gemini = ""
+    if not gemini_ok:
+        aviso_gemini = (
+            '<p class="aviso">Cadastre a chave Gemini no '
+            '<a class="text-link" href="/salao">Perfil</a> para o bot responder.</p>'
+        )
+
     if st.get("erro") and not st.get("conectado") and not st.get("temQr"):
         corpo = f"""<div class=card><h3>WhatsApp</h3>
+        {aviso_gemini}
         <p class=aviso>Não consegui falar com a Evolution API.</p>
         <p class=vazio>{e(st['erro'])}</p>
+        <p>Instância deste salão: <code>{e(instance)}</code></p>
         <p>Confira se o container <code>evolution</code> está no ar.</p>
         <p><a href="/whatsapp">Tentar de novo</a></p></div>"""
         return pagina("WhatsApp", corpo, refresh=8)
 
     if st.get("conectado"):
-        num = st.get("numero") or evo.numero_conectado() or ""
+        num = st.get("numero") or evo.numero_conectado(instance) or ""
         num_txt = e(num) if num else "(ainda não li o número)"
         dono = db.telefone_dono_cadastrado()
         dono_txt = e(dono) if dono else "(cadastre em Salão)"
         corpo = f"""<div class=card><h3>WhatsApp</h3>
+        {aviso_gemini}
         <p class=ok>Conectado. Não precisa escanear QR.</p>
+        <p>Instância: <code>{e(instance)}</code></p>
         <p>Aparelho do QR: <b>{num_txt}</b></p>
         <p>Dono cadastrado (#agenda / alertas): <b>{dono_txt}</b>
-        — <a href="/salao">alterar em Salão</a></p>
-        <p class=vazio>Comandos # e alertas usam sempre o número cadastrado, não o do QR.</p>
+        — <a href="/salao">alterar no Perfil</a></p>
+        <p class=vazio>Cada salão tem WhatsApp separado. Comandos # usam o número cadastrado.</p>
         <form method=post action=/whatsapp/desconectar style="margin:14px 0 8px"
          onsubmit="return confirm('Desconectar este celular? O bot para de receber mensagens até escanear um QR novo.')">
           <button type=submit class=perigo>Desconectar celular</button>
         </form>
-        <p class=vazio>Depois de desconectar, esta página mostra o QR para conectar outro aparelho.</p>
         <p><a href="/whatsapp">Atualizar</a></p></div>"""
         return pagina("WhatsApp", corpo, refresh=30)
 
@@ -1246,7 +1280,8 @@ def ver_whatsapp(ok: str | None = None):
         idade_txt = f"QR gerado há {idade}s." if idade is not None else ""
         ts = int(time.time())
         corpo = f"""<div class=card><h3>Escaneie o QR</h3>
-        {aviso_ok}
+        {aviso_gemini}{aviso_ok}
+        <p class=vazio>Instância deste salão: <code>{e(instance)}</code></p>
         <ol class=passos>
           <li>No <b>mesmo celular</b> do WhatsApp: <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
           <li>Escaneie <b>este</b> QR (ele muda a cada ~20s — use o mais novo)</li>
@@ -1259,17 +1294,18 @@ def ver_whatsapp(ok: str | None = None):
         return pagina("WhatsApp", corpo, refresh=4)
 
     corpo = f"""<div class=card><h3>WhatsApp</h3>
-    {aviso_ok}
+    {aviso_gemini}{aviso_ok}
     <p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>
+    <p class=vazio>Instância: <code>{e(instance)}</code></p>
     <p><a href="/whatsapp">Atualizar</a> ·
     <form method=post action=/whatsapp/reiniciar style="display:inline">
     <button type=submit>Gerar QR novo</button></form></p></div>"""
     return pagina("WhatsApp", corpo, refresh=5)
 
 
-@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
+@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar)])
 def whatsapp_qr_png():
-    png = evo.qr_png_bytes()
+    png = evo.qr_png_bytes(_instance_whatsapp_atual())
     if not png:
         raise HTTPException(404, "Sem QR no momento")
     return Response(
@@ -1278,20 +1314,21 @@ def whatsapp_qr_png():
     )
 
 
-@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
+@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar)])
 def whatsapp_reiniciar():
     with contextlib.suppress(Exception):
-        evo.reiniciar_qr()
+        evo.reiniciar_qr(_instance_whatsapp_atual())
     return RedirectResponse("/whatsapp", status_code=303)
 
 
-@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar), Depends(exigir_whatsapp_do_salao)])
+@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar)])
 def whatsapp_desconectar():
     """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo."""
+    instance = _instance_whatsapp_atual()
     with contextlib.suppress(Exception):
-        evo.logout()
+        evo.logout(instance)
     with contextlib.suppress(Exception):
-        evo.conectar()  # gera QR novo para o próximo aparelho
+        evo.conectar(instance)
     return RedirectResponse("/whatsapp?ok=desconectado", status_code=303)
 
 
@@ -1645,6 +1682,10 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
     forms = ""
     for s in contas.listar_saloes(apenas_ativos=False):
         resumo = contas.resumo_salao(s["id"])
+        inst = contas.instance_evolution(int(s["id"]))
+        gem = contas.mascarar_chave(contas.gemini_api_key(int(s["id"]))) or (
+            "padrão .env" if int(s["id"]) == 1 else "sem chave"
+        )
         acao = ""
         if s["ativo"] and s["id"] != 1:
             fid = f"des-{s['id']}"
@@ -1661,13 +1702,14 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
             f"<tr><td>{s['id']}</td><td>{e(resumo['nome'])}<br><small>{e(s['slug'])}</small></td>"
             f"<td>{status_txt}</td>"
             f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
-            f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small></td>"
+            f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small><br>"
+            f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini (perfil): {e(gem)}</small></td>"
             f"<td>{acao}</td></tr>"
         )
     corpo = f"""<div class=card>
     <h2>Salões</h2>
-    <p class=vazio>Cada salão tem agenda, clientes, conversas e catálogo separados.
-    O salão 1 é o principal (dados de antes do multi-salão).</p>
+    <p class=vazio>Cada salão tem agenda e WhatsApp próprios.
+    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele (não aqui).</p>
     {msg}
     {forms}
     <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
@@ -1687,7 +1729,8 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
       </div>
       <button type=submit>Criar salão</button>
     </form>
-    <p class=vazio>O bot de WhatsApp de cada salão roda separado, com <code>SALAO_ID</code> no .env.</p>
+    <p class=vazio>Ao criar, já nasce a instância WhatsApp (<code>salao-ID-slug</code>).
+    O dono conecta o QR e cola a chave Gemini em <b>Perfil</b>.</p>
     </div>"""
     return pagina("Salões", corpo, admin=True)
 
@@ -1715,8 +1758,12 @@ def admin_desativar_salao(salao_id: int = Form(...)):
 @app.get("/admin/usuarios")
 def admin_usuarios(ok: str | None = None, erro: str | None = None,
                    user: dict[str, Any] = Depends(autenticar_admin)):
-    msg = _msg_admin(ok, erro, {"criado": "Dono criado. Ele entra com esse usuário e senha.",
-                                "desativado": "Usuário desativado."})
+    msg = _msg_admin(ok, erro, {
+        "criado": "Dono criado. Ele entra com esse usuário e senha.",
+        "desativado": "Usuário desativado.",
+        "senha": "Senha atualizada.",
+        "renomeado": "Usuário renomeado.",
+    })
     opcoes = "".join(
         f'<option value="{s["id"]}">#{s["id"]} {e(s["nome"])}</option>'
         for s in contas.listar_saloes(apenas_ativos=True)
@@ -1724,15 +1771,15 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
     linhas = ""
     forms = ""
     for i, u in enumerate(contas.listar_usuarios()):
-        acao = ""
+        acao = f'<a class="text-link" href="/admin/usuarios/{quote(u["username"])}">Editar</a>'
         if u["ativo"] and u["papel"] != "admin" and u["username"] != user["username"]:
             fid = f"desu-{i}"
             forms += (
                 f'<form id="{fid}" method=post action=/admin/usuarios/desativar style="display:none">'
                 f'<input type=hidden name=username value="{e(u["username"])}"></form>'
             )
-            acao = (
-                f'<button class=perigo type=submit form="{fid}" '
+            acao += (
+                f' · <button class=perigo type=submit form="{fid}" '
                 f"onclick=\"return confirm('Desativar {e(u['username'])}?')\">Desativar</button>"
             )
         status_txt = '<span class="ok">ativo</span>' if u["ativo"] else '<span class="vazio">inativo</span>'
@@ -1743,7 +1790,7 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
         )
     corpo = f"""<div class=card>
     <h2>Usuários</h2>
-    <p class=vazio>Cada dono só enxerga o próprio salão. O admin cuida dos salões e contas.</p>
+    <p class=vazio>O admin pode trocar usuário e senha de cada conta.</p>
     {msg}
     {forms}
     <table><tr><th>Usuário</th><th>Papel</th><th>Salão</th><th>Status</th><th></th></tr>{linhas}</table>
@@ -1760,6 +1807,58 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
     </form>
     </div>"""
     return pagina("Usuários", corpo, admin=True)
+
+
+@app.get("/admin/usuarios/{username}")
+def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None = None,
+                         _user: dict[str, Any] = Depends(autenticar_admin)):
+    alvo = contas.obter_usuario(username)
+    if not alvo:
+        raise HTTPException(404, "Usuário não encontrado")
+    msg = _msg_admin(ok, erro, {"senha": "Senha atualizada.", "renomeado": "Usuário renomeado."})
+    salao_txt = f"#{alvo['salao_id']}" if alvo.get("salao_id") else "admin global"
+    corpo = f"""<div class=card>
+    <h2>Conta: {e(alvo['username'])}</h2>
+    <p class=vazio>Papel: {e(alvo['papel'])} · Salão: {e(salao_txt)}</p>
+    {msg}
+    <h3>Trocar usuário</h3>
+    <form method=post action="/admin/usuarios/{quote(alvo['username'])}/renomear" class=form-row>
+      <div><label>Novo usuário</label>
+        <input name=novo_username required minlength=3 maxlength=40
+         value="{e(alvo['username'])}" autocapitalize=none spellcheck=false></div>
+      <button type=submit>Salvar usuário</button>
+    </form>
+    <h3>Nova senha</h3>
+    <form method=post action="/admin/usuarios/{quote(alvo['username'])}/senha" class=form-row>
+      <div><label>Senha</label>
+        <input name=senha type=password required minlength=6 autocomplete=new-password></div>
+      <button type=submit>Salvar senha</button>
+    </form>
+    <p style="margin-top:14px"><a class="text-link" href="/admin/usuarios">← Voltar</a></p>
+    </div>"""
+    return pagina("Usuário", corpo, admin=True)
+
+
+@app.post("/admin/usuarios/{username}/senha", dependencies=[Depends(autenticar_admin)])
+def admin_trocar_senha(username: str, senha: str = Form(...)):
+    try:
+        contas.alterar_senha(username, senha)
+    except ValueError as exc:
+        return RedirectResponse(
+            f"/admin/usuarios/{quote(username)}?erro=" + quote(str(exc)), status_code=303,
+        )
+    return RedirectResponse(f"/admin/usuarios/{quote(username)}?ok=senha", status_code=303)
+
+
+@app.post("/admin/usuarios/{username}/renomear", dependencies=[Depends(autenticar_admin)])
+def admin_renomear_usuario(username: str, novo_username: str = Form(...)):
+    try:
+        novo = contas.renomear_usuario(username, novo_username)
+    except ValueError as exc:
+        return RedirectResponse(
+            f"/admin/usuarios/{quote(username)}?erro=" + quote(str(exc)), status_code=303,
+        )
+    return RedirectResponse(f"/admin/usuarios/{quote(novo)}?ok=renomeado", status_code=303)
 
 
 @app.post("/admin/usuarios/criar", dependencies=[Depends(autenticar_admin)])

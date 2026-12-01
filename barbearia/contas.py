@@ -11,6 +11,7 @@ import config
 from barbearia import db, tenancy
 
 _SLUG_OK = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_USER_OK = re.compile(r"^[a-z0-9._-]{3,40}$")
 
 
 def hash_senha(senha: str) -> str:
@@ -60,6 +61,13 @@ def garantir_plataforma() -> None:
                    WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE username = 'dono')""",
                 (hash_senha(dono_pass),),
             )
+        # salão principal: grava a instância Evolution do .env se ainda estiver vazia
+        inst = (os.getenv("EVOLUTION_INSTANCE") or "barbearia").strip() or "barbearia"
+        con.execute(
+            """UPDATE saloes SET evolution_instance = ?
+               WHERE id = 1 AND (evolution_instance IS NULL OR evolution_instance = '')""",
+            (inst,),
+        )
 
 
 def autenticar(username: str, senha: str) -> dict[str, Any] | None:
@@ -82,8 +90,13 @@ def autenticar(username: str, senha: str) -> dict[str, Any] | None:
     }
 
 
+def _cols_salao() -> str:
+    return ("id, slug, nome, endereco, telefone_dono, ativo, criado_em, "
+            "gemini_api_key, evolution_instance")
+
+
 def listar_saloes(apenas_ativos: bool = True) -> list[dict[str, Any]]:
-    sql = "SELECT id, slug, nome, endereco, telefone_dono, ativo, criado_em FROM saloes"
+    sql = f"SELECT {_cols_salao()} FROM saloes"
     if apenas_ativos:
         sql += " WHERE ativo = 1"
     sql += " ORDER BY id"
@@ -94,10 +107,15 @@ def listar_saloes(apenas_ativos: bool = True) -> list[dict[str, Any]]:
 def obter_salao(salao_id: int) -> dict[str, Any] | None:
     with db.conexao() as con:
         row = con.execute(
-            "SELECT id, slug, nome, endereco, telefone_dono, ativo FROM saloes WHERE id = ?",
+            f"SELECT {_cols_salao()} FROM saloes WHERE id = ?",
             (salao_id,),
         ).fetchone()
     return dict(row) if row else None
+
+
+def _nome_instance(slug: str, salao_id: int) -> str:
+    base = re.sub(r"[^a-z0-9-]", "", (slug or "").lower())[:24] or f"s{salao_id}"
+    return f"salao-{salao_id}-{base}"[:60]
 
 
 def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "") -> int:
@@ -114,7 +132,10 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
             (slug, nome, endereco.strip(), telefone_dono.strip()),
         )
         sid = int(cur.lastrowid)
-    # cadastro do salão nas configurações dele (serviços/equipe caem no padrão do config.py)
+        con.execute(
+            "UPDATE saloes SET evolution_instance = ? WHERE id = ?",
+            (_nome_instance(slug, sid), sid),
+        )
     token = tenancy.definir_salao(sid)
     try:
         db.salvar_config("nome_salao", nome[:80])
@@ -125,6 +146,78 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
     finally:
         tenancy.limpar_salao(token)
     return sid
+
+
+def instance_evolution(salao_id: int | None = None) -> str:
+    """Nome da instância WhatsApp do salão (fallback: EVOLUTION_INSTANCE no salão 1)."""
+    sid = int(salao_id if salao_id is not None else tenancy.salao_id())
+    salao = obter_salao(sid)
+    nome = ((salao or {}).get("evolution_instance") or "").strip()
+    if nome:
+        return nome
+    if sid == 1:
+        # instalação antiga: salão principal usa a instância do .env
+        return (os.getenv("EVOLUTION_INSTANCE") or "barbearia").strip() or "barbearia"
+    # garante um nome estável e grava
+    slug = (salao or {}).get("slug") or f"s{sid}"
+    nome = _nome_instance(str(slug), sid)
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE saloes SET evolution_instance = ? WHERE id = ? AND "
+            "(evolution_instance IS NULL OR evolution_instance = '')",
+            (nome, sid),
+        )
+    return nome
+
+
+def salao_da_instance(instance: str) -> int | None:
+    nome = (instance or "").strip().lower()
+    if not nome:
+        return None
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT id FROM saloes WHERE lower(evolution_instance) = ? AND ativo = 1",
+            (nome,),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+    # fallback salão 1 → instância do .env
+    env_inst = (os.getenv("EVOLUTION_INSTANCE") or "barbearia").strip().lower()
+    if nome == env_inst:
+        return 1
+    return None
+
+
+def gemini_api_key(salao_id: int | None = None) -> str:
+    """Chave Gemini do salão. Salão 1 cai no GEMINI_API_KEY do .env se ainda estiver vazio."""
+    sid = int(salao_id if salao_id is not None else tenancy.salao_id())
+    salao = obter_salao(sid) or {}
+    key = (salao.get("gemini_api_key") or "").strip()
+    if key:
+        return key
+    if sid == 1:
+        return (os.getenv("GEMINI_API_KEY") or "").strip()
+    return ""
+
+
+def salvar_gemini_api_key(salao_id: int, api_key: str) -> None:
+    key = (api_key or "").strip()
+    if key and len(key) < 10:
+        raise ValueError("Chave Gemini parece inválida.")
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE saloes SET gemini_api_key = ? WHERE id = ?",
+            (key, int(salao_id)),
+        )
+
+
+def mascarar_chave(key: str) -> str:
+    key = (key or "").strip()
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "••••••••"
+    return f"{key[:4]}…{key[-4:]}"
 
 
 def desativar_salao(salao_id: int) -> None:
@@ -140,7 +233,7 @@ def desativar_salao(salao_id: int) -> None:
 
 def criar_dono(username: str, senha: str, salao_id: int) -> None:
     username = username.strip().lower()
-    if not re.match(r"^[a-z0-9._-]{3,40}$", username):
+    if not _USER_OK.match(username):
         raise ValueError("Usuário: 3–40 caracteres (letras, números, . _ -).")
     if len(senha) < 6:
         raise ValueError("Senha com pelo menos 6 caracteres.")
@@ -155,6 +248,38 @@ def criar_dono(username: str, senha: str, salao_id: int) -> None:
                VALUES (?, ?, 'dono', ?, 1)""",
             (username, hash_senha(senha), salao_id),
         )
+
+
+def alterar_senha(username: str, nova_senha: str) -> None:
+    usuario = obter_usuario(username)
+    if not usuario:
+        raise ValueError("Usuário não encontrado.")
+    if len(nova_senha) < 6:
+        raise ValueError("Senha com pelo menos 6 caracteres.")
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE usuarios SET senha_hash = ? WHERE username = ?",
+            (hash_senha(nova_senha), usuario["username"]),
+        )
+
+
+def renomear_usuario(username: str, novo_username: str) -> str:
+    usuario = obter_usuario(username)
+    if not usuario:
+        raise ValueError("Usuário não encontrado.")
+    novo = (novo_username or "").strip().lower()
+    if not _USER_OK.match(novo):
+        raise ValueError("Usuário: 3–40 caracteres (letras, números, . _ -).")
+    if novo == usuario["username"]:
+        return novo
+    with db.conexao() as con:
+        if con.execute("SELECT 1 FROM usuarios WHERE username = ?", (novo,)).fetchone():
+            raise ValueError("Esse usuário já existe.")
+        con.execute(
+            "UPDATE usuarios SET username = ? WHERE username = ?",
+            (novo, usuario["username"]),
+        )
+    return novo
 
 
 def listar_usuarios() -> list[dict[str, Any]]:
