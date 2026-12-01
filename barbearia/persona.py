@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 import config
-from barbearia import agenda
+from barbearia import agenda, catalogo
 
 
 def _calendario():
@@ -32,11 +32,11 @@ def _periodo(h):
 def montar(cliente=None, ultimo=None, conversa_nova=True):
     agora = agenda.agora()
     servicos = "\n".join(f"- {s}: R$ {p:.2f} (~{m} min)".replace(".", ",")
-                         for s, (p, m) in config.SERVICOS.items())
+                         for s, (p, m) in catalogo.servicos().items())
     equipe = "\n".join(
         f"- {b}: manda bem em {i.get('especialidade', 'cortes em geral')}"
         + (f" (folga: {', '.join(agenda.DIAS_SEMANA[f] for f in i['folgas'])})" if i.get("folgas") else "")
-        for b, i in config.BARBEIROS.items())
+        for b, i in catalogo.barbeiros().items())
 
     if cliente and cliente.get("nome"):
         sobre = f"Cliente conhecido: {cliente['nome']}."

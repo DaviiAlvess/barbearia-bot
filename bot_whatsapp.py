@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from barbearia import configurar_log  # noqa: E402
+from barbearia import configurar_log, tenancy  # noqa: E402
 from barbearia.atendente import Atendente  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
 from barbearia.ia import Gemini  # noqa: E402
@@ -28,6 +28,9 @@ configurar_log()
 log = logging.getLogger("whatsapp")
 SERVIDOR = os.getenv("SERVIDOR_WHATSAPP", "http://localhost:3000")
 ID_SESSAO = os.getenv("ID_SESSAO", "8113")
+# Cada processo de bot atende um salão (não mistura dados; não mexe em outros apps na VPS)
+SALAO_ATUAL = tenancy.usar_salao_do_ambiente()
+log.info("Bot preso ao salão_id=%s", SALAO_ATUAL)
 
 
 def _post(rota, dados):

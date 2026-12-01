@@ -4,7 +4,11 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import config
-from barbearia import db
+from barbearia import catalogo, db, tenancy
+
+
+def _sid():
+    return int(tenancy.salao_id())
 
 TZ = ZoneInfo(config.FUSO_HORARIO)
 FMT = "%Y-%m-%d %H:%M"
@@ -25,12 +29,13 @@ def _normalizar(txt):
 
 
 def achar_servico(nome):
+    servicos = catalogo.servicos()
     alvo = _normalizar(nome)
-    for s in config.SERVICOS:
+    for s in servicos:
         if _normalizar(s) == alvo:
             return s
     alvo = alvo.replace("+", "e")
-    nomes = {s: _normalizar(s).replace("+", "e").split(" (")[0] for s in config.SERVICOS}
+    nomes = {s: _normalizar(s).replace("+", "e").split(" (")[0] for s in servicos}
     for s, ns in nomes.items():  # "platinado" -> "Luzes / Platinado"
         if alvo in ns:
             return s
@@ -38,17 +43,18 @@ def achar_servico(nome):
     for s, ns in sorted(nomes.items(), key=lambda x: -len(x[1])):
         if ns in alvo:
             return s
-    raise ErroAgenda(f"Serviço '{nome}' não existe. Serviços: {', '.join(config.SERVICOS)}")
+    raise ErroAgenda(f"Serviço '{nome}' não existe. Serviços: {', '.join(servicos)}")
 
 
 def achar_barbeiro(nome):
     if not nome:
         return None
+    equipe = catalogo.barbeiros()
     alvo = _normalizar(nome)
-    for b in config.BARBEIROS:
+    for b in equipe:
         if _normalizar(b) == alvo:
             return b
-    raise ErroAgenda(f"Não temos barbeiro chamado '{nome}'. Equipe: {', '.join(config.BARBEIROS)}")
+    raise ErroAgenda(f"Não temos barbeiro chamado '{nome}'. Equipe: {', '.join(equipe)}")
 
 
 def ler_data(txt):
@@ -65,8 +71,10 @@ def _hm(d: date, hhmm: str):
 
 def _bloqueios(d: date):
     with db.conexao() as con:
-        rows = con.execute("SELECT barbeiro, motivo FROM bloqueios WHERE data = ?",
-                           (d.isoformat(),)).fetchall()
+        rows = con.execute(
+            "SELECT barbeiro, motivo FROM bloqueios WHERE salao_id = ? AND data = ?",
+            (_sid(), d.isoformat()),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -90,15 +98,15 @@ def barbeiros_do_dia(d: date):
     if not expediente(d):
         return []
     de_folga = {b["barbeiro"] for b in _bloqueios(d) if b["barbeiro"]}
-    return [b for b, info in config.BARBEIROS.items()
+    return [b for b, info in catalogo.barbeiros().items()
             if d.weekday() not in info.get("folgas", []) and b not in de_folga]
 
 
 def _ocupados(con, barbeiro, d: date):
     rows = con.execute(
         """SELECT inicio, fim FROM agendamentos
-           WHERE barbeiro = ? AND status = 'confirmado' AND inicio LIKE ?""",
-        (barbeiro, d.isoformat() + "%"),
+           WHERE salao_id = ? AND barbeiro = ? AND status = 'confirmado' AND inicio LIKE ?""",
+        (_sid(), barbeiro, d.isoformat() + "%"),
     ).fetchall()
     return [(datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)) for r in rows]
 
@@ -130,7 +138,8 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()], "fechado": True,
                 "mensagem": f"A barbearia não abre nesse dia{f' ({motivo})' if motivo else ''}."}
 
-    duracao = timedelta(minutes=config.SERVICOS[servico][1])
+    _, minutos = catalogo.servicos()[servico]
+    duracao = timedelta(minutes=minutos)
     passo = timedelta(minutes=config.INTERVALO_AGENDA)
     equipe = [barbeiro] if barbeiro else barbeiros_do_dia(d)
     if barbeiro and barbeiro not in barbeiros_do_dia(d):
@@ -150,7 +159,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
                 t += passo
             resultado[b] = livres
     return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
-            "servico": servico, "duracao_min": config.SERVICOS[servico][1],
+            "servico": servico, "duracao_min": minutos,
             "livres_por_barbeiro": resultado}
 
 
@@ -164,7 +173,7 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
         raise ErroAgenda("Hora inválida, use HH:MM.") from None
     if not expediente(d):
         raise ErroAgenda("A barbearia não abre nesse dia.")
-    preco, minutos = config.SERVICOS[servico]
+    preco, minutos = catalogo.servicos()[servico]
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
 
@@ -175,9 +184,9 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
             if _cabe(inicio, fim, d, _ocupados(con, b, d)):
                 cur = con.execute(
                     """INSERT INTO agendamentos
-                       (telefone, nome_cliente, barbeiro, servico, preco, inicio, fim)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (telefone, nome_cliente, b, servico, preco,
+                       (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (_sid(), telefone, nome_cliente, b, servico, preco,
                      inicio.strftime(FMT), fim.strftime(FMT)),
                 )
                 return {"ok": True, "id": cur.lastrowid, "barbeiro": b, "servico": servico,
@@ -191,9 +200,9 @@ def agendamentos_futuros(telefone):
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, barbeiro, servico, preco, inicio FROM agendamentos
-               WHERE telefone = ? AND status = 'confirmado' AND inicio >= ?
+               WHERE salao_id = ? AND telefone = ? AND status = 'confirmado' AND inicio >= ?
                ORDER BY inicio""",
-            (telefone, agora().strftime(FMT)),
+            (_sid(), telefone, agora().strftime(FMT)),
         ).fetchall()
     saida = []
     for r in rows:
@@ -207,12 +216,16 @@ def agendamentos_futuros(telefone):
 def cancelar(telefone, agendamento_id):
     with db.conexao(imediata=True) as con:
         row = con.execute(
-            "SELECT * FROM agendamentos WHERE id = ? AND telefone = ? AND status = 'confirmado'",
-            (agendamento_id, telefone),
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+            (_sid(), agendamento_id, telefone),
         ).fetchone()
         if not row:
             raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
-        con.execute("UPDATE agendamentos SET status = 'cancelado' WHERE id = ?", (agendamento_id,))
+        con.execute(
+            "UPDATE agendamentos SET status = 'cancelado' WHERE salao_id = ? AND id = ?",
+            (_sid(), agendamento_id),
+        )
     return {"ok": True, "cancelado": {"id": row["id"], "servico": row["servico"],
                                       "barbeiro": row["barbeiro"], "inicio": row["inicio"]}}
 
@@ -221,8 +234,9 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
     """Marca o novo horário primeiro; só cancela o antigo se o novo deu certo."""
     with db.conexao() as con:
         row = con.execute(
-            "SELECT * FROM agendamentos WHERE id = ? AND telefone = ? AND status = 'confirmado'",
-            (agendamento_id, telefone),
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+            (_sid(), agendamento_id, telefone),
         ).fetchone()
     if not row:
         raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
@@ -238,8 +252,11 @@ def entrar_lista_espera(telefone, data_txt, servico, barbeiro=None):
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
     with db.conexao() as con:
-        con.execute("INSERT INTO lista_espera (telefone, data, servico, barbeiro) VALUES (?, ?, ?, ?)",
-                    (telefone, d.isoformat(), servico, barbeiro))
+        con.execute(
+            """INSERT INTO lista_espera (salao_id, telefone, data, servico, barbeiro)
+               VALUES (?, ?, ?, ?, ?)""",
+            (_sid(), telefone, d.isoformat(), servico, barbeiro),
+        )
     return {"ok": True, "data": d.isoformat(), "servico": servico, "barbeiro": barbeiro}
 
 
@@ -247,9 +264,10 @@ def quem_esperava(data_iso, barbeiro):
     """Depois de um cancelamento: devolve quem está na espera daquele dia e marca como avisado."""
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT * FROM lista_espera WHERE data = ? AND avisado = 0
+            """SELECT * FROM lista_espera
+               WHERE salao_id = ? AND data = ? AND avisado = 0
                AND (barbeiro IS NULL OR barbeiro = ?) ORDER BY id""",
-            (data_iso, barbeiro),
+            (_sid(), data_iso, barbeiro),
         ).fetchall()
         avisar = []
         for r in rows:
@@ -259,7 +277,10 @@ def quem_esperava(data_iso, barbeiro):
                 continue
             horas = [h for hs in livres.get("livres_por_barbeiro", {}).values() for h in hs]
             if horas:
-                con.execute("UPDATE lista_espera SET avisado = 1 WHERE id = ?", (r["id"],))
+                con.execute(
+                    "UPDATE lista_espera SET avisado = 1 WHERE salao_id = ? AND id = ?",
+                    (_sid(), r["id"]),
+                )
                 avisar.append({"telefone": r["telefone"], "data": r["data"], "servico": r["servico"],
                                "horarios": sorted(set(horas))[:3]})
     return avisar
@@ -270,9 +291,9 @@ def fidelidade(telefone):
     meta = config.FIDELIDADE_META
     with db.conexao() as con:
         feitos = con.execute(
-            """SELECT COUNT(*) FROM agendamentos WHERE telefone = ? AND status = 'confirmado'
-               AND inicio < ?""",
-            (telefone, agora().strftime(FMT)),
+            """SELECT COUNT(*) FROM agendamentos
+               WHERE salao_id = ? AND telefone = ? AND status = 'confirmado' AND inicio < ?""",
+            (_sid(), telefone, agora().strftime(FMT)),
         ).fetchone()[0]
     no_ciclo = feitos % meta
     return {"atendimentos_feitos": feitos, "meta": meta,
@@ -287,9 +308,10 @@ def lembretes_pendentes():
     saida = []
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT * FROM agendamentos WHERE status = 'confirmado' AND inicio > ?
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio > ?
                AND (lembrete_vespera = 0 OR lembrete_proximo = 0)""",
-            (n.strftime(FMT),),
+            (_sid(), n.strftime(FMT)),
         ).fetchall()
         for r in rows:
             ini = datetime.strptime(r["inicio"], FMT)
@@ -297,12 +319,18 @@ def lembretes_pendentes():
             tipo = None
             if not r["lembrete_proximo"] and falta <= timedelta(hours=2):
                 tipo = "proximo"
-                con.execute("UPDATE agendamentos SET lembrete_proximo = 1, lembrete_vespera = 1 WHERE id = ?",
-                            (r["id"],))
+                con.execute(
+                    """UPDATE agendamentos SET lembrete_proximo = 1, lembrete_vespera = 1
+                       WHERE salao_id = ? AND id = ?""",
+                    (_sid(), r["id"]),
+                )
             elif (not r["lembrete_vespera"] and ini.date() == n.date() + timedelta(days=1)
                   and n.hour >= 18 and falta > timedelta(hours=2)):
                 tipo = "vespera"
-                con.execute("UPDATE agendamentos SET lembrete_vespera = 1 WHERE id = ?", (r["id"],))
+                con.execute(
+                    "UPDATE agendamentos SET lembrete_vespera = 1 WHERE salao_id = ? AND id = ?",
+                    (_sid(), r["id"]),
+                )
             if tipo and db.aceita_mensagens(r["telefone"]):
                 saida.append({"tipo": tipo, "telefone": r["telefone"], "nome": r["nome_cliente"],
                               "servico": r["servico"], "barbeiro": r["barbeiro"],
@@ -316,8 +344,9 @@ def agenda_do_dia(d: date):
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, inicio, barbeiro, servico, nome_cliente, telefone, preco FROM agendamentos
-               WHERE status = 'confirmado' AND inicio LIKE ? ORDER BY barbeiro, inicio""",
-            (d.isoformat() + "%",),
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?
+               ORDER BY barbeiro, inicio""",
+            (_sid(), d.isoformat() + "%"),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -327,12 +356,15 @@ def bloquear(data_txt, barbeiro=None, motivo=None):
     d = ler_data(data_txt)
     barbeiro = achar_barbeiro(barbeiro)
     with db.conexao() as con:
-        con.execute("INSERT INTO bloqueios (data, barbeiro, motivo) VALUES (?, ?, ?)",
-                    (d.isoformat(), barbeiro, motivo))
+        con.execute(
+            "INSERT INTO bloqueios (salao_id, data, barbeiro, motivo) VALUES (?, ?, ?, ?)",
+            (_sid(), d.isoformat(), barbeiro, motivo),
+        )
         afetados = con.execute(
             """SELECT id, telefone, nome_cliente, barbeiro, servico, inicio FROM agendamentos
-               WHERE status = 'confirmado' AND inicio LIKE ? AND (? IS NULL OR barbeiro = ?)""",
-            (d.isoformat() + "%", barbeiro, barbeiro),
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?
+                 AND (? IS NULL OR barbeiro = ?)""",
+            (_sid(), d.isoformat() + "%", barbeiro, barbeiro),
         ).fetchall()
     return [dict(r) for r in afetados]  # o dono precisa remarcar esses clientes
 
@@ -342,11 +374,15 @@ def desbloquear(data_txt, barbeiro=None):
     barbeiro = achar_barbeiro(barbeiro)
     with db.conexao() as con:
         if barbeiro:
-            n = con.execute("DELETE FROM bloqueios WHERE data = ? AND barbeiro = ?",
-                            (d.isoformat(), barbeiro)).rowcount
+            n = con.execute(
+                "DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro = ?",
+                (_sid(), d.isoformat(), barbeiro),
+            ).rowcount
         else:
-            n = con.execute("DELETE FROM bloqueios WHERE data = ? AND barbeiro IS NULL",
-                            (d.isoformat(),)).rowcount
+            n = con.execute(
+                "DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro IS NULL",
+                (_sid(), d.isoformat()),
+            ).rowcount
     return n
 
 
@@ -357,12 +393,17 @@ def avaliacoes_pendentes():
     saida = []
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT * FROM agendamentos WHERE status = 'confirmado' AND pedido_avaliacao = 0
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND status = 'confirmado' AND pedido_avaliacao = 0
                AND fim <= ? AND fim >= ?""",
-            ((n - timedelta(hours=1)).strftime(FMT), (n - timedelta(days=2)).strftime(FMT)),
+            (_sid(), (n - timedelta(hours=1)).strftime(FMT),
+             (n - timedelta(days=2)).strftime(FMT)),
         ).fetchall()
         for r in rows:
-            con.execute("UPDATE agendamentos SET pedido_avaliacao = 1 WHERE id = ?", (r["id"],))
+            con.execute(
+                "UPDATE agendamentos SET pedido_avaliacao = 1 WHERE salao_id = ? AND id = ?",
+                (_sid(), r["id"]),
+            )
             if db.aceita_mensagens(r["telefone"]):
                 saida.append({"id": r["id"], "telefone": r["telefone"], "nome": r["nome_cliente"],
                               "barbeiro": r["barbeiro"], "servico": r["servico"]})
@@ -375,14 +416,17 @@ def registrar_avaliacao(telefone, nota, comentario=None):
         raise ErroAgenda("A nota precisa ser de 1 a 5.")
     with db.conexao() as con:
         row = con.execute(
-            """SELECT id, barbeiro FROM agendamentos WHERE telefone = ? AND status = 'confirmado'
+            """SELECT id, barbeiro FROM agendamentos
+               WHERE salao_id = ? AND telefone = ? AND status = 'confirmado'
                AND inicio <= ? ORDER BY inicio DESC LIMIT 1""",
-            (telefone, agora().strftime(FMT)),
+            (_sid(), telefone, agora().strftime(FMT)),
         ).fetchone()
         if not row:
             raise ErroAgenda("Não achei atendimento recente desse cliente para avaliar.")
-        con.execute("UPDATE agendamentos SET nota = ?, comentario = ? WHERE id = ?",
-                    (nota, comentario, row["id"]))
+        con.execute(
+            "UPDATE agendamentos SET nota = ?, comentario = ? WHERE salao_id = ? AND id = ?",
+            (nota, comentario, _sid(), row["id"]),
+        )
     return {"ok": True, "barbeiro": row["barbeiro"], "nota": nota}
 
 
@@ -391,11 +435,16 @@ def resumo_avaliacoes(dias=30):
     with db.conexao() as con:
         por_barbeiro = con.execute(
             """SELECT barbeiro, ROUND(AVG(nota), 1) AS media, COUNT(nota) AS total
-               FROM agendamentos WHERE nota IS NOT NULL AND inicio >= ?
-               GROUP BY barbeiro ORDER BY media DESC""", (desde,)).fetchall()
+               FROM agendamentos
+               WHERE salao_id = ? AND nota IS NOT NULL AND inicio >= ?
+               GROUP BY barbeiro ORDER BY media DESC""",
+            (_sid(), desde),
+        ).fetchall()
         comentarios = con.execute(
             """SELECT nome_cliente, barbeiro, nota, comentario FROM agendamentos
-               WHERE comentario IS NOT NULL AND comentario != '' AND inicio >= ?
-               ORDER BY inicio DESC LIMIT 10""", (desde,)).fetchall()
+               WHERE salao_id = ? AND comentario IS NOT NULL AND comentario != '' AND inicio >= ?
+               ORDER BY inicio DESC LIMIT 10""",
+            (_sid(), desde),
+        ).fetchall()
     return {"por_barbeiro": [dict(r) for r in por_barbeiro],
             "comentarios": [dict(r) for r in comentarios]}

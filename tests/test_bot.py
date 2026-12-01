@@ -21,10 +21,16 @@ TEL = "5575911112222"
 
 @pytest.fixture(autouse=True)
 def ambiente(tmp_path, monkeypatch):
+    from barbearia import tenancy
     monkeypatch.setattr(db, "CAMINHO_BANCO", str(tmp_path / "t.db"))
     monkeypatch.setattr(agenda, "agora", lambda: AGORA)
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_USER", "admin")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    monkeypatch.setenv("SALAO_ID", "1")
     monkeypatch.delenv("TELEFONE_DONO", raising=False)
     atendente._recentes.clear()
+    tenancy.definir_salao(1)
     db.criar_tabelas()
 
 
@@ -286,15 +292,78 @@ def test_painel(monkeypatch):
     from fastapi.testclient import TestClient
 
     import painel
-    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    from barbearia import catalogo
+    monkeypatch.setenv("CALENDARIO_TOKEN", "tokensecreto123")
     agenda.agendar(TEL, "<script>alert(1)</script>", SABADO, "09:00", "Corte", "Rafael")
     c = TestClient(painel.app)
+    auth = ("dono", "s3nha")
     assert c.get("/").status_code == 401
     assert c.get("/", auth=("dono", "errada")).status_code == 401
-    r = c.get(f"/?data={SABADO}", auth=("dono", "s3nha"))
+    r = c.get(f"/?data={SABADO}", auth=auth)
     assert r.status_code == 200 and "R$ 35.00" in r.text
     assert "<script>alert" not in r.text and "&lt;script&gt;" in r.text  # protegido contra XSS
     r = c.post("/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
-               auth=("dono", "s3nha"), follow_redirects=False)
+               auth=auth, follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]
-    assert "Data inválida" in c.get("/?data=xx", auth=("dono", "s3nha")).text
+    assert "Data inválida" in c.get("/?data=xx", auth=auth).text
+
+    # cadastros + despesas
+    assert c.get("/barbeiros", auth=auth).status_code == 200
+    assert c.post("/barbeiros/salvar", data={"nome": "Marcos", "especialidade": "corte"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert "Marcos" in catalogo.barbeiros()
+    assert c.get("/itens", auth=auth).status_code == 200
+    assert c.post("/itens/salvar",
+                  data={"nome": "Corte kids", "preco": "40", "duracao_min": "30"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert "Corte kids" in catalogo.servicos()
+    assert c.post("/despesas/adicionar",
+                  data={"data": SABADO, "descricao": "Aluguel", "valor": "100", "categoria": "fixo"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert catalogo.total_despesas_mes("2026-11") == 100
+    assert c.get("/despesas", auth=auth).status_code == 200
+    assert c.get("/integracoes", auth=auth).status_code == 200
+    ics = c.get("/calendario/1/tokensecreto123.ics")
+    assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
+    assert c.get("/calendario/1/errado.ics").status_code == 404
+
+    # admin cria segundo salão + dono (perfis separados)
+    admin = ("admin", "admin123")
+    assert c.get("/admin", auth=admin).status_code == 200
+    assert c.post("/admin/saloes/criar",
+                  data={"slug": "centro", "nome": "Barbearia Centro", "endereco": "Rua 1"},
+                  auth=admin, follow_redirects=False).status_code == 303
+    assert c.post("/admin/usuarios/criar",
+                  data={"username": "dono2", "senha": "senha22", "salao_id": "2"},
+                  auth=admin, follow_redirects=False).status_code == 303
+    from barbearia import tenancy
+    tenancy.definir_salao(2)
+    assert "Rafael" in catalogo.barbeiros()  # semente própria do salão 2
+    assert "Marcos" not in catalogo.barbeiros()  # não vaza do salão 1
+
+
+def test_catalogo_semente_e_desativar():
+    from barbearia import catalogo
+    assert "Rafael" in catalogo.barbeiros()
+    assert "Corte" in catalogo.servicos()
+    catalogo.salvar_barbeiro("Novo", "fade", [1], ativo=True)
+    catalogo.remover_barbeiro("Novo")
+    assert "Novo" not in catalogo.barbeiros()
+    catalogo.salvar_servico("Extra", 15, 30)
+    catalogo.remover_servico("Extra")
+    assert "Extra" not in catalogo.servicos()
+
+
+def test_dois_saloes_nao_misturam_agenda():
+    from barbearia import tenancy
+    tenancy.definir_salao(1)
+    agenda.agendar(TEL, "Cliente A", SABADO, "09:00", "Corte", "Rafael")
+    from barbearia import contas
+    sid2 = contas.criar_salao("outra", "Outra Barbearia")
+    tenancy.definir_salao(sid2)
+    assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
+    agenda.agendar(TEL, "Cliente B", SABADO, "09:00", "Corte", "Rafael")
+    assert len(agenda.agenda_do_dia(agenda.ler_data(SABADO))) == 1
+    tenancy.definir_salao(1)
+    assert len(agenda.agenda_do_dia(agenda.ler_data(SABADO))) == 1
+    assert agenda.agenda_do_dia(agenda.ler_data(SABADO))[0]["nome_cliente"] == "Cliente A"
