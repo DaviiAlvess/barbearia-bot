@@ -2,6 +2,8 @@
 
 Documentação: https://docs.evolutionfoundation.com.br/evolution-api
 Autenticação: header `apikey`.
+
+Cada salão pode ter sua própria instância (nome em saloes.evolution_instance).
 """
 from __future__ import annotations
 
@@ -25,6 +27,13 @@ WEBHOOK_EVENTS = [
     "CONNECTION_UPDATE",
     "QRCODE_UPDATED",
 ]
+
+
+def _inst(instance: str | None = None) -> str:
+    nome = (instance or INSTANCE or "").strip()
+    if not nome:
+        raise RuntimeError("Nome da instância Evolution vazio.")
+    return nome
 
 
 def _headers() -> dict[str, str]:
@@ -65,10 +74,9 @@ def listar_instancias() -> list[dict]:
     return []
 
 
-def instancia_existe() -> bool:
-    nome = INSTANCE.lower()
+def instancia_existe(instance: str | None = None) -> bool:
+    nome = _inst(instance).lower()
     for item in listar_instancias():
-        # formatos variam: {instance: {instanceName}}, ou flat
         inst = item.get("instance") if isinstance(item.get("instance"), dict) else item
         n = (inst or {}).get("instanceName") or item.get("name") or item.get("instanceName")
         if n and str(n).lower() == nome:
@@ -76,9 +84,10 @@ def instancia_existe() -> bool:
     return False
 
 
-def criar_instancia() -> dict:
+def criar_instancia(instance: str | None = None) -> dict:
+    nome = _inst(instance)
     corpo: dict[str, Any] = {
-        "instanceName": INSTANCE,
+        "instanceName": nome,
         "integration": "WHATSAPP-BAILEYS",
         "qrcode": True,
     }
@@ -97,11 +106,11 @@ def criar_instancia() -> dict:
     return r.json()
 
 
-def configurar_webhook() -> None:
+def configurar_webhook(instance: str | None = None) -> None:
     if not WEBHOOK_URL:
         return
+    nome = _inst(instance)
     url = WEBHOOK_URL if WEBHOOK_URL.endswith("/webhook") else f"{WEBHOOK_URL}/webhook"
-    # v2.3.x exige o objeto aninhado em "webhook"
     webhook = {
         "enabled": True,
         "url": url,
@@ -110,34 +119,38 @@ def configurar_webhook() -> None:
         "events": WEBHOOK_EVENTS,
     }
     corpo = {"webhook": webhook}
-    r = _req("POST", f"/webhook/set/{INSTANCE}", json=corpo, timeout=20)
+    r = _req("POST", f"/webhook/set/{nome}", json=corpo, timeout=20)
     if r.status_code >= 300:
-        # fallback flat (docs / versões anteriores)
-        r2 = _req("POST", f"/webhook/set/{INSTANCE}", json=webhook, timeout=20)
+        r2 = _req("POST", f"/webhook/set/{nome}", json=webhook, timeout=20)
         if r2.status_code >= 300:
-            log.warning("webhook/set %s/%s: %s | %s", r.status_code, r2.status_code, r.text[:120], r2.text[:120])
+            log.warning(
+                "webhook/set %s/%s: %s | %s",
+                r.status_code, r2.status_code, r.text[:120], r2.text[:120],
+            )
             return
-    log.info("Webhook apontando para %s", url)
+    log.info("Webhook da instância %s → %s", nome, url)
 
 
-def garantir_instancia() -> None:
+def garantir_instancia(instance: str | None = None) -> None:
     if not API_KEY:
         raise RuntimeError("EVOLUTION_API_KEY não definida")
+    nome = _inst(instance)
     if not pronto():
         raise RuntimeError(f"Evolution API inacessível em {URL}")
-    if instancia_existe():
-        log.info("Instância '%s' já existe", INSTANCE)
-        configurar_webhook()
+    if instancia_existe(nome):
+        log.info("Instância '%s' já existe", nome)
+        configurar_webhook(nome)
         return
-    log.info("Criando instância '%s'…", INSTANCE)
-    criar_instancia()
-    configurar_webhook()
+    log.info("Criando instância '%s'…", nome)
+    criar_instancia(nome)
+    configurar_webhook(nome)
 
 
-def estado_conexao() -> str:
+def estado_conexao(instance: str | None = None) -> str:
     """Retorna open | close | connecting | unknown."""
+    nome = _inst(instance)
     try:
-        r = _req("GET", f"/instance/connectionState/{INSTANCE}", timeout=8)
+        r = _req("GET", f"/instance/connectionState/{nome}", timeout=8)
     except requests.RequestException as exc:
         log.warning("connectionState: %s", exc)
         return "unknown"
@@ -150,9 +163,9 @@ def estado_conexao() -> str:
     return str(inst.get("state") or data.get("state") or "unknown").lower()
 
 
-def numero_conectado() -> str | None:
+def numero_conectado(instance: str | None = None) -> str | None:
     """Número do WhatsApp que escaneou o QR (ownerJid da instância)."""
-    nome = INSTANCE.lower()
+    nome = _inst(instance).lower()
     for item in listar_instancias():
         inst = item.get("instance") if isinstance(item.get("instance"), dict) else item
         n = (inst or {}).get("instanceName") or item.get("name") or item.get("instanceName")
@@ -174,48 +187,50 @@ def numero_conectado() -> str | None:
     return None
 
 
-def conectar() -> dict:
-    """Inicia conexão / renova QR. Resposta típica: pairingCode, code, base64, count."""
-    r = _req("GET", f"/instance/connect/{INSTANCE}", timeout=30)
+def conectar(instance: str | None = None) -> dict:
+    """Inicia conexão / renova QR."""
+    nome = _inst(instance)
+    r = _req("GET", f"/instance/connect/{nome}", timeout=30)
     if r.status_code >= 300:
         log.warning("connect %s: %s", r.status_code, r.text[:200])
         return {}
     return r.json() if r.content else {}
 
 
-def logout() -> None:
-    with_context = True
+def logout(instance: str | None = None) -> None:
+    nome = _inst(instance)
     try:
-        r = _req("DELETE", f"/instance/logout/{INSTANCE}", timeout=30)
+        r = _req("DELETE", f"/instance/logout/{nome}", timeout=30)
         if r.status_code >= 300:
             log.warning("logout %s: %s", r.status_code, r.text[:200])
+        else:
+            time.sleep(1)
     except requests.RequestException as exc:
         log.warning("logout: %s", exc)
-        with_context = False
-    if with_context:
-        time.sleep(1)
 
 
-def reiniciar_qr() -> dict:
+def reiniciar_qr(instance: str | None = None) -> dict:
     """Desconecta e pede QR novo."""
-    if estado_conexao() == "missing":
-        garantir_instancia()
-        return conectar()
-    logout()
-    return conectar()
+    nome = _inst(instance)
+    if estado_conexao(nome) == "missing":
+        garantir_instancia(nome)
+        return conectar(nome)
+    logout(nome)
+    return conectar(nome)
 
 
-def status_para_painel() -> dict:
+def status_para_painel(instance: str | None = None) -> dict:
     """Formato esperado pelo painel: conectado, temQr, erro, idadeQrSegundos."""
+    nome = _inst(instance)
     try:
-        st = estado_conexao()
+        st = estado_conexao(nome)
     except Exception as exc:  # noqa: BLE001
         return {"conectado": False, "temQr": False, "erro": str(exc)}
 
     if st == "missing":
         try:
-            garantir_instancia()
-            st = estado_conexao()
+            garantir_instancia(nome)
+            st = estado_conexao(nome)
         except Exception as exc:  # noqa: BLE001
             return {"conectado": False, "temQr": False, "erro": str(exc)}
 
@@ -224,25 +239,26 @@ def status_para_painel() -> dict:
             "conectado": True,
             "temQr": False,
             "estado": st,
-            "numero": numero_conectado(),
+            "numero": numero_conectado(nome),
+            "instance": nome,
         }
 
     if st == "unknown":
         return {"conectado": False, "temQr": False, "erro": f"Evolution sem resposta em {URL}"}
 
-    # connecting / close → tenta obter QR
-    data = conectar()
+    data = conectar(nome)
     b64 = (data or {}).get("base64") or ""
     return {
         "conectado": False,
         "temQr": bool(b64),
         "estado": st,
         "idadeQrSegundos": 0 if b64 else None,
+        "instance": nome,
     }
 
 
-def qr_png_bytes() -> bytes | None:
-    data = conectar()
+def qr_png_bytes(instance: str | None = None) -> bytes | None:
+    data = conectar(instance)
     b64 = (data or {}).get("base64") or ""
     if not b64:
         return None
@@ -255,24 +271,24 @@ def qr_png_bytes() -> bytes | None:
         return None
 
 
-def enviar_texto(numero: str, texto: str) -> None:
+def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
+    nome = _inst(instance)
     numero = "".join(c for c in str(numero) if c.isdigit())
     corpo = {"number": numero, "text": texto}
-    r = _req("POST", f"/message/sendText/{INSTANCE}", json=corpo, timeout=30)
+    r = _req("POST", f"/message/sendText/{nome}", json=corpo, timeout=30)
     if r.status_code >= 300:
         log.error("sendText %s: %s", r.status_code, r.text[:300])
 
 
-def digitando(numero: str, delay_ms: int = 2000) -> None:
+def digitando(numero: str, delay_ms: int = 2000, instance: str | None = None) -> None:
+    nome = _inst(instance)
     numero = "".join(c for c in str(numero) if c.isdigit())
-    # API aceita flat (number, presence, delay) nas versões recentes
     corpo = {"number": numero, "presence": "composing", "delay": max(500, int(delay_ms))}
     try:
-        r = _req("POST", f"/chat/sendPresence/{INSTANCE}", json=corpo, timeout=15)
+        r = _req("POST", f"/chat/sendPresence/{nome}", json=corpo, timeout=15)
         if r.status_code >= 300:
-            # fallback com options (docs antigas)
             corpo2 = {"number": numero, "options": {"delay": corpo["delay"], "presence": "composing"}}
-            r2 = _req("POST", f"/chat/sendPresence/{INSTANCE}", json=corpo2, timeout=15)
+            r2 = _req("POST", f"/chat/sendPresence/{nome}", json=corpo2, timeout=15)
             if r2.status_code >= 300:
                 log.debug("sendPresence %s/%s", r.status_code, r2.status_code)
     except requests.RequestException as exc:
@@ -283,7 +299,7 @@ def extrair_telefone(remote_jid: str) -> str | None:
     """Converte JID WhatsApp em número. Ignora grupos e status."""
     if not remote_jid:
         return None
-    jid = remote_jid.split(":")[0]  # remove device suffix
+    jid = remote_jid.split(":")[0]
     if jid.endswith("@g.us") or jid == "status@broadcast" or "@lid" in jid:
         return None
     if "@s.whatsapp.net" in jid:
@@ -317,7 +333,6 @@ def extrair_texto_mensagem(message: dict | None, message_type: str | None = None
         return "[o cliente mandou um arquivo; peça com jeito para escrever]"
     if message.get("stickerMessage"):
         return "[o cliente mandou um figurinha; responda de forma natural]"
-    # buttons / list responses
     btn = message.get("buttonsResponseMessage") or message.get("templateButtonReplyMessage") or {}
     if btn.get("selectedDisplayText") or btn.get("selectedId"):
         return str(btn.get("selectedDisplayText") or btn.get("selectedId")).strip()
@@ -326,4 +341,25 @@ def extrair_texto_mensagem(message: dict | None, message_type: str | None = None
         return str(
             lst.get("title") or (lst.get("singleSelectReply") or {}).get("selectedRowId")
         ).strip()
+    return None
+
+
+def instancia_do_payload(payload: dict | None) -> str | None:
+    """Nome da instância no webhook Evolution."""
+    if not isinstance(payload, dict):
+        return None
+    for chave in ("instance", "instanceName", "Instance"):
+        val = payload.get(chave)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        if isinstance(val, dict):
+            n = val.get("instanceName") or val.get("name")
+            if n:
+                return str(n).strip()
+    data = payload.get("data")
+    if isinstance(data, dict):
+        for chave in ("instance", "instanceName"):
+            val = data.get(chave)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
     return None

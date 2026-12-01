@@ -149,6 +149,10 @@ MIGRACOES = {
                      "pedido_avaliacao": "INTEGER NOT NULL DEFAULT 0",
                      "nota": "INTEGER", "comentario": "TEXT",
                      "google_event_id": "TEXT"},
+    "saloes": {
+        "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
+        "evolution_instance": "TEXT NOT NULL DEFAULT ''",
+    },
 }
 
 # tabelas com PK composta (salao_id, ...): banco antigo precisa ser recriado

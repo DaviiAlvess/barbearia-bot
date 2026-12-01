@@ -69,7 +69,8 @@ services:
       - EVOLUTION_URL=http://evolution:8080
       - EVOLUTION_WEBHOOK_URL=http://bot:8000/webhook
       - EVOLUTION_INSTANCE=${EVOLUTION_INSTANCE:-barbearia}
-      - SALAO_ID=${SALAO_ID:-1}
+      # multi-salão: o webhook escolhe o salão pela instância; SALAO_ID é só fallback
+      - SALAO_ID=${SALAO_ID:-}
     volumes:
       - dados:/app/dados
     depends_on:
@@ -88,8 +89,6 @@ services:
       - EVOLUTION_INSTANCE=${EVOLUTION_INSTANCE:-barbearia}
       # salão vem do login; vazio = nunca cai no SALAO_ID do .env por engano
       - SALAO_ID=
-      # salão dono da instância Evolution acima (é o mesmo SALAO_ID do bot)
-      - EVOLUTION_SALAO_ID=${SALAO_ID:-1}
     ports:
       # Só localhost: o Caddy (site barbearia.condoorganize.com) faz o proxy.
       # Não usa os virtual hosts do Condo; porta padrão local 8080, na VPS use 8090.
