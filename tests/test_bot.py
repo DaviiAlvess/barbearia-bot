@@ -286,15 +286,50 @@ def test_painel(monkeypatch):
     from fastapi.testclient import TestClient
 
     import painel
+    from barbearia import catalogo
     monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("CALENDARIO_TOKEN", "tokensecreto123")
     agenda.agendar(TEL, "<script>alert(1)</script>", SABADO, "09:00", "Corte", "Rafael")
     c = TestClient(painel.app)
+    auth = ("dono", "s3nha")
     assert c.get("/").status_code == 401
     assert c.get("/", auth=("dono", "errada")).status_code == 401
-    r = c.get(f"/?data={SABADO}", auth=("dono", "s3nha"))
+    r = c.get(f"/?data={SABADO}", auth=auth)
     assert r.status_code == 200 and "R$ 35.00" in r.text
     assert "<script>alert" not in r.text and "&lt;script&gt;" in r.text  # protegido contra XSS
     r = c.post("/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
-               auth=("dono", "s3nha"), follow_redirects=False)
+               auth=auth, follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]
-    assert "Data inválida" in c.get("/?data=xx", auth=("dono", "s3nha")).text
+    assert "Data inválida" in c.get("/?data=xx", auth=auth).text
+
+    # cadastros + despesas (funções novas do painel)
+    assert c.get("/barbeiros", auth=auth).status_code == 200
+    assert c.post("/barbeiros/salvar", data={"nome": "Marcos", "especialidade": "corte"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert "Marcos" in catalogo.barbeiros()
+    assert c.get("/itens", auth=auth).status_code == 200
+    assert c.post("/itens/salvar",
+                  data={"nome": "Corte kids", "preco": "40", "duracao_min": "30"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert "Corte kids" in catalogo.servicos()
+    assert c.post("/despesas/adicionar",
+                  data={"data": SABADO, "descricao": "Aluguel", "valor": "100", "categoria": "fixo"},
+                  auth=auth, follow_redirects=False).status_code == 303
+    assert catalogo.total_despesas_mes("2026-11") == 100
+    assert c.get("/despesas", auth=auth).status_code == 200
+    assert c.get("/integracoes", auth=auth).status_code == 200
+    ics = c.get("/calendario/tokensecreto123.ics")
+    assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
+    assert c.get("/calendario/errado.ics").status_code == 404
+
+
+def test_catalogo_semente_e_desativar():
+    from barbearia import catalogo
+    assert "Rafael" in catalogo.barbeiros()
+    assert "Corte" in catalogo.servicos()
+    catalogo.salvar_barbeiro("Novo", "fade", [1], ativo=True)
+    catalogo.remover_barbeiro("Novo")
+    assert "Novo" not in catalogo.barbeiros()
+    catalogo.salvar_servico("Extra", 15, 30)
+    catalogo.remover_servico("Extra")
+    assert "Extra" not in catalogo.servicos()

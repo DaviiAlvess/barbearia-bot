@@ -64,6 +64,30 @@ CREATE TABLE IF NOT EXISTS bloqueios (
     barbeiro TEXT,               -- NULL = barbearia inteira fechada
     motivo TEXT
 );
+
+CREATE TABLE IF NOT EXISTS barbeiros (
+    nome TEXT PRIMARY KEY,
+    especialidade TEXT NOT NULL DEFAULT '',
+    folgas TEXT NOT NULL DEFAULT '[]',  -- JSON: dias da semana 0-6
+    ativo INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS servicos (
+    nome TEXT PRIMARY KEY,
+    preco REAL NOT NULL,
+    duracao_min INTEGER NOT NULL,
+    ativo INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS despesas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    data TEXT NOT NULL,          -- AAAA-MM-DD
+    descricao TEXT NOT NULL,
+    valor REAL NOT NULL,
+    categoria TEXT NOT NULL DEFAULT '',
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_despesas_data ON despesas (data);
 """
 
 # colunas adicionadas depois da primeira versão (para quem já tem o banco criado)
@@ -102,6 +126,9 @@ def criar_tabelas() -> None:
             for nome, tipo in colunas.items():
                 if nome not in existentes:
                     con.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+    # semente de barbeiros/serviços (evita import circular no topo)
+    from barbearia import catalogo
+    catalogo.garantir_semente()
 
 
 # ---------- clientes ----------
