@@ -59,7 +59,8 @@ Léo:     Fica na Rua Exemplo, 123 - Centro. Até sábado!
 | `#aviso 5575... texto` | Manda uma mensagem para um cliente |
 | `#pausar 5575...` / `#bot 5575...` | Você assume a conversa / religa o bot |
 
-- **Painel web** (`painel.py`): agenda por dia, cancelar, folgas e feriados, avaliações. Protegido por senha.
+- **Painel web** (`painel.py`): agenda, barbeiros, itens, despesas, ICS e avaliações. Protegido por senha.
+- **Multi-salão**: cada salão tem dados isolados; o admin cria salões/donos em `/admin`.
 
 ## Boas maneiras do atendente
 
@@ -76,9 +77,10 @@ O atendente "Léo" segue regras de etiqueta (veja `barbearia/persona.py`):
 ### 1. Configurar
 ```bash
 pip install -r requirements.txt
-cp .env.example .env      # coloque GEMINI_API_KEY, TELEFONE_DONO e PAINEL_SENHA
+cp .env.example .env      # GEMINI_API_KEY, TELEFONE_DONO, PAINEL_SENHA, ADMIN_SENHA, SALAO_ID
 ```
-Edite **`config.py`** com nome, endereço, barbeiros, serviços, preços e horários.
+Edite **`config.py`** com nome, endereço, barbeiros, serviços, preços e horários
+(vira a semente do salão 1 e de cada salão novo).
 
 ### 2. Testar no terminal
 ```bash
@@ -95,11 +97,19 @@ python bot_whatsapp.py                              # em outro terminal
 O protocolo é o mesmo da branch `belinhafuncional` (evento `novaMensagem` e `POST /enviarMensagem`
 em `localhost:3000`, sessão `8113`). Conexão por QR code não é oficial: use com moderação.
 
-### 4. Painel do dono
+### 4. Painel (dono + admin)
 ```bash
 uvicorn painel:app --port 8080
 ```
-Abra http://localhost:8080 (usuário `dono`, senha `PAINEL_SENHA`).
+- Dono do salão 1: usuário `dono` / senha `PAINEL_SENHA`
+- Admin (todos os salões): `ADMIN_USER` / `ADMIN_SENHA` → http://localhost:8080/admin
+- Feed ICS: `/calendario/{salao_id}/{CALENDARIO_TOKEN}.ics`
+
+### Multi-salão (2 barbearias)
+1. Entre como admin e crie o 2º salão + um usuário `dono` ligado a ele.
+2. Cada processo de bot WhatsApp atende **um** `SALAO_ID` (no `.env`).
+3. Para o 2º número WhatsApp: outro `ID_SESSAO` (e, se precisar, outro serviço no Compose) com `SALAO_ID=2`.
+4. O painel é o mesmo; cada dono só vê o próprio salão.
 
 ### Tudo de uma vez com Docker
 ```bash
@@ -107,13 +117,24 @@ docker compose up -d
 docker compose logs -f whatsapp   # na primeira vez, para escanear o QR code
 ```
 
-### Na mesma VPS de outro projeto (Ubuntu)
-O bot roda isolado no Docker (`name: barbearia-bot`) e tem limite de memória (cerca de 1,6 GB no máximo),
-então não atrapalha outros projetos. **Não edite, reinicie nem redeploy o CondoOrganize** (nem o Nginx,
-Compose, banco ou pastas dele) para subir este bot: use só os arquivos deste repositório, porta/painel
-próprios e um `server_name` separado. O painel só fica acessível pela própria VPS (127.0.0.1); para abrir
-de fora, use o Nginx (`deploy/nginx-painel.conf`) ou um túnel SSH. Para o backup diário do banco, use o
-`deploy/backup.sh` no cron.
+### Deploy na VPS (só barbearia-bot — não mexe no CondoOrganize)
+```bash
+# 1) clone/atualize SÓ este repo numa pasta própria (ex.: /opt/barbearia-bot)
+git pull
+cp -n .env.example .env   # preencha chaves, PAINEL_SENHA, ADMIN_SENHA, SALAO_ID=1
+# 2) suba o stack deste projeto (nome Compose: barbearia-bot)
+docker compose up -d --build
+docker compose logs -f whatsapp   # QR do salão 1
+# 3) Nginx: site NOVO com server_name da barbearia (deploy/nginx-painel.conf)
+#    NÃO edite o server block / certificado / upstream do CondoOrganize.
+sudo cp deploy/nginx-painel.conf /etc/nginx/sites-available/barbearia
+sudo ln -sf /etc/nginx/sites-available/barbearia /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+# 4) backup diário do SQLite deste bot
+#    cron: 0 3 * * * /opt/barbearia-bot/deploy/backup.sh
+```
+O Compose usa portas/volumes próprios e `mem_limit`. O painel escuta só em `127.0.0.1:PAINEL_PORTA`.
+**Não reinicie, redeploy nem altere pastas/banco/Nginx do CondoOrganize** para publicar este bot.
 
 ### Opção: API oficial da Meta
 Mais estável, mas exige um app na Meta e um servidor com HTTPS. Preencha `WHATSAPP_TOKEN`,
@@ -124,7 +145,7 @@ e cadastre `https://SEU_ENDERECO/webhook` no painel da Meta (campo **messages**)
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q        # 26 testes, sem internet (a IA é simulada)
+pytest -q        # testes sem internet (a IA é simulada)
 ruff check .     # padrão de código
 ```
 O GitHub Actions roda os testes e o lint a cada push.
@@ -134,18 +155,22 @@ O GitHub Actions roda os testes e o lint a cada push.
 ```
 config.py                dados da barbearia (edite aqui)
 terminal.py              chat no terminal
-bot_whatsapp.py          bot no WhatsApp pelo QR code
+bot_whatsapp.py          bot no WhatsApp pelo QR code (SALAO_ID)
 servidor-whatsapp/       servidor Node (whatsapp-web.js) que lê o QR code
 whatsapp.py              opção com a API oficial da Meta
-painel.py                painel web do dono
+painel.py                painel do dono + /admin multi-salão
 barbearia/
   atendente.py           conversa, IA, ferramentas, comandos do dono, lembretes
   persona.py             personalidade e boas maneiras do atendente
   ferramentas.py         o que a IA pode fazer (agendar, remarcar, avaliar...)
   agenda.py              horários, conflitos, bloqueios, lista de espera, avaliações
+  catalogo.py            barbeiros/serviços/despesas por salão
+  contas.py              salões + usuários (admin/dono)
+  tenancy.py             contexto SALAO_ID
   ia.py                  cliente do Gemini com function calling
   humanizar.py           balões, tempo de digitação, respostas de emergência
-  db.py                  SQLite com migração automática
+  db.py                  SQLite multi-tenant com migração automática
+deploy/                  Nginx e backup (isolados de outros apps na VPS)
 tests/test_bot.py        testes
 ```
 

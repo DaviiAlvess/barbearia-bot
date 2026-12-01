@@ -1,7 +1,8 @@
-"""Painel web do dono: agenda, bloqueios, avaliações, cadastros, despesas e calendário.
+"""Painel web multi-salão: dono por salão + admin global.
 
 Rodar:  uvicorn painel:app --port 8080
-Abrir:  http://localhost:8080  (usuário: dono, senha: PAINEL_SENHA do .env)
+Dono:   usuário criado no admin (ex.: dono) + PAINEL_SENHA
+Admin:  ADMIN_USER / ADMIN_SENHA (ou PAINEL_SENHA) — gerencia salões
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import html
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from urllib.parse import quote
 
 from dotenv import load_dotenv
@@ -19,13 +21,12 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 load_dotenv()
 
 import config  # noqa: E402
-from barbearia import agenda, catalogo, db  # noqa: E402
+from barbearia import agenda, catalogo, contas, db, tenancy  # noqa: E402
 
 app = FastAPI(title=f"Painel - {config.NOME_BARBEARIA}", docs_url=None, redoc_url=None)
 seguranca = HTTPBasic()
 db.criar_tabelas()
 
-MARCA = (config.NOME_BARBEARIA[:1] or "B").lower()
 DIAS_FOLGA = list(enumerate(agenda.DIAS_SEMANA))
 e = html.escape  # nunca colocar texto do cliente no HTML sem escapar
 
@@ -60,17 +61,43 @@ ICO_CAL = (
 )
 
 
-def autenticar(cred: HTTPBasicCredentials = Depends(seguranca)) -> None:
-    senha = os.getenv("PAINEL_SENHA")
-    if not senha:
-        raise HTTPException(503, "Defina PAINEL_SENHA no .env para usar o painel.")
-    ok = secrets.compare_digest(cred.username, "dono") and secrets.compare_digest(cred.password, senha)
-    if not ok:
+def autenticar(cred: HTTPBasicCredentials = Depends(seguranca)) -> dict[str, Any]:
+    if not (os.getenv("PAINEL_SENHA") or os.getenv("ADMIN_SENHA")):
+        raise HTTPException(503, "Defina PAINEL_SENHA (e opcionalmente ADMIN_SENHA) no .env.")
+    user = contas.autenticar(cred.username, cred.password)
+    if not user:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Usuário ou senha incorretos",
             headers={"WWW-Authenticate": "Basic"},
         )
+    if user["papel"] == "dono":
+        if not user.get("salao_id"):
+            raise HTTPException(403, "Dono sem salão vinculado.")
+        tenancy.definir_salao(int(user["salao_id"]))
+    else:
+        tenancy.limpar_salao()
+    return user
+
+
+def exigir_dono(user: dict[str, Any] = Depends(autenticar)) -> dict[str, Any]:
+    if user["papel"] != "dono":
+        raise HTTPException(status.HTTP_303_SEE_OTHER, headers={"Location": "/admin"})
+    return user
+
+
+def exigir_admin(user: dict[str, Any] = Depends(autenticar)) -> dict[str, Any]:
+    if user["papel"] != "admin":
+        raise HTTPException(403, "Só o admin pode acessar esta área.")
+    return user
+
+
+def _nome_marca(user: dict[str, Any] | None = None) -> str:
+    if user and user.get("salao_id"):
+        salao = contas.obter_salao(int(user["salao_id"]))
+        if salao:
+            return salao["nome"]
+    return config.NOME_BARBEARIA
 
 
 @app.exception_handler(agenda.ErroAgenda)
@@ -222,27 +249,45 @@ def _nav(ativa: str) -> str:
     )
 
 
-def pagina(titulo: str, corpo: str, *, ativa: str = "agenda") -> HTMLResponse:
+def pagina(titulo: str, corpo: str, *, ativa: str = "agenda",
+           user: dict[str, Any] | None = None, admin: bool = False) -> HTMLResponse:
+    nome = _nome_marca(user)
+    marca = (nome[:1] or "B").lower()
+    chip = "A" if admin or (user and user.get("papel") == "admin") else "D"
+    nav = _nav_admin(ativa) if admin else _nav(ativa)
     return HTMLResponse(f"""<!doctype html>
 <html lang="pt-br"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1f4a">
-<title>{e(titulo)} · {e(config.NOME_BARBEARIA)}</title>
+<title>{e(titulo)} · {e(nome)}</title>
 <style>{ESTILO}</style>
 </head><body>
 <div class="shell">
   <header class="topline">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">{e(MARCA)}</span>
-      <div class="brand-name">{e(config.NOME_BARBEARIA)} <span>· painel</span></div>
+      <span class="brand-mark" aria-hidden="true">{e(marca)}</span>
+      <div class="brand-name">{e(nome)} <span>· {"admin" if admin else "painel"}</span></div>
     </div>
-    <div class="owner-chip" title="Dono" aria-label="Conta do dono">D</div>
+    <div class="owner-chip" title="{e(user["username"] if user else chip)}" aria-label="Conta">{e(chip)}</div>
   </header>
-  <nav class="nav" aria-label="Seções do painel">{_nav(ativa)}</nav>
+  <nav class="nav" aria-label="Seções do painel">{nav}</nav>
   <main>{corpo}</main>
 </div>
 </body></html>""")
+
+
+def _nav_admin(ativa: str) -> str:
+    itens = (
+        ("admin", "/admin", "Saloes", "Saloes", ICO_GRADE),
+        ("usuarios", "/admin/usuarios", "Usuarios", "Users", ICO_PESSOA),
+    )
+    return "".join(
+        f'<a class="nav-item{" active" if chave == ativa else ""}" href="{href}" title="{rotulo}">'
+        f'{icone}<span class="nav-full">{rotulo}</span>'
+        f'<span class="nav-short">{curto}</span></a>'
+        for chave, href, rotulo, curto, icone in itens
+    )
 
 
 def _tabela(cabecalhos: list[str], corpo_html: str, vazio: str) -> str:
@@ -261,7 +306,7 @@ def _token_calendario() -> str | None:
 
 
 # ---------- Agenda (funções anteriores) ----------
-@app.get("/", dependencies=[Depends(autenticar)])
+@app.get("/", dependencies=[Depends(exigir_dono)])
 def ver_agenda(data: str | None = None):
     d = agenda.ler_data(data) if data else agenda.agora().date()
     itens = agenda.agenda_do_dia(d)
@@ -329,22 +374,25 @@ def ver_agenda(data: str | None = None):
     return pagina("Agenda", corpo, ativa="agenda")
 
 
-@app.post("/cancelar", dependencies=[Depends(autenticar)])
+@app.post("/cancelar", dependencies=[Depends(exigir_dono)])
 def cancelar(id: int = Form(...), data: str = Form(...)):
     with db.conexao() as con:
-        row = con.execute("SELECT telefone FROM agendamentos WHERE id = ?", (id,)).fetchone()
+        row = con.execute(
+            "SELECT telefone FROM agendamentos WHERE salao_id = ? AND id = ?",
+            (tenancy.salao_id(), id),
+        ).fetchone()
     if row:
         agenda.cancelar(row["telefone"], id)
     return RedirectResponse(f"/?data={data}", status_code=303)
 
 
 # ---------- Folgas e feriados ----------
-@app.get("/bloqueios", dependencies=[Depends(autenticar)])
+@app.get("/bloqueios", dependencies=[Depends(exigir_dono)])
 def ver_bloqueios():
     with db.conexao() as con:
         rows = con.execute(
-            "SELECT * FROM bloqueios WHERE data >= ? ORDER BY data",
-            (agenda.agora().date().isoformat(),),
+            "SELECT * FROM bloqueios WHERE salao_id = ? AND data >= ? ORDER BY data",
+            (tenancy.salao_id(), agenda.agora().date().isoformat()),
         ).fetchall()
     linhas = "".join(
         f"<tr><td>{e(r['data'])}</td><td>{e(r['barbeiro'] or 'Barbearia toda')}</td>"
@@ -381,7 +429,7 @@ def ver_bloqueios():
     return pagina("Folgas e feriados", corpo, ativa="bloqueios")
 
 
-@app.post("/bloquear", dependencies=[Depends(autenticar)])
+@app.post("/bloquear", dependencies=[Depends(exigir_dono)])
 def bloquear(data: str = Form(...), barbeiro: str = Form(""), motivo: str = Form("")):
     afetados = agenda.bloquear(data, barbeiro or None, motivo or None)
     if not afetados:
@@ -403,14 +451,14 @@ def bloquear(data: str = Form(...), barbeiro: str = Form(""), motivo: str = Form
     )
 
 
-@app.post("/desbloquear", dependencies=[Depends(autenticar)])
+@app.post("/desbloquear", dependencies=[Depends(exigir_dono)])
 def desbloquear(data: str = Form(...), barbeiro: str = Form("")):
     agenda.desbloquear(data, barbeiro or None)
     return RedirectResponse("/bloqueios", status_code=303)
 
 
 # ---------- Avaliações ----------
-@app.get("/avaliacoes", dependencies=[Depends(autenticar)])
+@app.get("/avaliacoes", dependencies=[Depends(exigir_dono)])
 def ver_avaliacoes():
     r = agenda.resumo_avaliacoes()
     barbeiros = "".join(
@@ -469,7 +517,7 @@ def ver_avaliacoes():
 
 
 # ---------- Cadastro de barbeiros ----------
-@app.get("/barbeiros", dependencies=[Depends(autenticar)])
+@app.get("/barbeiros", dependencies=[Depends(exigir_dono)])
 def ver_barbeiros():
     equipe = catalogo.barbeiros(apenas_ativos=False)
     linhas = ""
@@ -539,7 +587,7 @@ def _folgas_do_form(form) -> list[int]:
     return [i for i, _ in DIAS_FOLGA if form.get(f"folga_{i}") is not None]
 
 
-@app.post("/barbeiros/salvar", dependencies=[Depends(autenticar)])
+@app.post("/barbeiros/salvar", dependencies=[Depends(exigir_dono)])
 async def salvar_barbeiro(request: Request):
     form = await request.form()
     nome = str(form.get("nome") or "")
@@ -559,14 +607,14 @@ async def salvar_barbeiro(request: Request):
     return RedirectResponse("/barbeiros", status_code=303)
 
 
-@app.post("/barbeiros/remover", dependencies=[Depends(autenticar)])
+@app.post("/barbeiros/remover", dependencies=[Depends(exigir_dono)])
 def remover_barbeiro(nome: str = Form(...)):
     catalogo.remover_barbeiro(nome)
     return RedirectResponse("/barbeiros", status_code=303)
 
 
 # ---------- Cadastro de itens / serviços ----------
-@app.get("/itens", dependencies=[Depends(autenticar)])
+@app.get("/itens", dependencies=[Depends(exigir_dono)])
 def ver_itens():
     itens = catalogo.servicos(apenas_ativos=True)
     linhas = ""
@@ -625,7 +673,7 @@ def ver_itens():
     return pagina("Itens", corpo, ativa="itens")
 
 
-@app.post("/itens/salvar", dependencies=[Depends(autenticar)])
+@app.post("/itens/salvar", dependencies=[Depends(exigir_dono)])
 def salvar_item(
     nome: str = Form(...),
     preco: float = Form(...),
@@ -646,14 +694,14 @@ def salvar_item(
     return RedirectResponse("/itens", status_code=303)
 
 
-@app.post("/itens/remover", dependencies=[Depends(autenticar)])
+@app.post("/itens/remover", dependencies=[Depends(exigir_dono)])
 def remover_item(nome: str = Form(...)):
     catalogo.remover_servico(nome)
     return RedirectResponse("/itens", status_code=303)
 
 
 # ---------- Despesas ----------
-@app.get("/despesas", dependencies=[Depends(autenticar)])
+@app.get("/despesas", dependencies=[Depends(exigir_dono)])
 def ver_despesas():
     mes = agenda.agora().strftime("%Y-%m")
     total_mes = catalogo.total_despesas_mes(mes)
@@ -721,7 +769,7 @@ def ver_despesas():
     return pagina("Despesas", corpo, ativa="despesas")
 
 
-@app.post("/despesas/adicionar", dependencies=[Depends(autenticar)])
+@app.post("/despesas/adicionar", dependencies=[Depends(exigir_dono)])
 def adicionar_despesa(
     data: str = Form(...),
     descricao: str = Form(...),
@@ -741,7 +789,7 @@ def adicionar_despesa(
     return RedirectResponse("/despesas", status_code=303)
 
 
-@app.post("/despesas/apagar", dependencies=[Depends(autenticar)])
+@app.post("/despesas/apagar", dependencies=[Depends(exigir_dono)])
 def apagar_despesa(id: int = Form(...)):
     catalogo.apagar_despesa(id)
     return RedirectResponse("/despesas", status_code=303)
@@ -790,9 +838,9 @@ def _eventos_agenda(dias: int = 60) -> list[dict]:
         rows = con.execute(
             """SELECT id, barbeiro, servico, nome_cliente, telefone, inicio, fim
                FROM agendamentos
-               WHERE status = 'confirmado' AND inicio >= ? AND inicio < ?
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio >= ? AND inicio < ?
                ORDER BY inicio""",
-            (inicio.isoformat() + " 00:00", fim.isoformat() + " 23:59"),
+            (tenancy.salao_id(), inicio.isoformat() + " 00:00", fim.isoformat() + " 23:59"),
         ).fetchall()
     eventos = []
     for r in rows:
@@ -810,12 +858,13 @@ def _eventos_agenda(dias: int = 60) -> list[dict]:
     return eventos
 
 
-@app.get("/integracoes", dependencies=[Depends(autenticar)])
+@app.get("/integracoes", dependencies=[Depends(exigir_dono)])
 def ver_integracoes(request: Request):
     token = _token_calendario()
     base = str(request.base_url).rstrip("/")
     if token:
-        url = f"{base}/calendario/{quote(token)}.ics"
+        sid = tenancy.salao_id()
+        url = f"{base}/calendario/{sid}/{quote(token)}.ics"
         bloco_url = f'<code class="code">{e(url)}</code>'
         dica = (
             "No Google Agenda: Configurações → Adicionar agenda → "
@@ -856,9 +905,10 @@ def ver_integracoes(request: Request):
     return pagina("Agenda externa", corpo, ativa="integracoes")
 
 
-@app.get("/calendario/baixar.ics", dependencies=[Depends(autenticar)])
-def baixar_ics():
-    ics = _montar_ics(_eventos_agenda(), f"{config.NOME_BARBEARIA} — agenda")
+@app.get("/calendario/baixar.ics")
+def baixar_ics(user: dict[str, Any] = Depends(exigir_dono)):
+    nome = _nome_marca(user)
+    ics = _montar_ics(_eventos_agenda(), f"{nome} — agenda")
     return PlainTextResponse(
         ics,
         media_type="text/calendar; charset=utf-8",
@@ -866,10 +916,164 @@ def baixar_ics():
     )
 
 
-@app.get("/calendario/{token}.ics")
-def feed_ics(token: str):
+@app.get("/calendario/{salao_id}/{token}.ics")
+def feed_ics(salao_id: int, token: str):
     esperado = _token_calendario()
     if not esperado or not secrets.compare_digest(token, esperado):
         raise HTTPException(404, "Calendário não encontrado")
-    ics = _montar_ics(_eventos_agenda(), f"{config.NOME_BARBEARIA} — agenda")
+    salao = contas.obter_salao(salao_id)
+    if not salao or not salao.get("ativo"):
+        raise HTTPException(404, "Calendário não encontrado")
+    tok = tenancy.definir_salao(salao_id)
+    try:
+        ics = _montar_ics(_eventos_agenda(), f"{salao['nome']} — agenda")
+    finally:
+        tenancy.limpar_salao(tok)
     return PlainTextResponse(ics, media_type="text/calendar; charset=utf-8")
+
+
+# ---------- Admin global (seu perfil) ----------
+@app.get("/admin")
+def admin_home(user: dict[str, Any] = Depends(exigir_admin)):
+    saloes = contas.listar_saloes(apenas_ativos=False)
+    linhas = ""
+    for s in saloes:
+        resumo = contas.resumo_salao(s["id"]) if s["ativo"] else {
+            "agendamentos_futuros": 0, "barbeiros": 0, "servicos": 0,
+        }
+        status_txt = "ativo" if s["ativo"] else "inativo"
+        acao = ""
+        if s["ativo"] and s["id"] != 1:
+            acao = (
+                f'<form method="post" action="/admin/saloes/desativar" '
+                f'onsubmit="return confirm(\'Desativar {e(s["nome"])}?\')">'
+                f'<input type="hidden" name="salao_id" value="{s["id"]}">'
+                f'<button class="perigo" type="submit">Desativar</button></form>'
+            )
+        linhas += (
+            f"<tr><td>{s['id']}</td><td>{e(s['slug'])}</td><td>{e(s['nome'])}</td>"
+            f"<td>{status_txt}</td>"
+            f"<td>{resumo['agendamentos_futuros']} agenda · "
+            f"{resumo['barbeiros']} barbeiros · {resumo['servicos']} itens</td>"
+            f"<td>{acao}</td></tr>"
+        )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Saloes</h1>
+      <p>Monitore, crie e desative salões. Cada um tem dados e dono separados.
+         Não altera outros projetos na VPS (ex.: CondoOrganize).</p>
+    </section>
+    <section class="panel">
+      <h2>Novo salão</h2>
+      <form class="stack-form" method="post" action="/admin/saloes/criar">
+        <div class="form-row">
+          <label>Slug<input name="slug" required maxlength="40"
+            placeholder="ex.: navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
+          <label>Nome<input name="nome" required maxlength="80"
+            placeholder="Barbearia Centro"></label>
+          <label>WhatsApp do dono
+            <input name="telefone_dono" maxlength="20" placeholder="5575..."></label>
+        </div>
+        <label>Endereço<input name="endereco" maxlength="200"></label>
+        <button class="primary" type="submit">+ Criar salão</button>
+      </form>
+    </section>
+    <section class="panel">
+      <h2>Lista</h2>
+      {_tabela(
+          ["ID", "Slug", "Nome", "Status", "Resumo", ""],
+          linhas,
+          "Nenhum salão.",
+      )}
+    </section>"""
+    return pagina("Admin", corpo, ativa="admin", user=user, admin=True)
+
+
+@app.post("/admin/saloes/criar")
+def admin_criar_salao(
+    slug: str = Form(...),
+    nome: str = Form(...),
+    endereco: str = Form(""),
+    telefone_dono: str = Form(""),
+    user: dict[str, Any] = Depends(exigir_admin),
+):
+    try:
+        contas.criar_salao(slug, nome, endereco, telefone_dono)
+    except ValueError as err:
+        return pagina(
+            "Admin",
+            f'<section class="panel alert-panel"><h2>{e(str(err))}</h2>'
+            f'<p><a class="text-link" href="/admin">Voltar</a></p></section>',
+            ativa="admin", user=user, admin=True,
+        )
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/saloes/desativar")
+def admin_desativar_salao(
+    salao_id: int = Form(...),
+    _user: dict[str, Any] = Depends(exigir_admin),
+):
+    try:
+        contas.desativar_salao(salao_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.get("/admin/usuarios")
+def admin_usuarios(user: dict[str, Any] = Depends(exigir_admin)):
+    usuarios = contas.listar_usuarios()
+    saloes = contas.listar_saloes(apenas_ativos=True)
+    opcoes = "".join(
+        f'<option value="{s["id"]}">{e(s["nome"])} (#{s["id"]})</option>' for s in saloes
+    )
+    linhas = "".join(
+        f"<tr><td>{e(u['username'])}</td><td>{e(u['papel'])}</td>"
+        f"<td>{e(u['salao_nome'] or '—')}</td>"
+        f"<td>{'ativo' if u['ativo'] else 'inativo'}</td></tr>"
+        for u in usuarios
+    )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Usuarios</h1>
+      <p>Crie um dono por salão. O admin (você) monitora todos.</p>
+    </section>
+    <section class="panel">
+      <h2>Novo dono</h2>
+      <form class="stack-form" method="post" action="/admin/usuarios/criar">
+        <div class="form-row">
+          <label>Usuario<input name="username" required maxlength="40"
+            placeholder="dono-centro"></label>
+          <label>Senha<input name="senha" type="password" required minlength="6"></label>
+          <label>Salao<select name="salao_id" required>{opcoes}</select></label>
+        </div>
+        <button class="primary" type="submit">+ Criar dono</button>
+      </form>
+    </section>
+    <section class="panel">
+      <h2>Contas</h2>
+      {_tabela(["Usuario", "Papel", "Salao", "Status"], linhas, "Nenhum usuario.")}
+    </section>"""
+    return pagina("Usuarios", corpo, ativa="usuarios", user=user, admin=True)
+
+
+@app.post("/admin/usuarios/criar")
+def admin_criar_dono(
+    username: str = Form(...),
+    senha: str = Form(...),
+    salao_id: int = Form(...),
+    user: dict[str, Any] = Depends(exigir_admin),
+):
+    try:
+        contas.criar_dono(username, senha, salao_id)
+    except ValueError as err:
+        return pagina(
+            "Usuarios",
+            f'<section class="panel alert-panel"><h2>{e(str(err))}</h2>'
+            f'<p><a class="text-link" href="/admin/usuarios">Voltar</a></p></section>',
+            ativa="usuarios", user=user, admin=True,
+        )
+    return RedirectResponse("/admin/usuarios", status_code=303)

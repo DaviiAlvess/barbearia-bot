@@ -23,6 +23,8 @@ services:
     env_file: .env
     environment:
       - SERVIDOR_WHATSAPP=http://whatsapp:3000
+      # Um processo = um salão. Para o 2º salão, rode outro serviço com SALAO_ID=2 e ID_SESSAO diferente.
+      - SALAO_ID=${SALAO_ID:-1}
     volumes:
       - dados:/app/dados
     depends_on:
