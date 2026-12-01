@@ -108,9 +108,11 @@ docker compose logs -f whatsapp   # na primeira vez, para escanear o QR code
 ```
 
 ### Na mesma VPS de outro projeto (Ubuntu)
-O bot roda isolado no Docker e tem limite de memória (cerca de 1,6 GB no máximo), então não
-atrapalha outros projetos. O painel só fica acessível pela própria VPS (127.0.0.1); para abrir de fora,
-use o Nginx (`deploy/nginx-painel.conf`) ou um túnel SSH. Para o backup diário do banco, use o
+O bot roda isolado no Docker (`name: barbearia-bot`) e tem limite de memória (cerca de 1,6 GB no máximo),
+então não atrapalha outros projetos. **Não edite, reinicie nem redeploy o CondoOrganize** (nem o Nginx,
+Compose, banco ou pastas dele) para subir este bot: use só os arquivos deste repositório, porta/painel
+próprios e um `server_name` separado. O painel só fica acessível pela própria VPS (127.0.0.1); para abrir
+de fora, use o Nginx (`deploy/nginx-painel.conf`) ou um túnel SSH. Para o backup diário do banco, use o
 `deploy/backup.sh` no cron.
 
 ### Opção: API oficial da Meta
