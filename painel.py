@@ -15,12 +15,11 @@ import os
 import secrets
 import sqlite3
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
-
-from contextvars import ContextVar
-from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -329,10 +328,7 @@ def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> st
     classes = []
     if sair:
         classes.append("sair")
-    if href == "/":
-        ativo = caminho == "/"
-    else:
-        ativo = caminho == href or caminho.startswith(href + "/")
+    ativo = caminho == href or (href != "/" and caminho.startswith(href + "/"))
     if ativo:
         classes.append("ativo")
     cls = f' class="{" ".join(classes)}"' if classes else ""
