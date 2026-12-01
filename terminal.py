@@ -11,12 +11,13 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from barbearia import configurar_log  # noqa: E402
+from barbearia import configurar_log, tenancy  # noqa: E402
 from barbearia.atendente import Atendente  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
 from barbearia.ia import Gemini  # noqa: E402
 
 RAPIDO = os.getenv("SEM_ATRASO") == "1"
+tenancy.usar_salao_do_ambiente()
 
 
 def enviar(telefone, texto):
