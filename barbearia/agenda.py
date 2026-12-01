@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import config
-from barbearia import db
+from barbearia import catalogo, db
 
 TZ = ZoneInfo(config.FUSO_HORARIO)
 FMT = "%Y-%m-%d %H:%M"
@@ -25,12 +25,13 @@ def _normalizar(txt):
 
 
 def achar_servico(nome):
+    servicos = catalogo.servicos()
     alvo = _normalizar(nome)
-    for s in config.SERVICOS:
+    for s in servicos:
         if _normalizar(s) == alvo:
             return s
     alvo = alvo.replace("+", "e")
-    nomes = {s: _normalizar(s).replace("+", "e").split(" (")[0] for s in config.SERVICOS}
+    nomes = {s: _normalizar(s).replace("+", "e").split(" (")[0] for s in servicos}
     for s, ns in nomes.items():  # "platinado" -> "Luzes / Platinado"
         if alvo in ns:
             return s
@@ -38,17 +39,18 @@ def achar_servico(nome):
     for s, ns in sorted(nomes.items(), key=lambda x: -len(x[1])):
         if ns in alvo:
             return s
-    raise ErroAgenda(f"Serviço '{nome}' não existe. Serviços: {', '.join(config.SERVICOS)}")
+    raise ErroAgenda(f"Serviço '{nome}' não existe. Serviços: {', '.join(servicos)}")
 
 
 def achar_barbeiro(nome):
     if not nome:
         return None
+    equipe = catalogo.barbeiros()
     alvo = _normalizar(nome)
-    for b in config.BARBEIROS:
+    for b in equipe:
         if _normalizar(b) == alvo:
             return b
-    raise ErroAgenda(f"Não temos barbeiro chamado '{nome}'. Equipe: {', '.join(config.BARBEIROS)}")
+    raise ErroAgenda(f"Não temos barbeiro chamado '{nome}'. Equipe: {', '.join(equipe)}")
 
 
 def ler_data(txt):
@@ -90,7 +92,7 @@ def barbeiros_do_dia(d: date):
     if not expediente(d):
         return []
     de_folga = {b["barbeiro"] for b in _bloqueios(d) if b["barbeiro"]}
-    return [b for b, info in config.BARBEIROS.items()
+    return [b for b, info in catalogo.barbeiros().items()
             if d.weekday() not in info.get("folgas", []) and b not in de_folga]
 
 
@@ -130,7 +132,8 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()], "fechado": True,
                 "mensagem": f"A barbearia não abre nesse dia{f' ({motivo})' if motivo else ''}."}
 
-    duracao = timedelta(minutes=config.SERVICOS[servico][1])
+    _, minutos = catalogo.servicos()[servico]
+    duracao = timedelta(minutes=minutos)
     passo = timedelta(minutes=config.INTERVALO_AGENDA)
     equipe = [barbeiro] if barbeiro else barbeiros_do_dia(d)
     if barbeiro and barbeiro not in barbeiros_do_dia(d):
@@ -150,7 +153,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
                 t += passo
             resultado[b] = livres
     return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
-            "servico": servico, "duracao_min": config.SERVICOS[servico][1],
+            "servico": servico, "duracao_min": minutos,
             "livres_por_barbeiro": resultado}
 
 
@@ -164,7 +167,7 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
         raise ErroAgenda("Hora inválida, use HH:MM.") from None
     if not expediente(d):
         raise ErroAgenda("A barbearia não abre nesse dia.")
-    preco, minutos = config.SERVICOS[servico]
+    preco, minutos = catalogo.servicos()[servico]
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
 
