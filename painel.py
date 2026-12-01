@@ -15,13 +15,13 @@ import os
 import secrets
 import sqlite3
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
 load_dotenv()
 
@@ -42,7 +42,7 @@ class PrecisaLogin(Exception):
 
 e = html.escape  # nunca colocar texto do cliente no HTML sem escapar
 
-# Tipografia: Cormorant (marca) + Manrope (UI). Paleta navalha: carvão + ouro.
+# Layout: azul-marinho royal + cinza (Gestor).
 ESTILO = """
 :root{
   --navy:#0b1f4a;--navy-deep:#071536;--navy-mid:#16336e;--navy-soft:#e7ecf5;
@@ -261,8 +261,9 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
     elif logado:
         nav = """<nav class="nav" aria-label="Principal">
 <a href="/">Agenda</a><a href="/bloqueios">Folgas</a>
-<a href="/avaliacoes">Avaliações</a><a href="/servicos">Serviços</a>
-<a href="/profissionais">Profissionais</a>
+<a href="/avaliacoes">Avaliações</a>
+<a href="/profissionais">Barbeiros</a><a href="/servicos">Itens</a>
+<a href="/despesas">Despesas</a><a href="/integracoes">Agenda Google</a>
 <a href="/whatsapp">WhatsApp</a>
 <a href="/salao">Salão</a>
 <a href="/sem-chat">Sem chat</a>
@@ -912,6 +913,213 @@ def whatsapp_desconectar():
     with contextlib.suppress(Exception):
         evo.conectar()  # gera QR novo para o próximo aparelho
     return RedirectResponse("/whatsapp?ok=desconectado", status_code=303)
+
+
+# ---------- despesas ----------
+@app.get("/despesas", dependencies=[Depends(autenticar)])
+def ver_despesas():
+    mes = agenda.agora().strftime("%Y-%m")
+    total_mes = db.total_despesas_mes(mes)
+    rows = db.listar_despesas()
+    no_mes = sum(1 for r in rows if str(r["data"]).startswith(mes))
+    linhas = "".join(
+        f"<tr><td>{e(r['data'])}</td><td>{e(r['descricao'])}</td>"
+        f"<td>{e(r['categoria'] or '—')}</td><td>R$ {r['valor']:.2f}</td>"
+        f"<td><form method=post action=/despesas/apagar "
+        f"onsubmit=\"return confirm('Apagar esta despesa?')\">"
+        f"<input type=hidden name=id value={r['id']}>"
+        f"<button class=perigo type=submit>Apagar</button></form></td></tr>"
+        for r in rows
+    )
+    tabela = (
+        "<div class=table-wrap><table><thead><tr>"
+        "<th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor</th><th></th>"
+        f"</tr></thead><tbody>{linhas}</tbody></table></div>"
+        if linhas else '<p class="vazio">Nenhuma despesa registrada.</p>'
+    )
+    return pagina("Despesas", f"""
+    <section class="page-head">
+      <span class="eyebrow">CAIXA</span>
+      <h1>Despesas</h1>
+      <p>Saídas da casa no mês, junto da agenda.</p>
+    </section>
+    <div class="card">
+      <h2>Mês {e(mes)}</h2>
+      <p class="total">Total: R$ {total_mes:.2f} · {no_mes} lançamento(s)</p>
+    </div>
+    <div class="card">
+      <h2>Nova despesa</h2>
+      <form method=post action=/despesas/adicionar>
+        <div class="form-row">
+          <label>Data<input type=date name=data required
+            value="{agenda.agora().date().isoformat()}"></label>
+          <label>Valor (R$)<input name=valor type=number min=0.01 step=0.01 required></label>
+          <label>Categoria<input name=categoria maxlength=60 placeholder="produtos, aluguel"></label>
+        </div>
+        <label>Descrição<input name=descricao required maxlength=200 placeholder="O que foi pago"></label>
+        <button class=largo type=submit>+ Registrar</button>
+      </form>
+    </div>
+    <div class="card"><h2>Lançamentos</h2>{tabela}</div>""")
+
+
+@app.post("/despesas/adicionar", dependencies=[Depends(autenticar)])
+def adicionar_despesa(
+    data: str = Form(...),
+    descricao: str = Form(...),
+    valor: float = Form(...),
+    categoria: str = Form(""),
+):
+    try:
+        agenda.ler_data(data)
+        db.adicionar_despesa(data, descricao, valor, categoria)
+    except (agenda.ErroAgenda, ValueError) as err:
+        return pagina(
+            "Despesas",
+            f'<div class="card alert-panel"><p class="erro">{e(str(err))}</p>'
+            f'<p><a class="text-link" href="/despesas">Voltar</a></p></div>',
+        )
+    return RedirectResponse("/despesas", status_code=303)
+
+
+@app.post("/despesas/apagar", dependencies=[Depends(autenticar)])
+def apagar_despesa(id: int = Form(...)):
+    db.apagar_despesa(id)
+    return RedirectResponse("/despesas", status_code=303)
+
+
+# ---------- Google Agenda / ICS ----------
+def _token_calendario() -> str | None:
+    token = (os.getenv("CALENDARIO_TOKEN") or "").strip()
+    return token or None
+
+
+def _ics_escape(txt: str) -> str:
+    return (
+        (txt or "")
+        .replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\n", "\\n")
+    )
+
+
+def _montar_ics(eventos: list[dict], nome_cal: str) -> str:
+    agora = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    linhas = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Agendbarber//Painel//PT",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:{_ics_escape(nome_cal)}",
+    ]
+    for ev in eventos:
+        linhas.extend([
+            "BEGIN:VEVENT",
+            f"UID:{ev['uid']}",
+            f"DTSTAMP:{agora}",
+            f"DTSTART:{ev['inicio']}",
+            f"DTEND:{ev['fim']}",
+            f"SUMMARY:{_ics_escape(ev['titulo'])}",
+            f"DESCRIPTION:{_ics_escape(ev['descricao'])}",
+            "END:VEVENT",
+        ])
+    linhas.append("END:VCALENDAR")
+    return "\r\n".join(linhas) + "\r\n"
+
+
+def _eventos_agenda(dias: int = 60) -> list[dict]:
+    inicio = agenda.agora().date()
+    fim = inicio + timedelta(days=dias)
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT id, barbeiro, servico, nome_cliente, telefone, inicio, fim
+               FROM agendamentos
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio >= ? AND inicio < ?
+               ORDER BY inicio""",
+            (tenancy.salao_id(), inicio.isoformat() + " 00:00", fim.isoformat() + " 23:59"),
+        ).fetchall()
+    eventos = []
+    for r in rows:
+        ini = datetime.strptime(r["inicio"], "%Y-%m-%d %H:%M")
+        fim_ev = datetime.strptime(r["fim"], "%Y-%m-%d %H:%M")
+        eventos.append({
+            "uid": f"agendamento-{r['id']}@agendbarber",
+            "inicio": ini.strftime("%Y%m%dT%H%M%S"),
+            "fim": fim_ev.strftime("%Y%m%dT%H%M%S"),
+            "titulo": f"{r['servico']} · {r['barbeiro']}",
+            "descricao": f"Cliente: {r['nome_cliente'] or '—'}\\nTelefone: {r['telefone']}",
+        })
+    return eventos
+
+
+@app.get("/integracoes", dependencies=[Depends(autenticar)])
+def ver_integracoes(request: Request):
+    token = _token_calendario()
+    base = str(request.base_url).rstrip("/")
+    if token:
+        sid = tenancy.salao_id()
+        url = f"{base}/calendario/{sid}/{quote(token)}.ics"
+        bloco = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
+        dica = (
+            "Google Agenda: Configurações → Adicionar agenda → Por URL. "
+            "Apple Calendar / Outlook: mesma URL (assinatura ICS)."
+        )
+    else:
+        bloco = (
+            '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env '
+            "(senha longa) e reinicie o painel para gerar o link.</p>"
+        )
+        dica = "Sem token o feed público não fica disponível."
+    return pagina("Agenda Google", f"""
+    <section class="page-head">
+      <span class="eyebrow">INTEGRAÇÕES</span>
+      <h1>Agenda externa</h1>
+      <p>Leve os horários confirmados para Google Agenda, Apple ou Outlook.</p>
+    </section>
+    <div class="card">
+      <h2>Feed ICS</h2>
+      <p class="vazio">{dica}</p>
+      {bloco}
+      <p class="vazio" style="margin-top:12px">Mostra os próximos 60 dias. Trate o link como senha.</p>
+      <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar arquivo .ics agora</a></p>
+    </div>
+    <div class="card">
+      <h2>O que já tem no painel</h2>
+      <ul class="passos">
+        <li>Cadastro de barbeiros (menu Barbeiros)</li>
+        <li>Cadastro de itens/serviços (menu Itens)</li>
+        <li>Despesas do mês</li>
+        <li>Exportação ICS para apps de calendário</li>
+      </ul>
+    </div>""")
+
+
+@app.get("/calendario/baixar.ics", dependencies=[Depends(autenticar)])
+def baixar_ics():
+    ics = _montar_ics(_eventos_agenda(), f"{db.nome_salao()} — agenda")
+    return PlainTextResponse(
+        ics,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="agenda-barbearia.ics"'},
+    )
+
+
+@app.get("/calendario/{salao_id}/{token}.ics")
+def feed_ics(salao_id: int, token: str):
+    esperado = _token_calendario()
+    if not esperado or not secrets.compare_digest(token, esperado):
+        raise HTTPException(404, "Calendário não encontrado")
+    salao = contas.obter_salao(salao_id)
+    if not salao or not salao.get("ativo"):
+        raise HTTPException(404, "Calendário não encontrado")
+    tok = tenancy.definir_salao(salao_id)
+    try:
+        ics = _montar_ics(_eventos_agenda(), f"{salao['nome']} — agenda")
+    finally:
+        tenancy.limpar_salao(tok)
+    return PlainTextResponse(ics, media_type="text/calendar; charset=utf-8")
 
 
 # ---------- admin global: salões e donos ----------

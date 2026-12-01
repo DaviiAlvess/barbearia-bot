@@ -111,6 +111,17 @@ CREATE TABLE IF NOT EXISTS bloqueios (
 );
 CREATE INDEX IF NOT EXISTS idx_bloqueios_salao_data ON bloqueios (salao_id, data);
 
+CREATE TABLE IF NOT EXISTS despesas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    descricao TEXT NOT NULL,
+    valor REAL NOT NULL,
+    categoria TEXT NOT NULL DEFAULT '',
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_despesas_salao_data ON despesas (salao_id, data);
+
 {_DDL_CONFIGURACOES};
 """
 
@@ -704,3 +715,51 @@ def tabela_barbeiros_texto() -> str:
             extra = f" (folga: {dias})"
         linhas.append(f"- {nome}: manda bem em {esp}{extra}")
     return "\n".join(linhas)
+
+
+# ---------- despesas ----------
+def listar_despesas(limite: int = 100) -> list[dict[str, Any]]:
+    sid = _sid()
+    with conexao() as con:
+        rows = con.execute(
+            """SELECT id, data, descricao, valor, categoria, criado_em FROM despesas
+               WHERE salao_id = ?
+               ORDER BY data DESC, id DESC LIMIT ?""",
+            (sid, limite),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def adicionar_despesa(data: str, descricao: str, valor: float, categoria: str = "") -> None:
+    descricao = descricao.strip()
+    if not descricao:
+        raise ValueError("Informe a descrição da despesa.")
+    if valor <= 0:
+        raise ValueError("Valor da despesa deve ser maior que zero.")
+    sid = _sid()
+    with conexao() as con:
+        con.execute(
+            """INSERT INTO despesas (salao_id, data, descricao, valor, categoria)
+               VALUES (?, ?, ?, ?, ?)""",
+            (sid, data, descricao, float(valor), categoria.strip()),
+        )
+
+
+def apagar_despesa(despesa_id: int) -> None:
+    sid = _sid()
+    with conexao() as con:
+        con.execute(
+            "DELETE FROM despesas WHERE salao_id = ? AND id = ?",
+            (sid, despesa_id),
+        )
+
+
+def total_despesas_mes(ano_mes: str) -> float:
+    sid = _sid()
+    with conexao() as con:
+        row = con.execute(
+            """SELECT COALESCE(SUM(valor), 0) AS total FROM despesas
+               WHERE salao_id = ? AND data LIKE ?""",
+            (sid, f"{ano_mes}%"),
+        ).fetchone()
+    return float(row["total"])

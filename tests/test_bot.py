@@ -624,6 +624,19 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
     assert db.listar_servicos()["Corte"] == (42.0, 30)
     assert db.listar_servicos()["Barba"] == (22.5, 30)
+    # despesas + agenda Google (ICS)
+    assert c.get("/despesas").status_code == 200 and "Despesas" in c.get("/despesas").text
+    r = c.post(
+        "/despesas/adicionar",
+        data={"data": SABADO, "descricao": "Aluguel", "valor": "100", "categoria": "fixo"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.total_despesas_mes("2026-11") == 100
+    monkeypatch.setenv("CALENDARIO_TOKEN", "tokensecreto123")
+    assert c.get("/integracoes").status_code == 200 and "ICS" in c.get("/integracoes").text
+    ics = c.get("/calendario/1/tokensecreto123.ics")
+    assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
+    assert c.get("/calendario/1/errado.ics").status_code == 404
     r = c.post("/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
                follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]
