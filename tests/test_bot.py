@@ -577,6 +577,7 @@ def test_painel(monkeypatch):
     assert 'id="nav-toggle"' in r.text and "Menu" in r.text
     assert 'class="nav-bottom"' in r.text
     assert "Agenda" in r.text and "Estoque" in r.text and "WhatsApp" in r.text
+    assert 'href="/salao"' in r.text and "Perfil" in r.text
     assert 'class="nav-drawer"' in r.text
     assert "nav-grupo" in r.text and "Dia a dia" in r.text
     assert 'rel="manifest"' in r.text and "/sw.js" in r.text

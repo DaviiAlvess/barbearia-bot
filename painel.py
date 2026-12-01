@@ -212,7 +212,7 @@ body.login-body{background:
   .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
   .nav-bottom{padding-left:max(12px,env(safe-area-inset-left,0px));
     padding-right:max(12px,env(safe-area-inset-right,0px))}
-  .nav-bottom a{font-size:12px;padding:10px 4px}
+  .nav-bottom a{font-size:11px;padding:10px 2px}
   .install-tip{display:block}
 }
 @keyframes nav-in{from{transform:translateX(12px);opacity:.6}to{transform:none;opacity:1}}
@@ -358,11 +358,12 @@ def _montar_nav(*, admin: bool, caminho: str) -> tuple[str, str, str]:
         ]
         label = "Administração"
     else:
-        # Barra de baixo: só o dia a dia (legível no PWA / executável)
+        # Barra de baixo: atalhos do dia a dia (legível no PWA / executável)
         atalhos = [
             _link_nav("/", "Agenda", caminho),
             _link_nav("/estoque", "Estoque", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
+            _link_nav("/salao", "Perfil", caminho),
         ]
         menu = [
             '<span class="nav-grupo">Dia a dia</span>',
