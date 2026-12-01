@@ -644,7 +644,20 @@ def test_painel(monkeypatch):
     )
     assert r.status_code == 303 and db.total_despesas_mes("2026-11") == 100
     monkeypatch.setenv("CALENDARIO_TOKEN", "tokensecreto123")
-    assert c.get("/integracoes").status_code == 200 and "ICS" in c.get("/integracoes").text
+    integ = c.get("/integracoes")
+    assert integ.status_code == 200 and "Google Agenda" in integ.text
+    assert "ICS" in integ.text or "Feed ICS" in integ.text
+    # sem OAuth configurado: aviso; com client id: botão conectar
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "x.apps.googleusercontent.com")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "segredo")
+    monkeypatch.setenv(
+        "GOOGLE_REDIRECT_URI",
+        "https://barbearia.condoorganize.com/integracoes/google/callback",
+    )
+    integ2 = c.get("/integracoes")
+    assert "Conectar Google Agenda" in integ2.text
+    r = c.get("/integracoes/google/conectar", follow_redirects=False)
+    assert r.status_code == 303 and "accounts.google.com" in r.headers["location"]
     ics = c.get("/calendario/1/tokensecreto123.ics")
     assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
     assert c.get("/calendario/1/errado.ics").status_code == 404

@@ -28,6 +28,7 @@ load_dotenv()
 import config  # noqa: E402
 from barbearia import agenda, contas, db, tenancy  # noqa: E402
 from barbearia import evolution as evo  # noqa: E402
+from barbearia import google_calendar as gcal  # noqa: E402
 
 app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
 db.criar_tabelas()
@@ -1104,46 +1105,171 @@ def _eventos_agenda(dias: int = 60) -> list[dict]:
     return eventos
 
 
+def _state_google(salao_id: int) -> str:
+    dados = f"gcal|{int(salao_id)}|{int(time.time())}"
+    return f"{dados}.{_assinar(dados)}"
+
+
+def _ler_state_google(state: str | None) -> int | None:
+    if not state or "." not in state:
+        return None
+    dados, sig = state.rsplit(".", 1)
+    if not secrets.compare_digest(sig, _assinar(dados)):
+        return None
+    try:
+        prefix, sid, ts = dados.split("|", 2)
+        if prefix != "gcal":
+            return None
+        if int(time.time()) - int(ts) > 600:
+            return None
+        return int(sid)
+    except ValueError:
+        return None
+
+
 @app.get("/integracoes", dependencies=[Depends(autenticar)])
-def ver_integracoes(request: Request):
+def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str | None = None):
+    st = gcal.status_conexao()
+    msg = ""
+    if ok == "conectado":
+        msg = '<p class="ok">Google Agenda conectada'
+        if st["email"]:
+            msg += f' ({e(st["email"])})'
+        msg += ".</p>"
+    elif ok == "sync":
+        msg = f'<p class="ok">{e(detalhe or "Sincronização concluída.")}</p>'
+    elif ok == "desconectado":
+        msg = '<p class="ok">Conta Google desconectada deste salão.</p>'
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+
+    if not st["configurado"]:
+        bloco_oauth = (
+            '<p class="aviso">Para o login com Google, configure no servidor '
+            '<b>GOOGLE_CLIENT_ID</b>, <b>GOOGLE_CLIENT_SECRET</b> e '
+            '<b>GOOGLE_REDIRECT_URI</b> (callback do painel).</p>'
+        )
+    elif st["conectado"]:
+        bloco_oauth = f"""
+        <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st['email'] else ''}.</p>
+        <p class="vazio">Novos horários e cancelamentos vão para a agenda principal dessa conta.</p>
+        <form method=post action=/integracoes/google/sincronizar style="display:inline;margin-right:8px">
+          <button type=submit>Sincronizar próximos 60 dias</button>
+        </form>
+        <form method=post action=/integracoes/google/desconectar style="display:inline"
+          onsubmit="return confirm('Desconectar o Google Agenda deste salão?')">
+          <button class=perigo type=submit>Desconectar</button>
+        </form>
+        """
+    else:
+        bloco_oauth = """
+        <p class="vazio">Faça login na sua conta Google. Os atendimentos passam a aparecer
+        na sua agenda (cria/atualiza/remove eventos automaticamente).</p>
+        <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
+          style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
+          border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
+        """
+
     token = _token_calendario()
-    base = str(request.base_url).rstrip("/")
     if token:
         sid = tenancy.salao_id()
+        # URL pública do painel (domínio do Caddy); fallback relativo
+        base = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
         url = f"{base}/calendario/{sid}/{quote(token)}.ics"
-        bloco = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
-        dica = (
-            "Google Agenda: Configurações → Adicionar agenda → Por URL. "
-            "Apple Calendar / Outlook: mesma URL (assinatura ICS)."
-        )
+        bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
+        dica_ics = "Opcional: assinatura só-leitura (Apple/Outlook/Google por URL)."
     else:
-        bloco = (
-            '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env '
-            "(senha longa) e reinicie o painel para gerar o link.</p>"
+        bloco_ics = (
+            '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env para o feed ICS.</p>'
         )
-        dica = "Sem token o feed público não fica disponível."
+        dica_ics = "Sem token o feed público não fica disponível."
     return pagina("Agenda Google", f"""
     <section class="page-head">
       <span class="eyebrow">INTEGRAÇÕES</span>
-      <h1>Agenda externa</h1>
-      <p>Leve os horários confirmados para Google Agenda, Apple ou Outlook.</p>
+      <h1>Google Agenda</h1>
+      <p>Conecte sua conta Google — o jeito certo de espelhar a barbearia na sua agenda.</p>
     </section>
+    {msg}
     <div class="card">
-      <h2>Feed ICS</h2>
-      <p class="vazio">{dica}</p>
-      {bloco}
-      <p class="vazio" style="margin-top:12px">Mostra os próximos 60 dias. Trate o link como senha.</p>
-      <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar arquivo .ics agora</a></p>
+      <h2>Login com Google (recomendado)</h2>
+      {bloco_oauth}
     </div>
     <div class="card">
-      <h2>O que já tem no painel</h2>
-      <ul class="passos">
-        <li>Cadastro de barbeiros (menu Barbeiros)</li>
-        <li>Cadastro de itens/serviços (menu Itens)</li>
-        <li>Despesas do mês</li>
-        <li>Exportação ICS para apps de calendário</li>
-      </ul>
+      <h2>Feed ICS (alternativa)</h2>
+      <p class="vazio">{dica_ics}</p>
+      {bloco_ics}
+      <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar arquivo .ics agora</a></p>
     </div>""")
+
+
+@app.get("/integracoes/google/conectar", dependencies=[Depends(autenticar)])
+def google_conectar():
+    if not gcal.configurado():
+        return RedirectResponse(
+            "/integracoes?erro=" + quote("Google OAuth não configurado no servidor."),
+            status_code=303,
+        )
+    sid = int(tenancy.salao_id())
+    return RedirectResponse(gcal.url_autorizacao(_state_google(sid)), status_code=303)
+
+
+@app.get("/integracoes/google/callback")
+def google_callback(request: Request, code: str | None = None, state: str | None = None,
+                    error: str | None = None):
+    if error:
+        return RedirectResponse(
+            "/integracoes?erro=" + quote(f"Google recusou: {error}"),
+            status_code=303,
+        )
+    # precisa estar logado como dono do salão do state
+    user = _usuario_da_sessao(request.cookies.get(COOKIE_SESSAO))
+    if not user or user.get("papel") != "dono" or not user.get("salao_id"):
+        raise PrecisaLogin()
+    sid_state = _ler_state_google(state)
+    if sid_state is None or int(user["salao_id"]) != sid_state:
+        return RedirectResponse(
+            "/integracoes?erro=" + quote("Sessão Google inválida ou expirada. Tente de novo."),
+            status_code=303,
+        )
+    if not code:
+        return RedirectResponse(
+            "/integracoes?erro=" + quote("Código Google ausente."),
+            status_code=303,
+        )
+    tenancy.definir_salao(sid_state)
+    try:
+        tokens = gcal.trocar_code_por_tokens(code)
+        email = ""
+        if tokens.get("access_token"):
+            email = gcal.email_da_conta(tokens["access_token"])
+        gcal.salvar_conexao(tokens, email)
+    except Exception as exc:  # noqa: BLE001
+        return RedirectResponse(
+            "/integracoes?erro=" + quote(str(exc)[:180]),
+            status_code=303,
+        )
+    return RedirectResponse("/integracoes?ok=conectado", status_code=303)
+
+
+@app.post("/integracoes/google/desconectar", dependencies=[Depends(autenticar)])
+def google_desconectar():
+    gcal.desconectar()
+    return RedirectResponse("/integracoes?ok=desconectado", status_code=303)
+
+
+@app.post("/integracoes/google/sincronizar", dependencies=[Depends(autenticar)])
+def google_sincronizar():
+    if not gcal.status_conexao()["conectado"]:
+        return RedirectResponse(
+            "/integracoes?erro=" + quote("Conecte o Google Agenda primeiro."),
+            status_code=303,
+        )
+    res = gcal.sincronizar_proximos(60)
+    detalhe = f"Sincronizados: {res['ok']}. Falhas: {res['falha']}."
+    return RedirectResponse(
+        "/integracoes?ok=sync&detalhe=" + quote(detalhe),
+        status_code=303,
+    )
 
 
 @app.get("/calendario/baixar.ics", dependencies=[Depends(autenticar)])

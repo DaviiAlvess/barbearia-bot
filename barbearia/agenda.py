@@ -406,11 +406,21 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                     (_sid(), telefone, nome_cliente, b, servico, preco,
                      inicio.strftime(FMT), fim.strftime(FMT)),
                 )
-                return {"ok": True, "id": cur.lastrowid, "barbeiro": b, "servico": servico,
-                        "data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
-                        "hora": hora, "preco": preco, "duracao_min": minutos}
-    quem = barbeiro or "nenhum barbeiro"
-    raise ErroAgenda(f"Esse horário não está livre para {quem}. Consulte os horários livres de novo.")
+                novo_id = cur.lastrowid
+                resultado = {"ok": True, "id": novo_id, "barbeiro": b, "servico": servico,
+                             "data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
+                             "hora": hora, "preco": preco, "duracao_min": minutos}
+                break
+        else:
+            quem = barbeiro or "nenhum barbeiro"
+            raise ErroAgenda(f"Esse horário não está livre para {quem}. Consulte os horários livres de novo.")
+    # fora do lock: espelha no Google Agenda se o dono conectou a conta
+    try:
+        from barbearia import google_calendar as gcal
+        gcal.sincronizar_agendamento(novo_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return resultado
 
 
 def agendamentos_futuros(telefone):
@@ -442,6 +452,11 @@ def cancelar(telefone, agendamento_id):
             raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
         con.execute("UPDATE agendamentos SET status = 'cancelado' WHERE salao_id = ? AND id = ?",
                     (sid, agendamento_id))
+    try:
+        from barbearia import google_calendar as gcal
+        gcal.remover_agendamento(agendamento_id)
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "cancelado": {"id": row["id"], "servico": row["servico"],
                                       "barbeiro": row["barbeiro"], "inicio": row["inicio"]}}
 

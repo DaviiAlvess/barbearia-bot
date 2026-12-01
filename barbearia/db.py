@@ -135,7 +135,8 @@ MIGRACOES = {
     "agendamentos": {"lembrete_vespera": "INTEGER NOT NULL DEFAULT 0",
                      "lembrete_proximo": "INTEGER NOT NULL DEFAULT 0",
                      "pedido_avaliacao": "INTEGER NOT NULL DEFAULT 0",
-                     "nota": "INTEGER", "comentario": "TEXT"},
+                     "nota": "INTEGER", "comentario": "TEXT",
+                     "google_event_id": "TEXT"},
 }
 
 # tabelas com PK composta (salao_id, ...): banco antigo precisa ser recriado
