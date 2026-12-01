@@ -570,6 +570,37 @@ def salvar_servicos(servicos: dict[str, tuple[float, int]] | list[dict]) -> None
     salvar_config("servicos", json.dumps(normalizado, ensure_ascii=False))
 
 
+def adicionar_servico(nome: str, preco: float, minutos: int) -> None:
+    nome = (nome or "").strip()[:80]
+    if not nome:
+        raise ValueError("Informe o nome do item/serviço.")
+    if preco < 0:
+        raise ValueError("Preço não pode ser negativo.")
+    if minutos < 5:
+        raise ValueError("Duração mínima: 5 minutos.")
+    tabela = listar_servicos()
+    if any(k.lower() == nome.lower() for k in tabela):
+        raise ValueError(f"Já existe o item {nome}.")
+    tabela[nome] = (round(float(preco), 2), int(minutos))
+    salvar_servicos(tabela)
+
+
+def remover_servico(nome: str) -> bool:
+    """Remove um item. True se existia. Não deixa a tabela vazia."""
+    nome = (nome or "").strip()
+    tabela = listar_servicos()
+    if nome not in tabela:
+        chave = next((k for k in tabela if k.lower() == nome.lower()), None)
+        if not chave:
+            return False
+        nome = chave
+    del tabela[nome]
+    if not tabela:
+        raise ValueError("Não dá para remover o último item.")
+    salvar_servicos(tabela)
+    return True
+
+
 def tabela_servicos_texto() -> str:
     """Lista amigável para a IA / WhatsApp."""
     linhas = []

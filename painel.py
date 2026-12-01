@@ -728,40 +728,64 @@ def remover_profissional(nome: str = Form(...)):
 
 @app.get("/servicos", dependencies=[Depends(autenticar)])
 def ver_servicos(ok: str | None = None, erro: str | None = None):
-    """Tabela de serviços e preços — o bot WhatsApp usa estes valores."""
-    tabela = db.listar_servicos()
+    """Itens/serviços com botões explícitos de adicionar e remover."""
+    tabela = list(db.listar_servicos().items())
     msg = ""
-    if ok:
-        msg = '<p class="ok">Tabela de serviços salva. O atendente do WhatsApp já usa esses valores.</p>'
+    if ok == "1":
+        msg = '<p class="ok">Itens salvos. O WhatsApp já usa esses valores.</p>'
+    elif ok == "add":
+        msg = '<p class="ok">Item adicionado.</p>'
+    elif ok == "rm":
+        msg = '<p class="ok">Item removido.</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
-    linhas = "".join(
-        f'<tr><td><input name="nome" value="{e(n)}" required maxlength=80></td>'
-        f'<td><input name="preco" type="number" step="0.01" min="0" value="{p:.2f}" required></td>'
-        f'<td><input name="minutos" type="number" step="5" min="5" value="{m}" required></td></tr>'
-        for n, (p, m) in tabela.items()
-    )
-    # 2 linhas vazias para novos serviços
-    for _ in range(2):
-        linhas += (
-            '<tr><td><input name="nome" maxlength=80 placeholder="Novo serviço"></td>'
-            '<td><input name="preco" type="number" step="0.01" min="0" placeholder="0,00"></td>'
-            '<td><input name="minutos" type="number" step="5" min="5" placeholder="30"></td></tr>'
+
+    forms_rm = ""
+    linhas = ""
+    for i, (n, (p, m)) in enumerate(tabela):
+        fid = f"rm-svc-{i}"
+        forms_rm += (
+            f'<form id="{fid}" method=post action=/servicos/remover style="display:none">'
+            f'<input type=hidden name=nome value="{e(n)}"></form>'
         )
+        linhas += (
+            f'<tr><td><input name="nome" form="itens" value="{e(n)}" required maxlength=80></td>'
+            f'<td><input name="preco" form="itens" type="number" step="0.01" min="0" '
+            f'value="{p:.2f}" required></td>'
+            f'<td><input name="minutos" form="itens" type="number" step="5" min="5" '
+            f'value="{m}" required></td>'
+            f'<td><button class=perigo type=submit form="{fid}" '
+            f"onclick=\"return confirm('Remover {e(n)}?')\">Remover</button></td></tr>"
+        )
+
+    if tabela:
+        lista = (
+            f'{forms_rm}<form id="itens" method=post action=/servicos></form>'
+            f'<div class="table-wrap"><table>'
+            f'<tr><th>Item / serviço</th><th>Preço (R$)</th><th>Duração (min)</th><th></th></tr>'
+            f'{linhas}</table></div>'
+            f'<p style="margin-top:14px"><button type=submit form="itens">Salvar alterações</button></p>'
+        )
+    else:
+        lista = '<p class=aviso>Nenhum item cadastrado. Adicione o primeiro abaixo.</p>'
+
     corpo = f"""<div class=card>
-    <h2>Serviços e preços</h2>
-    <p class=vazio>O Léo no WhatsApp consulta esta tabela quando o cliente pergunta valores
-    ou marca um horário. Deixe o nome em branco numa linha para removê-la.</p>
+    <h2>Itens e preços</h2>
+    <p class=vazio>O Léo no WhatsApp consulta esta tabela. Use <b>Adicionar</b> ou
+    <b>Remover</b> — não precisa apagar o nome à mão.</p>
     {msg}
-    <form method=post action=/servicos>
-    <table>
-      <tr><th>Serviço</th><th>Preço (R$)</th><th>Duração (min)</th></tr>
-      {linhas}
-    </table>
-    <button type=submit>Salvar tabela</button>
+    {lista}
+    </div>
+    <div class=card>
+    <h3>Adicionar item</h3>
+    <form method=post action=/servicos/adicionar class=form-row>
+      <div><label>Nome</label><input name=nome maxlength=80 required placeholder="Ex.: Corte kids"></div>
+      <div><label>Preço (R$)</label><input name=preco type=number step=0.01 min=0 required placeholder="35,00"></div>
+      <div><label>Duração (min)</label><input name=minutos type=number step=5 min=5 required value=30></div>
+      <button type=submit>Adicionar</button>
     </form>
     </div>"""
-    return pagina("Serviços", corpo)
+    return pagina("Itens", corpo)
 
 
 @app.post("/servicos", dependencies=[Depends(autenticar)])
@@ -794,6 +818,32 @@ async def salvar_servicos_painel(request: Request):
             status_code=303,
         )
     return RedirectResponse("/servicos?ok=1", status_code=303)
+
+
+@app.post("/servicos/adicionar", dependencies=[Depends(autenticar)])
+def adicionar_servico_painel(
+    nome: str = Form(...),
+    preco: float = Form(...),
+    minutos: int = Form(...),
+):
+    try:
+        db.adicionar_servico(nome, preco, minutos)
+    except ValueError as exc:
+        return RedirectResponse("/servicos?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/servicos?ok=add", status_code=303)
+
+
+@app.post("/servicos/remover", dependencies=[Depends(autenticar)])
+def remover_servico_painel(nome: str = Form(...)):
+    try:
+        if not db.remover_servico(nome):
+            return RedirectResponse(
+                "/servicos?erro=" + quote("Item não encontrado."),
+                status_code=303,
+            )
+    except ValueError as exc:
+        return RedirectResponse("/servicos?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/servicos?ok=rm", status_code=303)
 
 
 @app.get("/avaliacoes", dependencies=[Depends(autenticar)])

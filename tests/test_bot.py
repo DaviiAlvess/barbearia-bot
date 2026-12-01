@@ -610,20 +610,31 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and db.eh_sem_bot("75988887777")
     r = c.post("/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
     assert r.status_code == 303 and not db.eh_sem_bot("75988887777")
-    # tabela de serviços no painel
-    assert c.get("/servicos").status_code == 200 and "Serviços e preços" in c.get("/servicos").text
+    # itens: adicionar / salvar / remover com botões
+    assert c.get("/servicos").status_code == 200 and "Adicionar item" in c.get("/servicos").text
+    assert "Remover" in c.get("/servicos").text
+    r = c.post(
+        "/servicos/adicionar",
+        data={"nome": "Corte kids", "preco": "40", "minutos": "30"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=add" in r.headers["location"]
+    assert "Corte kids" in db.listar_servicos()
     r = c.post(
         "/servicos",
         data={
-            "nome": ["Corte", "Barba", ""],
-            "preco": ["42", "22.5", ""],
-            "minutos": ["30", "30", ""],
+            "nome": ["Corte", "Barba", "Corte kids"],
+            "preco": ["42", "22.5", "40"],
+            "minutos": ["30", "30", "30"],
         },
         follow_redirects=False,
     )
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
     assert db.listar_servicos()["Corte"] == (42.0, 30)
     assert db.listar_servicos()["Barba"] == (22.5, 30)
+    r = c.post("/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
+    assert r.status_code == 303 and "ok=rm" in r.headers["location"]
+    assert "Corte kids" not in db.listar_servicos()
     # despesas + agenda Google (ICS)
     assert c.get("/despesas").status_code == 200 and "Despesas" in c.get("/despesas").text
     r = c.post(
