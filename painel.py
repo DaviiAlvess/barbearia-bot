@@ -356,7 +356,7 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/", "Agenda", caminho),
             _link_nav("/estoque", "Estoque", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
-            _link_nav("/salao", "Salão", caminho),
+            _link_nav("/salao", "Perfil", caminho),
         ]
         menu = [
             '<span class="nav-grupo">Dia a dia</span>',
@@ -372,8 +372,8 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/integracoes", "Agenda Google", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
             _link_nav("/sem-chat", "Sem chat", caminho),
-            '<span class="nav-grupo">Salão</span>',
-            _link_nav("/salao", "Salão", caminho),
+            '<span class="nav-grupo">Conta</span>',
+            _link_nav("/salao", "Perfil", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Menu do salão"
@@ -677,6 +677,7 @@ def desbloquear(data: str = Form(...), barbeiro: str = Form("")):
 
 @app.get("/salao", dependencies=[Depends(autenticar)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
+    """Perfil do dono: dados do salão + chave Gemini deste perfil."""
     nome = db.nome_salao()
     end = db.endereco()
     tel_dono = db.telefone_dono_cadastrado()
@@ -686,15 +687,23 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     instance = contas.instance_evolution(sid)
     msg = ""
     if ok == "1":
-        msg = '<p class="ok">Dados do salão salvos.</p>'
-    elif ok == "gemini":
-        msg = '<p class="ok">Chave Gemini salva para este salão.</p>'
+        msg = '<p class="ok">Perfil salvo.</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
-    corpo = f"""<div class=card>
+    gemini_atual = (
+        e(gemini_mask) if gemini_mask
+        else ("usando padrão do servidor" if sid == 1 else "não cadastrada")
+    )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">CONTA</span>
+      <h1>Perfil</h1>
+      <p>Dados do seu salão e a chave Gemini deste perfil.</p>
+    </section>
+    <div class=card>
     <h2>Seu salão</h2>
     <p class=vazio>Nome e endereço aparecem no painel, nas conversas e nos lembretes.
-    O <b>WhatsApp do dono</b> cadastrado aqui recebe #agenda, alertas e comandos.</p>
+    O WhatsApp do dono recebe #agenda e alertas.</p>
     {msg}
     <form method=post action=/salao>
       <label for=nome>Nome do salão</label>
@@ -707,25 +716,21 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       <input id=telefone_dono name=telefone_dono maxlength=20 required
        value="{e(tel_dono)}" inputmode=numeric pattern="[0-9]+"
        placeholder="Ex.: 557581829675 (55 + DDD + número)">
-      <button type=submit>Salvar</button>
-    </form>
-    </div>
-    <div class=card>
-    <h2>Chave Gemini</h2>
-    <p class=vazio>Cada salão usa a própria chave do
-    <a class=text-link href="https://aistudio.google.com/apikey" target=_blank rel=noopener>Google AI Studio</a>.
-    O salão principal pode continuar com a chave do servidor se deixar em branco.</p>
-    <p>Atual: <b>{e(gemini_mask) if gemini_mask else "usando padrão do servidor" if sid == 1 else "não cadastrada"}</b></p>
-    <p class=vazio>WhatsApp deste salão: instância <code>{e(instance)}</code>
-    — conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
-    <form method=post action=/salao/gemini>
-      <label for=gemini>Nova chave (deixe em branco para limpar / usar padrão)</label>
+      <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+      <h3>Chave Gemini</h3>
+      <p class=vazio>Cole aqui a chave deste perfil
+      (<a class=text-link href="https://aistudio.google.com/apikey" target=_blank rel=noopener>Google AI Studio</a>).
+      Cada salão usa a sua. Atual: <b>{gemini_atual}</b></p>
+      <label for=gemini>Chave Gemini</label>
       <input id=gemini name=gemini_api_key maxlength=200 autocomplete=off
-       placeholder="AIza…">
-      <button type=submit>Salvar chave Gemini</button>
+       placeholder="AIza… (deixe em branco para não alterar)">
+      <input type=hidden name=manter_gemini value="1">
+      <p class=vazio>WhatsApp deste perfil: instância <code>{e(instance)}</code>
+      — conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
+      <button type=submit>Salvar perfil</button>
     </form>
     </div>"""
-    return pagina("Salão", corpo)
+    return pagina("Perfil", corpo)
 
 
 @app.post("/salao", dependencies=[Depends(autenticar)])
@@ -733,6 +738,8 @@ def salvar_salao(
     nome: str = Form(...),
     endereco: str = Form(...),
     telefone_dono: str = Form(...),
+    gemini_api_key: str = Form(""),
+    manter_gemini: str = Form(""),
 ):
     nome = (nome or "").strip()[:80]
     if not nome:
@@ -741,18 +748,15 @@ def salvar_salao(
         db.salvar_config("nome_salao", nome)
         db.salvar_endereco(endereco)
         db.salvar_telefone_dono(telefone_dono)
+        # só grava Gemini se o campo veio preenchido (em branco = não altera)
+        chave = (gemini_api_key or "").strip()
+        if chave:
+            contas.salvar_gemini_api_key(int(tenancy.salao_id()), chave)
+        elif manter_gemini == "0":
+            contas.salvar_gemini_api_key(int(tenancy.salao_id()), "")
     except ValueError as exc:
         return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/salao?ok=1", status_code=303)
-
-
-@app.post("/salao/gemini", dependencies=[Depends(autenticar)])
-def salvar_gemini_salao(gemini_api_key: str = Form("")):
-    try:
-        contas.salvar_gemini_api_key(int(tenancy.salao_id()), gemini_api_key)
-    except ValueError as exc:
-        return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
-    return RedirectResponse("/salao?ok=gemini", status_code=303)
 
 
 @app.get("/sem-chat", dependencies=[Depends(autenticar)])
@@ -1233,8 +1237,8 @@ def ver_whatsapp(ok: str | None = None):
     aviso_gemini = ""
     if not gemini_ok:
         aviso_gemini = (
-            '<p class="aviso">Cadastre a chave Gemini em '
-            '<a class="text-link" href="/salao">Salão</a> para o bot responder.</p>'
+            '<p class="aviso">Cadastre a chave Gemini no '
+            '<a class="text-link" href="/salao">Perfil</a> para o bot responder.</p>'
         )
 
     if st.get("erro") and not st.get("conectado") and not st.get("temQr"):
@@ -1258,7 +1262,7 @@ def ver_whatsapp(ok: str | None = None):
         <p>Instância: <code>{e(instance)}</code></p>
         <p>Aparelho do QR: <b>{num_txt}</b></p>
         <p>Dono cadastrado (#agenda / alertas): <b>{dono_txt}</b>
-        — <a href="/salao">alterar em Salão</a></p>
+        — <a href="/salao">alterar no Perfil</a></p>
         <p class=vazio>Cada salão tem WhatsApp separado. Comandos # usam o número cadastrado.</p>
         <form method=post action=/whatsapp/desconectar style="margin:14px 0 8px"
          onsubmit="return confirm('Desconectar este celular? O bot para de receber mensagens até escanear um QR novo.')">
@@ -1673,8 +1677,7 @@ def _msg_admin(ok: str | None, erro: str | None, textos: dict[str, str]) -> str:
 def admin_saloes(ok: str | None = None, erro: str | None = None,
                  _user: dict[str, Any] = Depends(autenticar_admin)):
     msg = _msg_admin(ok, erro, {"criado": "Salão criado. Agora crie o dono em Usuários.",
-                                "desativado": "Salão desativado (e os donos dele).",
-                                "gemini": "Chave Gemini do salão atualizada."})
+                                "desativado": "Salão desativado (e os donos dele)."})
     linhas = ""
     forms = ""
     for s in contas.listar_saloes(apenas_ativos=False):
@@ -1683,15 +1686,15 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
         gem = contas.mascarar_chave(contas.gemini_api_key(int(s["id"]))) or (
             "padrão .env" if int(s["id"]) == 1 else "sem chave"
         )
-        acao = f'<a class="text-link" href="/admin/saloes/{s["id"]}">Editar</a>'
+        acao = ""
         if s["ativo"] and s["id"] != 1:
             fid = f"des-{s['id']}"
             forms += (
                 f'<form id="{fid}" method=post action=/admin/saloes/desativar style="display:none">'
                 f'<input type=hidden name=salao_id value="{s["id"]}"></form>'
             )
-            acao += (
-                f' · <button class=perigo type=submit form="{fid}" '
+            acao = (
+                f'<button class=perigo type=submit form="{fid}" '
                 f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar</button>"
             )
         status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
@@ -1700,13 +1703,13 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
             f"<td>{status_txt}</td>"
             f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
             f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small><br>"
-            f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini: {e(gem)}</small></td>"
+            f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini (perfil): {e(gem)}</small></td>"
             f"<td>{acao}</td></tr>"
         )
     corpo = f"""<div class=card>
     <h2>Salões</h2>
-    <p class=vazio>Cada salão tem agenda, Gemini e WhatsApp próprios.
-    O salão 1 (Davi) pode seguir com a chave do servidor se não cadastrar outra.</p>
+    <p class=vazio>Cada salão tem agenda e WhatsApp próprios.
+    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele (não aqui).</p>
     {msg}
     {forms}
     <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
@@ -1726,8 +1729,8 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
       </div>
       <button type=submit>Criar salão</button>
     </form>
-    <p class=vazio>Ao criar, o sistema já reserva uma instância WhatsApp
-    (<code>salao-ID-slug</code>). O dono conecta o QR em WhatsApp e cola a chave Gemini em Salão.</p>
+    <p class=vazio>Ao criar, já nasce a instância WhatsApp (<code>salao-ID-slug</code>).
+    O dono conecta o QR e cola a chave Gemini em <b>Perfil</b>.</p>
     </div>"""
     return pagina("Salões", corpo, admin=True)
 
@@ -1750,46 +1753,6 @@ def admin_desativar_salao(salao_id: int = Form(...)):
     except ValueError as exc:
         return RedirectResponse("/admin?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/admin?ok=desativado", status_code=303)
-
-
-@app.get("/admin/saloes/{salao_id}")
-def admin_editar_salao(salao_id: int, ok: str | None = None, erro: str | None = None,
-                       _user: dict[str, Any] = Depends(autenticar_admin)):
-    salao = contas.obter_salao(salao_id)
-    if not salao:
-        raise HTTPException(404, "Salão não encontrado")
-    msg = _msg_admin(ok, erro, {"gemini": "Chave Gemini salva."})
-    gem = contas.gemini_api_key(salao_id)
-    mask = contas.mascarar_chave(gem) or ("padrão .env" if salao_id == 1 else "não cadastrada")
-    inst = contas.instance_evolution(salao_id)
-    corpo = f"""<div class=card>
-    <h2>Salão #{salao_id} — {e(salao['nome'])}</h2>
-    {msg}
-    <p>Slug: <code>{e(salao['slug'])}</code></p>
-    <p>WhatsApp (instância Evolution): <code>{e(inst)}</code></p>
-    <p>Gemini atual: <b>{e(mask)}</b></p>
-    <form method=post action="/admin/saloes/{salao_id}/gemini">
-      <label>Chave Gemini deste salão</label>
-      <input name=gemini_api_key maxlength=200 autocomplete=off
-       placeholder="AIza… (em branco limpa / usa padrão no salão 1)">
-      <button type=submit>Salvar chave</button>
-    </form>
-    <p style="margin-top:14px"><a class="text-link" href="/admin">← Voltar</a></p>
-    </div>"""
-    return pagina("Salão", corpo, admin=True)
-
-
-@app.post("/admin/saloes/{salao_id}/gemini", dependencies=[Depends(autenticar_admin)])
-def admin_salvar_gemini(salao_id: int, gemini_api_key: str = Form("")):
-    if not contas.obter_salao(salao_id):
-        raise HTTPException(404, "Salão não encontrado")
-    try:
-        contas.salvar_gemini_api_key(salao_id, gemini_api_key)
-    except ValueError as exc:
-        return RedirectResponse(
-            f"/admin/saloes/{salao_id}?erro=" + quote(str(exc)), status_code=303,
-        )
-    return RedirectResponse(f"/admin/saloes/{salao_id}?ok=gemini", status_code=303)
 
 
 @app.get("/admin/usuarios")

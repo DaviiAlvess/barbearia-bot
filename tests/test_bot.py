@@ -947,14 +947,6 @@ def test_painel_admin_e_donos_separados(monkeypatch):
         follow_redirects=False,
     )
     assert r.status_code == 303 and "dono-centro" in r.headers["location"]
-    # gemini por salão (admin)
-    r = admin.post(
-        "/admin/saloes/2/gemini",
-        data={"gemini_api_key": "AIzaSyTestKey123456"},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303 and "ok=gemini" in r.headers["location"]
-    assert contas.gemini_api_key(2).startswith("AIza")
     assert contas.instance_evolution(2).startswith("salao-2-")
 
     dono2 = TestClient(painel.app)
@@ -967,15 +959,28 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     r = dono2.get(f"/?data={SABADO}")
     assert "Barbearia Centro" in r.text and "Cliente do Um" not in r.text
     assert dono2.get("/admin").status_code == 403
+    # chave Gemini só no Perfil do dono
+    perfil = dono2.get("/salao")
+    assert perfil.status_code == 200 and "Perfil" in perfil.text and "Chave Gemini" in perfil.text
+    r = dono2.post(
+        "/salao",
+        data={
+            "nome": "Barbearia Centro",
+            "endereco": "Rua A, 1",
+            "telefone_dono": "5575999990000",
+            "gemini_api_key": "AIzaSyDonoCentro999",
+            "manter_gemini": "1",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and contas.gemini_api_key(2) == "AIzaSyDonoCentro999"
     # cada salão tem WhatsApp próprio (instância Evolution separada)
     wa2 = dono2.get("/whatsapp")
     assert wa2.status_code == 200 and "Escaneie o QR" in wa2.text
     assert contas.instance_evolution(2) in wa2.text
+    assert "Perfil" in wa2.text  # aviso aponta para o perfil
     assert dono2.get("/whatsapp/qr.png").status_code == 200
     assert dono2.post("/whatsapp/desconectar", follow_redirects=False).status_code == 303
-    # dono salva a própria chave Gemini
-    r = dono2.post("/salao/gemini", data={"gemini_api_key": "AIzaSyDonoCentro999"}, follow_redirects=False)
-    assert r.status_code == 303 and contas.gemini_api_key(2) == "AIzaSyDonoCentro999"
 
     dono1 = TestClient(painel.app)
     r = dono1.post("/login", data={"username": "", "senha": "s3nha", "next": "/"}, follow_redirects=False)
