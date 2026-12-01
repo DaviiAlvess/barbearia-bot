@@ -610,9 +610,12 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and db.eh_sem_bot("75988887777")
     r = c.post("/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
     assert r.status_code == 303 and not db.eh_sem_bot("75988887777")
-    # itens: adicionar / salvar / remover com botões
-    assert c.get("/servicos").status_code == 200 and "Adicionar item" in c.get("/servicos").text
-    assert "Remover" in c.get("/servicos").text
+    # tabela de valores: adicionar / salvar / remover com botões
+    servicos_html = c.get("/servicos")
+    assert servicos_html.status_code == 200
+    assert "Tabela de valores" in servicos_html.text
+    assert "Adicionar serviço" in servicos_html.text
+    assert "Remover" in servicos_html.text
     r = c.post(
         "/servicos/adicionar",
         data={"nome": "Corte kids", "preco": "40", "minutos": "30"},
@@ -635,6 +638,43 @@ def test_painel(monkeypatch):
     r = c.post("/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert "Corte kids" not in db.listar_servicos()
+    # estoque: itens físicos da barbearia
+    est_html = c.get("/estoque")
+    assert est_html.status_code == 200 and "Estoque" in est_html.text
+    assert "Adicionar item" in est_html.text
+    r = c.post(
+        "/estoque/adicionar",
+        data={
+            "nome": "Pomada matte",
+            "quantidade": "5",
+            "unidade": "un",
+            "minimo": "2",
+            "observacao": "preta",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=add" in r.headers["location"]
+    itens = db.listar_estoque()
+    assert len(itens) == 1 and itens[0]["nome"] == "Pomada matte"
+    item_id = itens[0]["id"]
+    r = c.post(
+        "/estoque/salvar",
+        data={
+            "id": str(item_id),
+            "nome": "Pomada matte",
+            "quantidade": "1",
+            "unidade": "un",
+            "minimo": "2",
+            "observacao": "preta",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=1" in r.headers["location"]
+    assert db.listar_estoque()[0]["quantidade"] == 1
+    assert len(db.estoque_baixo()) == 1
+    r = c.post("/estoque/apagar", data={"id": str(item_id)}, follow_redirects=False)
+    assert r.status_code == 303 and "ok=rm" in r.headers["location"]
+    assert db.listar_estoque() == []
     # despesas + agenda Google (ICS)
     assert c.get("/despesas").status_code == 200 and "Despesas" in c.get("/despesas").text
     r = c.post(

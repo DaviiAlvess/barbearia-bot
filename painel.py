@@ -128,6 +128,7 @@ td small{color:var(--muted)}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
+tr.estoque-baixo td{background:#f8e8e8}
 .qr{display:block;margin:18px auto;max-width:300px;width:100%;background:var(--white);
   border:1px solid var(--line);border-radius:12px;padding:10px}
 .passos{line-height:1.65;padding-left:1.2rem;color:var(--ink)}
@@ -263,7 +264,8 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
         nav = """<nav class="nav" aria-label="Principal">
 <a href="/">Agenda</a><a href="/bloqueios">Folgas</a>
 <a href="/avaliacoes">Avaliações</a>
-<a href="/profissionais">Barbeiros</a><a href="/servicos">Itens</a>
+<a href="/profissionais">Barbeiros</a><a href="/servicos">Tabela de valores</a>
+<a href="/estoque">Estoque</a>
 <a href="/despesas">Despesas</a><a href="/integracoes">Agenda Google</a>
 <a href="/whatsapp">WhatsApp</a>
 <a href="/salao">Salão</a>
@@ -729,15 +731,15 @@ def remover_profissional(nome: str = Form(...)):
 
 @app.get("/servicos", dependencies=[Depends(autenticar)])
 def ver_servicos(ok: str | None = None, erro: str | None = None):
-    """Itens/serviços com botões explícitos de adicionar e remover."""
+    """Tabela de valores (serviços/preços) com adicionar e remover."""
     tabela = list(db.listar_servicos().items())
     msg = ""
     if ok == "1":
-        msg = '<p class="ok">Itens salvos. O WhatsApp já usa esses valores.</p>'
+        msg = '<p class="ok">Tabela salva. O WhatsApp já usa esses valores.</p>'
     elif ok == "add":
-        msg = '<p class="ok">Item adicionado.</p>'
+        msg = '<p class="ok">Serviço adicionado à tabela.</p>'
     elif ok == "rm":
-        msg = '<p class="ok">Item removido.</p>'
+        msg = '<p class="ok">Serviço removido da tabela.</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
 
@@ -750,10 +752,10 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
             f'<input type=hidden name=nome value="{e(n)}"></form>'
         )
         linhas += (
-            f'<tr><td><input name="nome" form="itens" value="{e(n)}" required maxlength=80></td>'
-            f'<td><input name="preco" form="itens" type="number" step="0.01" min="0" '
+            f'<tr><td><input name="nome" form="valores" value="{e(n)}" required maxlength=80></td>'
+            f'<td><input name="preco" form="valores" type="number" step="0.01" min="0" '
             f'value="{p:.2f}" required></td>'
-            f'<td><input name="minutos" form="itens" type="number" step="5" min="5" '
+            f'<td><input name="minutos" form="valores" type="number" step="5" min="5" '
             f'value="{m}" required></td>'
             f'<td><button class=perigo type=submit form="{fid}" '
             f"onclick=\"return confirm('Remover {e(n)}?')\">Remover</button></td></tr>"
@@ -761,24 +763,29 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
 
     if tabela:
         lista = (
-            f'{forms_rm}<form id="itens" method=post action=/servicos></form>'
+            f'{forms_rm}<form id="valores" method=post action=/servicos></form>'
             f'<div class="table-wrap"><table>'
-            f'<tr><th>Item / serviço</th><th>Preço (R$)</th><th>Duração (min)</th><th></th></tr>'
+            f'<tr><th>Serviço</th><th>Preço (R$)</th><th>Duração (min)</th><th></th></tr>'
             f'{linhas}</table></div>'
-            f'<p style="margin-top:14px"><button type=submit form="itens">Salvar alterações</button></p>'
+            f'<p style="margin-top:14px"><button type=submit form="valores">Salvar alterações</button></p>'
         )
     else:
-        lista = '<p class=aviso>Nenhum item cadastrado. Adicione o primeiro abaixo.</p>'
+        lista = '<p class=aviso>Nenhum serviço na tabela. Adicione o primeiro abaixo.</p>'
 
-    corpo = f"""<div class=card>
-    <h2>Itens e preços</h2>
-    <p class=vazio>O Léo no WhatsApp consulta esta tabela. Use <b>Adicionar</b> ou
-    <b>Remover</b> — não precisa apagar o nome à mão.</p>
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">PREÇOS</span>
+      <h1>Tabela de valores</h1>
+      <p>Serviços e preços que o Léo usa no WhatsApp. Estoque de produtos fica em outra tela.</p>
+    </section>
+    <div class=card>
+    <h2>Serviços</h2>
+    <p class=vazio>Use <b>Adicionar</b> ou <b>Remover</b> — não precisa apagar o nome à mão.</p>
     {msg}
     {lista}
     </div>
     <div class=card>
-    <h3>Adicionar item</h3>
+    <h3>Adicionar serviço</h3>
     <form method=post action=/servicos/adicionar class=form-row>
       <div><label>Nome</label><input name=nome maxlength=80 required placeholder="Ex.: Corte kids"></div>
       <div><label>Preço (R$)</label><input name=preco type=number step=0.01 min=0 required placeholder="35,00"></div>
@@ -786,7 +793,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
       <button type=submit>Adicionar</button>
     </form>
     </div>"""
-    return pagina("Itens", corpo)
+    return pagina("Tabela de valores", corpo)
 
 
 @app.post("/servicos", dependencies=[Depends(autenticar)])
@@ -839,12 +846,147 @@ def remover_servico_painel(nome: str = Form(...)):
     try:
         if not db.remover_servico(nome):
             return RedirectResponse(
-                "/servicos?erro=" + quote("Item não encontrado."),
+                "/servicos?erro=" + quote("Serviço não encontrado."),
                 status_code=303,
             )
     except ValueError as exc:
         return RedirectResponse("/servicos?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/servicos?ok=rm", status_code=303)
+
+
+# ---------- estoque (itens físicos) ----------
+@app.get("/estoque", dependencies=[Depends(autenticar)])
+def ver_estoque(ok: str | None = None, erro: str | None = None):
+    itens = db.listar_estoque()
+    baixos = {i["id"] for i in db.estoque_baixo()}
+    msg = ""
+    if ok == "1":
+        msg = '<p class="ok">Estoque atualizado.</p>'
+    elif ok == "add":
+        msg = '<p class="ok">Item adicionado ao estoque.</p>'
+    elif ok == "rm":
+        msg = '<p class="ok">Item removido do estoque.</p>'
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+
+    linhas = ""
+    for i in itens:
+        aviso = ' class="estoque-baixo"' if i["id"] in baixos else ""
+        linhas += (
+            f'<tr{aviso}>'
+            f'<td><input name="nome" form="est-{i["id"]}" value="{e(i["nome"])}" '
+            f'required maxlength=80></td>'
+            f'<td><input name="quantidade" form="est-{i["id"]}" type="number" step="0.01" min="0" '
+            f'value="{float(i["quantidade"]):g}" required></td>'
+            f'<td><input name="unidade" form="est-{i["id"]}" value="{e(i["unidade"] or "un")}" '
+            f'maxlength=20 style="width:5rem"></td>'
+            f'<td><input name="minimo" form="est-{i["id"]}" type="number" step="0.01" min="0" '
+            f'value="{float(i["minimo"] or 0):g}"></td>'
+            f'<td><input name="observacao" form="est-{i["id"]}" '
+            f'value="{e(i["observacao"] or "")}" maxlength=200 '
+            f'placeholder="marca, cor..."></td>'
+            f'<td style="white-space:nowrap">'
+            f'<form id="est-{i["id"]}" method=post action=/estoque/salvar style="display:inline">'
+            f'<input type=hidden name=id value="{i["id"]}">'
+            f'<button type=submit>Salvar</button></form> '
+            f'<form method=post action=/estoque/apagar style="display:inline" '
+            f"onsubmit=\"return confirm('Remover {e(i['nome'])} do estoque?')\">"
+            f'<input type=hidden name=id value="{i["id"]}">'
+            f'<button class=perigo type=submit>Remover</button></form>'
+            f'</td></tr>'
+        )
+
+    if itens:
+        lista = (
+            f'<div class="table-wrap"><table>'
+            f'<tr><th>Item</th><th>Qtd</th><th>Unidade</th><th>Mínimo</th>'
+            f'<th>Obs.</th><th></th></tr>{linhas}</table></div>'
+        )
+    else:
+        lista = '<p class=aviso>Estoque vazio. Cadastre o primeiro produto abaixo.</p>'
+
+    alerta = ""
+    if baixos:
+        nomes = ", ".join(e(i["nome"]) for i in itens if i["id"] in baixos)
+        alerta = f'<p class="erro">Estoque baixo: {nomes}</p>'
+
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ITENS DA CASA</span>
+      <h1>Estoque</h1>
+      <p>Produtos e insumos da barbearia — pomada, lâmina, shampoo, etc.</p>
+    </section>
+    <div class=card>
+    <h2>Itens em estoque</h2>
+    {msg}{alerta}
+    {lista}
+    </div>
+    <div class=card>
+    <h3>Adicionar item</h3>
+    <form method=post action=/estoque/adicionar class=form-row>
+      <div><label>Nome</label>
+        <input name=nome maxlength=80 required placeholder="Ex.: Pomada matte"></div>
+      <div><label>Quantidade</label>
+        <input name=quantidade type=number step=0.01 min=0 required value=0></div>
+      <div><label>Unidade</label>
+        <input name=unidade maxlength=20 value="un" placeholder="un, ml, cx"></div>
+      <div><label>Mínimo</label>
+        <input name=minimo type=number step=0.01 min=0 value=0
+          title="Avisa quando a quantidade chegar nesse valor"></div>
+      <div><label>Obs.</label>
+        <input name=observacao maxlength=200 placeholder="marca, cor..."></div>
+      <button type=submit>Adicionar</button>
+    </form>
+    </div>"""
+    return pagina("Estoque", corpo)
+
+
+@app.post("/estoque/adicionar", dependencies=[Depends(autenticar)])
+def adicionar_estoque_painel(
+    nome: str = Form(...),
+    quantidade: float = Form(0),
+    unidade: str = Form("un"),
+    minimo: float = Form(0),
+    observacao: str = Form(""),
+):
+    try:
+        db.adicionar_estoque(nome, quantidade, unidade, minimo, observacao)
+    except ValueError as exc:
+        return RedirectResponse("/estoque?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/estoque?ok=add", status_code=303)
+
+
+@app.post("/estoque/salvar", dependencies=[Depends(autenticar)])
+def salvar_estoque_painel(
+    id: int = Form(...),
+    nome: str = Form(...),
+    quantidade: float = Form(...),
+    unidade: str = Form("un"),
+    minimo: float = Form(0),
+    observacao: str = Form(""),
+):
+    try:
+        db.atualizar_estoque(
+            id,
+            nome=nome,
+            quantidade=quantidade,
+            unidade=unidade,
+            minimo=minimo,
+            observacao=observacao,
+        )
+    except ValueError as exc:
+        return RedirectResponse("/estoque?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/estoque?ok=1", status_code=303)
+
+
+@app.post("/estoque/apagar", dependencies=[Depends(autenticar)])
+def apagar_estoque_painel(id: int = Form(...)):
+    if not db.apagar_estoque(id):
+        return RedirectResponse(
+            "/estoque?erro=" + quote("Item não encontrado."),
+            status_code=303,
+        )
+    return RedirectResponse("/estoque?ok=rm", status_code=303)
 
 
 @app.get("/avaliacoes", dependencies=[Depends(autenticar)])

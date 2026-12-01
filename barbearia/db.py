@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS despesas (
 );
 CREATE INDEX IF NOT EXISTS idx_despesas_salao_data ON despesas (salao_id, data);
 
+CREATE TABLE IF NOT EXISTS estoque (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    nome TEXT NOT NULL,
+    quantidade REAL NOT NULL DEFAULT 0,
+    unidade TEXT NOT NULL DEFAULT 'un',
+    minimo REAL NOT NULL DEFAULT 0,
+    observacao TEXT NOT NULL DEFAULT '',
+    atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_estoque_salao_nome ON estoque (salao_id, nome);
+
 {_DDL_CONFIGURACOES};
 """
 
@@ -795,3 +807,119 @@ def total_despesas_mes(ano_mes: str) -> float:
             (sid, f"{ano_mes}%"),
         ).fetchone()
     return float(row["total"])
+
+
+# ---------- estoque (itens físicos da barbearia) ----------
+def listar_estoque() -> list[dict[str, Any]]:
+    sid = _sid()
+    with conexao() as con:
+        rows = con.execute(
+            """SELECT id, nome, quantidade, unidade, minimo, observacao, atualizado_em
+               FROM estoque WHERE salao_id = ?
+               ORDER BY lower(nome), id""",
+            (sid,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def adicionar_estoque(
+    nome: str,
+    quantidade: float = 0,
+    unidade: str = "un",
+    minimo: float = 0,
+    observacao: str = "",
+) -> int:
+    nome = (nome or "").strip()
+    if not nome:
+        raise ValueError("Informe o nome do item.")
+    unidade = (unidade or "un").strip()[:20] or "un"
+    observacao = (observacao or "").strip()[:200]
+    try:
+        qtd = float(quantidade)
+        min_q = float(minimo)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Quantidade inválida.") from exc
+    if qtd < 0 or min_q < 0:
+        raise ValueError("Quantidade e mínimo não podem ser negativos.")
+    sid = _sid()
+    with conexao() as con:
+        igual = con.execute(
+            "SELECT id FROM estoque WHERE salao_id = ? AND lower(nome) = lower(?)",
+            (sid, nome),
+        ).fetchone()
+        if igual:
+            raise ValueError(f"Já existe '{nome}' no estoque.")
+        cur = con.execute(
+            """INSERT INTO estoque
+               (salao_id, nome, quantidade, unidade, minimo, observacao)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (sid, nome[:80], qtd, unidade, min_q, observacao),
+        )
+        return int(cur.lastrowid)
+
+
+def atualizar_estoque(
+    item_id: int,
+    *,
+    nome: str | None = None,
+    quantidade: float | None = None,
+    unidade: str | None = None,
+    minimo: float | None = None,
+    observacao: str | None = None,
+) -> None:
+    sid = _sid()
+    with conexao() as con:
+        row = con.execute(
+            "SELECT * FROM estoque WHERE salao_id = ? AND id = ?",
+            (sid, item_id),
+        ).fetchone()
+        if not row:
+            raise ValueError("Item de estoque não encontrado.")
+        novo_nome = (nome if nome is not None else row["nome"]).strip()
+        if not novo_nome:
+            raise ValueError("Informe o nome do item.")
+        try:
+            nova_qtd = float(quantidade if quantidade is not None else row["quantidade"])
+            novo_min = float(minimo if minimo is not None else row["minimo"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Quantidade inválida.") from exc
+        if nova_qtd < 0 or novo_min < 0:
+            raise ValueError("Quantidade e mínimo não podem ser negativos.")
+        nova_un = (
+            (unidade if unidade is not None else row["unidade"]) or "un"
+        ).strip()[:20] or "un"
+        nova_obs = (
+            observacao if observacao is not None else row["observacao"] or ""
+        ).strip()[:200]
+        conflito = con.execute(
+            """SELECT id FROM estoque
+               WHERE salao_id = ? AND lower(nome) = lower(?) AND id != ?""",
+            (sid, novo_nome, item_id),
+        ).fetchone()
+        if conflito:
+            raise ValueError(f"Já existe '{novo_nome}' no estoque.")
+        con.execute(
+            """UPDATE estoque
+               SET nome = ?, quantidade = ?, unidade = ?, minimo = ?,
+                   observacao = ?, atualizado_em = CURRENT_TIMESTAMP
+               WHERE salao_id = ? AND id = ?""",
+            (novo_nome[:80], nova_qtd, nova_un, novo_min, nova_obs, sid, item_id),
+        )
+
+
+def apagar_estoque(item_id: int) -> bool:
+    sid = _sid()
+    with conexao() as con:
+        cur = con.execute(
+            "DELETE FROM estoque WHERE salao_id = ? AND id = ?",
+            (sid, item_id),
+        )
+        return cur.rowcount > 0
+
+
+def estoque_baixo() -> list[dict[str, Any]]:
+    """Itens com quantidade <= mínimo (mínimo > 0)."""
+    return [
+        i for i in listar_estoque()
+        if float(i["minimo"] or 0) > 0 and float(i["quantidade"] or 0) <= float(i["minimo"])
+    ]
