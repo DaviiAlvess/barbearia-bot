@@ -1,4 +1,5 @@
 """Regras da agenda: dias abertos, horários livres por barbeiro, agendar e cancelar."""
+import logging
 import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -407,19 +408,32 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                      inicio.strftime(FMT), fim.strftime(FMT)),
                 )
                 novo_id = cur.lastrowid
-                resultado = {"ok": True, "id": novo_id, "barbeiro": b, "servico": servico,
-                             "data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
-                             "hora": hora, "preco": preco, "duracao_min": minutos}
+                resultado = {
+                    "ok": True,
+                    "id": novo_id,
+                    "barbeiro": b,
+                    "servico": servico,
+                    "data": d.isoformat(),
+                    "dia_semana": DIAS_SEMANA[d.weekday()],
+                    "hora": hora,
+                    "preco": preco,
+                    "duracao_min": minutos,
+                    "salvo_no_app": True,
+                }
                 break
         else:
             quem = barbeiro or "nenhum barbeiro"
             raise ErroAgenda(f"Esse horário não está livre para {quem}. Consulte os horários livres de novo.")
     # fora do lock: espelha no Google Agenda se o dono conectou a conta
+    google_ok = False
     try:
         from barbearia import google_calendar as gcal
-        gcal.sincronizar_agendamento(novo_id)
-    except Exception:  # noqa: BLE001
-        pass
+        google_ok = bool(gcal.sincronizar_agendamento(novo_id))
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "Falha ao espelhar agendamento #%s no Google: %s", novo_id, exc,
+        )
+    resultado["google_agenda"] = google_ok
     return resultado
 
 
