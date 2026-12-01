@@ -83,7 +83,7 @@ textarea{min-height:84px;resize:vertical}
 label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin-top:4px}
 h1,h2,h3,p{margin:0}
 h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
-.shell{max-width:960px;margin:0 auto;padding:18px 16px 40px}
+.shell{max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px))}
 .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;
@@ -95,21 +95,24 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
   border:1px solid var(--line)}
-.nav-bar{display:flex;align-items:center;gap:8px;margin:0 0 16px;flex-wrap:wrap}
-.nav-atalhos{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;
-  -webkit-overflow-scrolling:touch}
-.nav-atalhos::-webkit-scrollbar{display:none}
-.nav-atalhos a{flex:0 0 auto;display:inline-flex;align-items:center;min-height:44px;
-  padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--white);
-  color:var(--muted);font-size:13px;font-weight:650;-webkit-tap-highlight-color:transparent}
-.nav-atalhos a:hover{background:#e4e8ef;color:var(--ink)}
-.nav-atalhos a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.nav-bar{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 16px}
 .nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
   min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
-  background:var(--navy);color:#fff;font-weight:700;font-size:14px;margin-left:auto}
+  background:var(--navy);color:#fff;font-weight:700;font-size:14px}
 .nav-toggle:hover{background:var(--navy-mid)}
 .nav-toggle .bars{display:inline-grid;gap:4px}
 .nav-toggle .bars i{display:block;width:16px;height:2px;background:#fff;border-radius:2px}
+.nav-bottom{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;gap:6px;
+  justify-content:center;max-width:960px;margin:0 auto;padding:8px 12px
+    calc(8px + env(safe-area-inset-bottom,0px));
+  background:rgba(238,241,245,.98);border-top:1px solid var(--line);
+  box-shadow:0 -8px 24px #0b1f4a12;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.nav-bottom a{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;
+  min-height:48px;padding:10px 8px;border-radius:12px;border:1px solid var(--line);
+  background:var(--white);color:var(--muted);font-size:13px;font-weight:650;
+  text-align:center;line-height:1.15;-webkit-tap-highlight-color:transparent}
+.nav-bottom a:hover{background:#e4e8ef;color:var(--ink)}
+.nav-bottom a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
 /* drawer fora do nav-bar: fixed no viewport (não herda sticky/filter) */
 .nav-backdrop{display:none;position:fixed;inset:0;z-index:1000;border:0;padding:0;
   border-radius:0;background:rgba(7,21,54,.45);cursor:pointer}
@@ -203,10 +206,13 @@ body.login-body{background:
   .brand-name span{display:none}
   .card,.panel{padding:14px}
   td,th{padding:8px 6px;font-size:.9rem}
-  .shell{padding:12px 12px calc(28px + env(safe-area-inset-bottom,0px))}
+  .shell{padding:12px 12px calc(96px + env(safe-area-inset-bottom,0px))}
   .topline{margin-bottom:10px}
   input,select,textarea,button{font-size:16px}
   .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .nav-bottom{padding-left:max(12px,env(safe-area-inset-left,0px));
+    padding-right:max(12px,env(safe-area-inset-right,0px))}
+  .nav-bottom a{font-size:11px;padding:10px 2px}
   .install-tip{display:block}
 }
 @keyframes nav-in{from{transform:translateX(12px);opacity:.6}to{transform:none;opacity:1}}
@@ -338,7 +344,7 @@ def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> st
     return f'<a href="{href}"{cls}{aria}>{e(rotulo)}</a>'
 
 
-def _montar_nav(*, admin: bool, caminho: str) -> str:
+def _montar_nav(*, admin: bool, caminho: str) -> tuple[str, str, str]:
     if admin:
         atalhos = [
             _link_nav("/admin", "Salões", caminho),
@@ -352,6 +358,7 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
         ]
         label = "Administração"
     else:
+        # Barra de baixo: atalhos do dia a dia (legível no PWA / executável)
         atalhos = [
             _link_nav("/", "Agenda", caminho),
             _link_nav("/estoque", "Estoque", caminho),
@@ -377,28 +384,33 @@ def _montar_nav(*, admin: bool, caminho: str) -> str:
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Menu do salão"
-    barra = f"""
+    barra = """
 <div class="nav-bar">
-  <div class="nav-atalhos" aria-label="Atalhos">{"".join(atalhos)}</div>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false"
     aria-controls="nav-principal">
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     Menu
   </button>
 </div>"""
+    baixo = (
+        f'<nav class="nav-bottom" aria-label="Atalhos">{"".join(atalhos)}</nav>'
+    )
     portal = f"""
 <button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Fechar menu" hidden></button>
 <nav class="nav-drawer" id="nav-principal" aria-label="{label}" hidden>
   {"".join(menu)}
 </nav>"""
-    return barra, portal
+    return barra, baixo, portal
 
 
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
            admin: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
-    nav_barra, nav_portal = _montar_nav(admin=admin, caminho=caminho) if logado else ("", "")
+    if logado:
+        nav_barra, nav_baixo, nav_portal = _montar_nav(admin=admin, caminho=caminho)
+    else:
+        nav_barra = nav_baixo = nav_portal = ""
     tip = ""
     if logado and not admin:
         tip = """<div class="install-tip" id="install-tip" hidden>
@@ -483,6 +495,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
   {tip}
   <main>{corpo}</main>
 </div>
+{nav_baixo}
 {nav_portal}
 {script}
 </body></html>""")
