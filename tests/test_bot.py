@@ -387,6 +387,11 @@ def test_baloes():
     assert humanizar.em_baloes("**Oi!**\n\nTudo bem?") == ["Oi!", "Tudo bem?"]
     assert len(humanizar.em_baloes("a\n\nb\n\nc\n\nd")) == 3
     assert 0.5 < humanizar.tempo_digitando("oi") < 7
+    assert humanizar.suavizar_tom("Claro! Beleza, Marcos.") == "Beleza, Marcos."
+    assert "Perfeito" not in humanizar.em_baloes("Perfeito! Fechou às 14h.")[0]
+    txt = persona.montar(None, None, True)
+    assert "tom humano" in txt.lower() or "ecoe" in txt.lower()
+    assert "Claro!" in txt  # anti-exemplo na persona
 
 
 # ---------------- versão 2: boas maneiras e novas funções ----------------
