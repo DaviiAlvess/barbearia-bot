@@ -3527,10 +3527,10 @@ def ver_whatsapp(ok: str | None = None):
         <p class=vazio>Instância deste salão: <code>{e(instance)}</code></p>
         <ol class=passos>
           <li>No <b>mesmo celular</b> do WhatsApp: <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
-          <li>Escaneie <b>este</b> QR (vale cerca de 1 minuto — se expirar, use <b>Gerar QR novo</b>)</li>
+          <li>Escaneie <b>este</b> QR (fica o mesmo por cerca de 5 minutos — se expirar, use <b>Gerar QR novo</b>)</li>
         </ol>
         <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp">
-        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~55s.</p>
+        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~5 min.</p>
         <div class=toolbar style="justify-content:flex-start">
           <form method=post action=/whatsapp/reiniciar>
             <button type=submit>Gerar QR novo</button>

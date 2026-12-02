@@ -1248,7 +1248,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     r = c.get("/whatsapp")
     assert r.status_code == 200
     assert "Escaneie o QR" in r.text and 'src="/whatsapp/qr.png' in r.text
-    assert "1 minuto" in r.text
+    assert "5 minutos" in r.text
     assert "conversa" not in r.text.lower()
     png = c.get("/whatsapp/qr.png")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
