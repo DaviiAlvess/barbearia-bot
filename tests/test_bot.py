@@ -2134,9 +2134,119 @@ def test_sessao_cai_ao_trocar_senha(monkeypatch):
     assert c.get("/").status_code == 200
     contas.alterar_senha("dono", "nova88")
     r = c.get("/", follow_redirects=False)
-    assert r.status_code in (303, 401) or "/login" in (r.headers.get("location") or "")
-    if r.status_code == 200:
-        assert "Entrar" in r.text or "senha" in r.text.lower()
+    assert r.status_code == 303
+    assert "/login" in (r.headers.get("location") or "")
+
+
+def test_painel_secret_impede_forja_com_senha(monkeypatch, tmp_path):
+    """Com PAINEL_SECRET, HMAC baseado em PAINEL_SENHA não autentica."""
+    import hashlib
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    monkeypatch.setenv("PAINEL_SECRET", "segredo-dedicado-de-teste-xyz")
+    contas.garantir_plataforma()
+    h = contas.senha_hash_de("dono")
+    fp = hashlib.sha256(h.encode()).hexdigest()[:16]
+    dados = f"dono|dono|1|{int(time.time())}|{fp}"
+
+    def _assina(mat: str) -> str:
+        dig = hashlib.sha256(f"barbearia-painel|{mat}".encode()).digest()
+        return hmac.new(dig, dados.encode(), hashlib.sha256).hexdigest()
+
+    forjado_senha = f"{dados}.{_assina('s3nha|admin123')}"
+    ok_secret = f"{dados}.{_assina('segredo-dedicado-de-teste-xyz')}"
+    r_bad = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: forjado_senha}).get(
+        "/", follow_redirects=False,
+    )
+    r_ok = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: ok_secret}).get(
+        "/", follow_redirects=False,
+    )
+    assert r_bad.status_code == 303 and "/login" in (r_bad.headers.get("location") or "")
+    assert r_ok.status_code == 200
+
+
+def test_hmac_nao_usa_painel_senha_sem_secret(monkeypatch, tmp_path):
+    """Sem PAINEL_SECRET o app usa arquivo local — senha do .env não assina cookie."""
+    import hashlib
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    monkeypatch.delenv("PAINEL_SECRET", raising=False)
+    # Garante que o arquivo de segredo nasce no tmp do teste (ao lado do DB).
+    contas.garantir_plataforma()
+    c = TestClient(painel.app)
+    _login_painel(c)
+    assert (tmp_path / ".painel_secret").is_file()
+    h = contas.senha_hash_de("dono")
+    fp = hashlib.sha256(h.encode()).hexdigest()[:16]
+    dados = f"dono|dono|1|{int(time.time())}|{fp}"
+    dig = hashlib.sha256(b"barbearia-painel|s3nha|admin123").digest()
+    forjado = f"{dados}.{hmac.new(dig, dados.encode(), hashlib.sha256).hexdigest()}"
+    r = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: forjado}).get(
+        "/", follow_redirects=False,
+    )
+    assert r.status_code == 303 and "/login" in (r.headers.get("location") or "")
+    assert c.get("/").status_code == 200
+
+
+def test_csrf_403_grava_cookie_e_origem(monkeypatch):
+    """403 de CSRF já devolve cookie novo; Origin divergente também bloqueia."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = c.post(
+        "/salao",
+        data={"nome": "Hack", "endereco": "x", "telefone_dono": "5575999990000"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 403
+    assert "painel_csrf=" in (r.headers.get("set-cookie") or "")
+    novo = c.cookies.get(painel.COOKIE_CSRF)
+    assert novo
+    r_ok = c.post(
+        "/salao",
+        data={
+            "nome": "Ok CSRF refresh",
+            "endereco": "Rua C, 3",
+            "telefone_dono": "5575999990000",
+            "csrf_token": novo,
+        },
+        follow_redirects=False,
+    )
+    assert r_ok.status_code == 303 and db.nome_salao() == "Ok CSRF refresh"
+
+    r_origem = c.post(
+        "/salao",
+        data={
+            "nome": "Evil",
+            "endereco": "x",
+            "telefone_dono": "5575999990000",
+            "csrf_token": _csrf(c),
+        },
+        headers={"Origin": "https://evil.example"},
+        follow_redirects=False,
+    )
+    assert r_origem.status_code == 403
+    assert "origem" in r_origem.text.lower()
 
 
 def test_remarcar_mesmo_horario_nao_conflita_consigo():
