@@ -154,18 +154,23 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
 
 
 def _assert_instance_livre(nome: str, salao_id: int) -> None:
+    """Bloqueia colisão mesmo com salão inativo (índice único no banco)."""
     nome_l = (nome or "").strip().lower()
     if not nome_l:
         return
     with db.conexao() as con:
         row = con.execute(
-            """SELECT id FROM saloes
-               WHERE lower(evolution_instance) = ? AND id != ? AND ativo = 1""",
+            """SELECT id, ativo FROM saloes
+               WHERE lower(evolution_instance) = ? AND id != ?
+                 AND evolution_instance IS NOT NULL
+                 AND trim(evolution_instance) != ''""",
             (nome_l, int(salao_id)),
         ).fetchone()
         if row:
+            estado = "ativo" if row["ativo"] else "inativo"
             raise ValueError(
-                f"Instância WhatsApp '{nome}' já está ligada ao salão {int(row['id'])}."
+                f"Instância WhatsApp '{nome}' já está ligada ao salão "
+                f"{int(row['id'])} ({estado})."
             )
 
 

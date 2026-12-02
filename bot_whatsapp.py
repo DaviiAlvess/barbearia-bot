@@ -243,10 +243,29 @@ def _payload_mensagem(payload: dict) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _instance_do_webhook(payload: dict) -> str | None:
+    """Resolve a instância do payload. Sem nome claro, não inventa salão.
+
+    Em instalação de um salão só, ainda aceita o fallback EVOLUTION_INSTANCE
+    (legado). Com 2+ salões ativos, evento sem instância é descartado — senão
+    tudo caía no salão 1 (barbearia) e misturava tenants.
+    """
+    instance = evo.instancia_do_payload(payload)
+    if instance:
+        return instance
+    ativos = contas.listar_saloes(apenas_ativos=True)
+    if len(ativos) == 1:
+        return (evo.INSTANCE or "").strip() or None
+    return None
+
+
 def tratar_mensagem(payload: dict) -> None:
     try:
         ev = _evento_nome(payload)
-        instance = evo.instancia_do_payload(payload) or evo.INSTANCE
+        instance = _instance_do_webhook(payload)
+        if not instance:
+            log.warning("Webhook sem instância reconhecível — ignorado (ev=%s)", ev or "?")
+            return
         salao_id = contas.salao_da_instance(instance)
 
         # Sessão oscilou: religa e tenta destravar a fila na hora
