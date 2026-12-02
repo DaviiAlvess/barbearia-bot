@@ -37,6 +37,7 @@ from barbearia import (  # noqa: E402
 )
 from barbearia import evolution as evo  # noqa: E402
 from barbearia.atendente import Atendente, _eh_dono, telefone_dono  # noqa: E402
+from barbearia.evolution import ErroEnvio  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
 from barbearia.ia import ErroIA, Gemini  # noqa: E402
 
@@ -116,7 +117,18 @@ def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
             digitando(numero)
             # Resposta rápida: digitar enxuto, teto baixo
             time.sleep(min(1.1, max(0.12, tempo_digitando(balao) * 0.28)))
-            evo.enviar_texto(numero, balao, instance=instance)
+            try:
+                evo.enviar_texto(numero, balao, instance=instance)
+            except ErroEnvio:
+                log.exception("Envio falhou para %s — religando e tentando de novo", numero)
+                try:
+                    if evo.estado_conexao(instance) != "open":
+                        evo.conectar(instance)
+                        time.sleep(2)
+                    evo.enviar_texto(numero, balao, instance=instance)
+                except Exception:  # noqa: BLE001
+                    log.exception("Reenvio impossível para %s", numero)
+                    raise
             log.info("Enviado para %s (%s/%s): %s", numero, i + 1, len(baloes), balao[:60])
     except Exception:  # noqa: BLE001
         log.exception("Falha ao processar mensagem de %s (salão %s)", numero, salao_id)

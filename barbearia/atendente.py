@@ -195,9 +195,10 @@ class Atendente:
         """Manda mensagem por iniciativa do bot e guarda para dar contexto à próxima resposta."""
         if not self._enviar_canal:
             return
+        self._enviar_canal(telefone, texto)
+        # só registra aviso se o WhatsApp aceitou o envio
         if not _eh_dono(telefone):
             db.guardar_aviso(telefone, texto)
-        self._enviar_canal(telefone, texto)
 
     def responder(self, telefone: str, texto: str) -> list[str]:
         """Recebe a mensagem do cliente e devolve a lista de balões de resposta."""
@@ -522,9 +523,9 @@ class Atendente:
     # ------------------------------------------------------------------
     def mensagens_programadas(self) -> list[tuple[str, str]]:
         """Lembretes, avaliações e retomada de conversas esquecidas: [(telefone, texto)]."""
-        # De noite: só recupera quem ficou sem resposta do bot (não deixa no vácuo).
+        # De noite: ainda retoma marcação no meio / cliente sem resposta (não deixa no vácuo).
         if em_horario_de_silencio():
-            return self._followups_esquecidos(somente_urgente=True)
+            return self._followups_esquecidos(somente_urgente=True, incluir_marcacao_aberta=True)
         saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
@@ -538,7 +539,9 @@ class Atendente:
         saida.extend(self._followups_esquecidos())
         return saida
 
-    def _followups_esquecidos(self, *, somente_urgente: bool = False) -> list[tuple[str, str]]:
+    def _followups_esquecidos(
+        self, *, somente_urgente: bool = False, incluir_marcacao_aberta: bool = False,
+    ) -> list[tuple[str, str]]:
         """Retoma conversas paradas: sem resposta do bot (urgente) ou papo aberto (mais cedo)."""
         agora = time.time()
         saida = []
@@ -559,7 +562,23 @@ class Atendente:
             silencio = agora - float(row["atualizado_em"] or 0)
             aguardando = _cliente_aguardando_resposta(hist)
             aberto = _parece_atendimento_aberto(hist)
-            if somente_urgente and not aguardando:
+            ultima_bot = ""
+            for h in reversed(hist):
+                if h.get("role") != "model":
+                    continue
+                for p in reversed(h.get("parts") or []):
+                    if (p.get("text") or "").strip():
+                        ultima_bot = p["text"].strip()
+                        break
+                if ultima_bot:
+                    break
+            marcacao_meio = bool(
+                aberto and ultima_bot.endswith("?") and any(
+                    x in ultima_bot.lower()
+                    for x in ("horário", "horario", "barbeiro", "serviço", "servico", "dia", "prefere")
+                )
+            )
+            if somente_urgente and not aguardando and not (incluir_marcacao_aberta and marcacao_meio):
                 continue
             if not aguardando and not aberto:
                 continue
@@ -567,19 +586,26 @@ class Atendente:
             if agenda.agendamentos_futuros(telefone):
                 db.marcar_followup(telefone, agora)
                 continue
-            # Cliente sem resposta do bot: retoma rápido. Papo aberto: ~12 min.
+            # Cliente sem resposta do bot: retoma rápido. Papo aberto / marcação: ~12 min (ou 5 se pergunta de agenda).
             if aguardando and silencio < FOLLOWUP_SEM_RESPOSTA_SEG:
                 continue
-            if not aguardando and silencio < FOLLOWUP_ABERTO_SEG:
+            limiar_aberto = 5 * 60 if marcacao_meio else FOLLOWUP_ABERTO_SEG
+            if not aguardando and silencio < limiar_aberto:
                 continue
             cliente = db.obter_cliente(telefone) or {}
-            nome = (cliente.get("nome") or "").split(" ")[0]
+            partes_nome = (cliente.get("nome") or "").split()
+            nome = partes_nome[0] if partes_nome else ""
             saud = f", {nome}" if nome else ""
             if aguardando:
                 texto = random.choice([
                     f"Oi{saud}! Ainda tô aqui — me fala de novo o que você precisa que eu te ajudo agora.",
                     f"E aí{saud}, me perde a demora. Quer marcar, ver preço ou horário? É só dizer.",
                     f"Oi{saud}, voltei. Em que eu te ajudo: marcar horário, preço ou outra dúvida?",
+                ])
+            elif marcacao_meio:
+                texto = random.choice([
+                    f"Oi{saud}, a gente parou no meio da marcação. {ultima_bot.splitlines()[-1]}",
+                    f"E aí{saud}? Continua valendo — {ultima_bot.splitlines()[-1]}",
                 ])
             else:
                 texto = random.choice([

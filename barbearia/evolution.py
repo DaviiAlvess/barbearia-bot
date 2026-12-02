@@ -271,13 +271,44 @@ def qr_png_bytes(instance: str | None = None) -> bytes | None:
         return None
 
 
+class ErroEnvio(Exception):
+    """Falha ao mandar mensagem no WhatsApp (conexão/API)."""
+
+
 def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
+    """Envia texto; se a sessão oscilar, tenta religar e reenviar 1–2 vezes."""
     nome = _inst(instance)
     numero = "".join(c for c in str(numero) if c.isdigit())
     corpo = {"number": numero, "text": texto}
-    r = _req("POST", f"/message/sendText/{nome}", json=corpo, timeout=30)
-    if r.status_code >= 300:
-        log.error("sendText %s: %s", r.status_code, r.text[:300])
+    ultimo = ""
+    for tentativa in range(3):
+        try:
+            r = _req("POST", f"/message/sendText/{nome}", json=corpo, timeout=30)
+        except requests.RequestException as exc:
+            ultimo = str(exc)
+            log.error("sendText rede: %s", exc)
+            time.sleep(1.2 + tentativa)
+            continue
+        if r.status_code < 300:
+            return
+        ultimo = f"{r.status_code}: {r.text[:300]}"
+        log.error("sendText %s", ultimo)
+        baixo = (r.text or "").lower()
+        if r.status_code in (400, 401, 404, 408, 500, 502, 503) and any(
+            x in baixo for x in ("connection closed", "1006", "not connected", "close", "connecting")
+        ):
+            st = estado_conexao(nome)
+            log.warning("WhatsApp %s estado=%s — religando antes de reenviar", nome, st)
+            try:
+                if st != "open":
+                    conectar(nome)
+                    time.sleep(2.0)
+            except Exception:  # noqa: BLE001
+                log.exception("falha ao religar %s", nome)
+            time.sleep(0.8 + tentativa)
+            continue
+        break
+    raise ErroEnvio(ultimo or "falha ao enviar WhatsApp")
 
 
 def digitando(numero: str, delay_ms: int = 2000, instance: str | None = None) -> None:
