@@ -191,6 +191,13 @@ tr.estoque-baixo td{background:#f8e8e8}
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
 body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
+/* Páginas públicas (privacidade/termos): NÃO herdam texto branco do login */
+body.legal-body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink)}
+body.legal-body .legal-shell{max-width:760px;margin:0 auto;padding:28px 16px 56px}
+body.legal-body .card{color:var(--ink)}
+body.legal-body .card p,body.legal-body .card li{margin:0 0 12px;font-size:15px;line-height:1.6}
+body.legal-body .card h3{margin:22px 0 8px;font-size:17px;color:var(--navy)}
+body.legal-body .card ul{margin:0 0 12px;padding-left:1.2rem}
 .auth-stage{min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:1.05fr 1fr}
 .auth-hero{position:relative;overflow:hidden;padding:clamp(28px,5vw,56px);
   display:flex;flex-direction:column;justify-content:space-between;gap:28px;
@@ -491,19 +498,19 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
 
 
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
-           admin: bool = False) -> HTMLResponse:
+           admin: bool = False, publico: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
     user = _usuario_req.get()
     papel = (user or {}).get("papel") or ("admin" if admin else "dono")
-    if logado:
+    if logado and not publico:
         nav_barra, nav_baixo, nav_portal = _montar_nav(
             admin=admin, caminho=caminho, papel=papel,
         )
     else:
         nav_barra = nav_baixo = nav_portal = ""
     tip = ""
-    if logado and not admin and papel == "dono":
+    if logado and not admin and not publico and papel == "dono":
         tip = """<div class="install-tip" id="install-tip" hidden>
 <strong>Instalar no celular.</strong>
 No iPhone: Compartilhar → Adicionar à Tela de Início.
@@ -513,7 +520,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     if admin:
         salao = "Administração"
         chip = "A"
-    elif logado and tenancy.salao_id(obrigatorio=False) is not None:
+    elif logado and not publico and tenancy.salao_id(obrigatorio=False) is not None:
         salao = db.nome_salao()
         if papel == "barbeiro":
             chip = "B"
@@ -524,7 +531,12 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     else:
         salao = "Painel do salão"
         chip = "·"
-    body_cls = "login-body" if not logado else ""
+    if publico:
+        body_cls = "legal-body"
+    elif not logado:
+        body_cls = "login-body"
+    else:
+        body_cls = ""
     script = """
 <script>
 (function(){
@@ -599,7 +611,9 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
 <style>{ESTILO}</style></head>"""
-    if not logado:
+    if not logado or publico:
+        if publico:
+            corpo = f'<div class="legal-shell">{corpo}</div>'
         return HTMLResponse(f"""{head}<body class="{body_cls}">
 {corpo}
 {script}
@@ -720,11 +734,11 @@ def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
       <span class="eyebrow">{e(config.NOME_APP)}</span>
       <h1>{e(titulo)}</h1>
     </section>
-    <div class="card" style="max-width:720px;line-height:1.55">{corpo}
+    <div class="card" style="line-height:1.55">{corpo}
       <p style="margin-top:18px"><a class="text-link" href="/login">Entrar no painel</a>
       · <a class="text-link" href="/privacidade">Privacidade</a>
       · <a class="text-link" href="/termos">Termos</a></p>
-    </div>""", logado=False)
+    </div>""", logado=False, publico=True)
 
 
 @app.get("/privacidade")
