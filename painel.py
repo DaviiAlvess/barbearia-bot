@@ -2291,12 +2291,14 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         ou no painel continua no app e também aparece na agenda primary dessa conta.</p>
         <p class="vazio">Permissões pedidas: só eventos da agenda + ver o e-mail da conta
         (gratuito, dentro da cota do Google Cloud).</p>
-        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b> /
-        “fase de testes”: no
+        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b>:
+        o app OAuth está em <b>teste</b>. Para <b>qualquer</b> Gmail conectar, no
         <a class="text-link" href="https://console.cloud.google.com/apis/credentials/consent"
-          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>,
-        em <b>Usuários de teste</b>, adicione o Gmail que vai conectar
-        (ex.: o da conta do dono). Salve e tente de novo.</p>
+          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>
+        mude o status para <b>Em produção</b> (Publicar app). Enquanto estiver em teste,
+        só entram os e-mails de <b>Usuários de teste</b>.
+        Na 1ª vez pode aparecer “app não verificado” → Avançado → Ir para o app
+        (normal no plano gratuito até pedir verificação ao Google).</p>
         <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
           style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
           border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
