@@ -984,10 +984,7 @@ def ver_bloqueios(
         bloco = (alm_salao.get("por_dia") or {}).get(str(i))
         if bloco is None and str(i) not in (alm_salao.get("por_dia") or {}):
             continue
-        if bloco is None:
-            txt = "sem almoço"
-        else:
-            txt = f"{bloco['inicio']}–{bloco['fim']}"
+        txt = "sem almoço" if bloco is None else f"{bloco['inicio']}–{bloco['fim']}"
         por_dia_linhas += f"<li>{e(nome_dia)}: {e(txt)}</li>"
 
     card_almoco_salao = ""
@@ -1215,7 +1212,7 @@ def salvar_almoco_barbeiro_dia(
     chave = next((k for k in equipe if k.lower() == barbeiro.lower()), None)
     if not chave:
         return RedirectResponse("/bloqueios?erro=" + quote("Profissional não encontrado."), status_code=303)
-    por = dict((equipe[chave].get("almoco_por_dia") or {}))
+    por = dict(equipe[chave].get("almoco_por_dia") or {})
     k = str(int(weekday))
     if sem_almoco:
         por[k] = None
