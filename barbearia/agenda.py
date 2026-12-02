@@ -379,9 +379,12 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     livres_por = {}
     ocupados_por = {}
     bloqueios_por = {}
+    # Inclui pré-reservas (reservas_temp) — senão dia_todo_vago mente com hold ativo
+    faixas_ocupadas = 0
     with db.conexao() as con:
         for b in equipe:
             ocup = _ocupados(con, b, d)
+            faixas_ocupadas += len(ocup)
             ocupados_por[b] = _ocupados_detalhe(con, b, d)
             alm = _intervalo_almoco(d, b)
             faixas = _faixas_bloqueadas(d, b)
@@ -416,7 +419,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             primeiro = livres[0]
         if ultimo is None or livres[-1] > ultimo:
             ultimo = livres[-1]
-    dia_todo_vago = total_livres > 0 and total_ocupados == 0
+    dia_todo_vago = total_livres > 0 and faixas_ocupadas == 0
     if total_livres == 0:
         mensagem = (
             f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
@@ -938,8 +941,12 @@ def resumo_dias(inicio: date | None = None, dias: int = 7) -> list[dict]:
         for i in range(dias):
             d = base + timedelta(days=i)
             row = con.execute(
-                """SELECT COUNT(*) AS n, COALESCE(SUM(preco), 0) AS total FROM agendamentos
-                   WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?""",
+                """SELECT
+                      COUNT(*) AS n,
+                      COALESCE(SUM(CASE WHEN status = 'confirmado' THEN preco ELSE 0 END), 0) AS total
+                   FROM agendamentos
+                   WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
+                     AND inicio LIKE ?""",
                 (sid, d.isoformat() + "%"),
             ).fetchone()
             saida.append({
@@ -1143,10 +1150,9 @@ def confirmar_pendente(agendamento_id: int) -> dict:
         ini = datetime.strptime(row["inicio"], FMT)
         fim = datetime.strptime(row["fim"], FMT)
         d = ini.date()
-        ocup = [
-            (a, b) for a, b in _ocupados(con, row["barbeiro"], d)
-            if not (a == ini and b == fim)
-        ]
+        # Exclui pelo ID (não por horário): outro no mesmo início/fim
+        # não pode ser confundido com "eu mesmo".
+        ocup = _ocupados_exceto(con, row["barbeiro"], d, {int(agendamento_id)})
         motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"])
         if motivo:
             raise ErroAgenda(
