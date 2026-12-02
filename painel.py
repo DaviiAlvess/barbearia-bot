@@ -1209,8 +1209,10 @@ def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."), status_code=303)
     ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
     cfg = autonomia.lembrete()
-    txt = autonomia.render_modelo(
-        cfg.get("modelo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo") or "",
+        tarefa="Lembrete de horário marcado.",
         nome=(ag.get("nome_cliente") or "").split(" ")[0] or "cliente",
         servico=ag.get("servico") or "",
         barbeiro=ag.get("barbeiro") or "",
@@ -1240,8 +1242,10 @@ def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
         )
     cfg = autonomia.fila()
     ini = datetime.strptime(nxt["inicio"], "%Y-%m-%d %H:%M")
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_proximo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_proximo") or "",
+        tarefa="Avisar que o horário liberou mais cedo e pode vir agora.",
         nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
         servico=nxt.get("servico") or "",
         barbeiro=nxt.get("barbeiro") or "",
@@ -1262,8 +1266,10 @@ def agenda_avisar_atraso(
             status_code=303,
         )
     cfg = autonomia.fila()
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_atraso") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_atraso") or "",
+        tarefa="Avisar atraso no horário com educação.",
         nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
         barbeiro=nxt.get("barbeiro") or "",
         atraso_min=str(int(atraso_min) or 15),
@@ -1281,8 +1287,10 @@ def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form(
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
     if avisar in ("1", "on", "true", "sim"):
         cfg = autonomia.falta()
-        txt = autonomia.render_modelo(
-            cfg.get("modelo") or "",
+        txt = autonomia.montar_aviso(
+            estilo=cfg.get("estilo") or "ia",
+            modelo=cfg.get("modelo") or "",
+            tarefa="Avisar falta no horário e oferecer remarcar.",
             nome=(r.get("nome") or "").split(" ")[0] or "cliente",
             servico=r.get("servico") or "",
             barbeiro=r.get("barbeiro") or "",
@@ -1903,11 +1911,10 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     <form method=post action=/configuracoes class=stack-form>
       <div class=card>
         <h2>1. IA no WhatsApp (conversa)</h2>
-        <p class=vazio>Aqui a IA <b>responde como pessoa</b> no papo do cliente.
-        Tom, conhecimento e instruções moldam o jeito de falar.
-        Os “modelos” das seções abaixo são <b>texto pronto</b> (lembrete, cobrança…) —
-        a IA não inventa esses; ela manda o que você escreveu, trocando só
-        <code>{{nome}}</code>, <code>{{hora}}</code> etc.</p>
+        <p class=vazio>Aqui a IA <b>responde como pessoa</b> no papo.
+        Nas seções abaixo, escolha por mensagem:
+        <b>Automático</b> (IA escreve humanizado) ou <b>Texto fixo</b> (manda o que você escreveu).
+        Em ambos os casos o tom desta seção puxa o jeito de falar.</p>
         <div class=toggle-row>
           {_radio("ia_modo", "automatico", ia.get("modo") or "automatico", "Automático")}
           {_radio("ia_modo", "manual", ia.get("modo") or "automatico", "Manual (pausa IA)")}
@@ -1944,9 +1951,13 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           value="{lem_min}" aria-describedby="ajuda-lem">
         <p class=vazio id=ajuda-lem>Agora: <b>{e(_fmt_minutos(lem_min))}</b> antes do horário.
         Ex.: 120 = 2 horas antes · 60 = 1 hora antes.</p>
-        <label>Texto do lembrete (vai assim no WhatsApp)</label>
+        <div class=toggle-row>
+          {_radio("lem_estilo", "ia", lem.get("estilo") or "ia", "Automático (IA humaniza)")}
+          {_radio("lem_estilo", "fixo", lem.get("estilo") or "ia", "Texto fixo")}
+        </div>
+        <label>Texto / guia do lembrete</label>
         <textarea name=lem_modelo maxlength=800 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{dia_semana}}, {{data}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
-        <p class=vazio>Não é a IA improvisando: é o texto fixo que você montou.</p>
+        <p class=vazio>Em <b>fixo</b>, manda isso. Em <b>automático</b>, a IA usa como guia e reescreve natural.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
         <label class=toggle-row><input type=checkbox name=lem_end value=1
@@ -1954,9 +1965,13 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
       </div>
       <div class=card>
         <h2>3. Fila (próximo / atraso)</h2>
-        <label>Texto “chamar próximo” (fixo)</label>
+        <div class=toggle-row>
+          {_radio("fila_estilo", "ia", fila.get("estilo") or "ia", "Automático (IA humaniza)")}
+          {_radio("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
+        </div>
+        <label>Texto / guia “chamar próximo”</label>
         <textarea name=fila_proximo maxlength=500 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
-        <label>Texto “avisar atraso” (fixo)</label>
+        <label>Texto / guia “avisar atraso”</label>
         <textarea name=fila_atraso maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
         <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
@@ -1970,7 +1985,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Quantos dias sem corte para considerar sumido?</label>
         <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
         <p class=vazio>Ex.: 20 = cliente que não corta há 20 dias ou mais.</p>
-        <label>Texto do convite (fixo)</label>
+        <div class=toggle-row>
+          {_radio("ret_estilo", "ia", ret.get("estilo") or "ia", "Automático (IA humaniza)")}
+          {_radio("ret_estilo", "fixo", ret.get("estilo") or "ia", "Texto fixo")}
+        </div>
+        <label>Texto / guia do convite</label>
         <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(ret.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
@@ -1979,7 +1998,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
         <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
         0 = não usa esse critério.</p>
-        <label>Texto da mensagem de falta (fixo)</label>
+        <div class=toggle-row>
+          {_radio("fal_estilo", "ia", fal.get("estilo") or "ia", "Falta: IA humaniza")}
+          {_radio("fal_estilo", "fixo", fal.get("estilo") or "ia", "Falta: texto fixo")}
+        </div>
+        <label>Texto / guia da mensagem de falta</label>
         <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
         <div class=toggle-row>
           {_radio("pos_modo", "off", pos.get("modo") or "automatico", "Pós off")}
@@ -1991,9 +2014,13 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           value="{pos_min}" aria-describedby="ajuda-pos">
         <p class=vazio id=ajuda-pos>Agora: <b>{e(_fmt_minutos(pos_min))}</b> depois do fim do corte.
         Ex.: 30 = meia hora depois · 60 = 1 hora depois.</p>
+        <div class=toggle-row>
+          {_radio("pos_estilo", "ia", pos.get("estilo") or "ia", "Pós: IA humaniza")}
+          {_radio("pos_estilo", "fixo", pos.get("estilo") or "ia", "Pós: texto fixo")}
+        </div>
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
-        <label>Texto pós-atendimento (fixo)</label>
+        <label>Texto / guia pós-atendimento</label>
         <textarea name=pos_modelo maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
@@ -2004,13 +2031,17 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("clube_cob", "manual", clube.get("cobranca_modo") or "manual", "Cobrança manual")}
           {_radio("clube_cob", "automatico", clube.get("cobranca_modo") or "manual", "Cobrança automática")}
         </div>
+        <div class=toggle-row>
+          {_radio("clube_estilo", "ia", clube.get("estilo") or "ia", "Texto: IA humaniza")}
+          {_radio("clube_estilo", "fixo", clube.get("estilo") or "ia", "Texto fixo")}
+        </div>
         <label>Avisar quantos dias antes do vencimento?</label>
         <input name=clube_dias type=number min=0 max=14
           value="{int(clube.get('dias_antes_cobranca') or 2)}">
         <p class=vazio>Ex.: 2 = manda o Pix 2 dias antes de vencer a mensalidade.</p>
         <label>Chave Pix</label>
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
-        <label>Texto da cobrança (fixo)</label>
+        <label>Texto / guia da cobrança</label>
         <textarea name=clube_modelo maxlength=500 placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
@@ -2039,26 +2070,31 @@ async def salvar_configuracoes(request: Request):
     })
     autonomia.salvar_lembrete({
         "modo": form.get("lem_modo") or "automatico",
+        "estilo": form.get("lem_estilo") or "ia",
         "antecedencia_min": form.get("lem_min") or 120,
         "modelo": form.get("lem_modelo") or "",
         "maps_url": form.get("lem_maps") or "",
         "incluir_endereco": form.get("lem_end") in ("1", "on"),
     })
     autonomia.salvar_fila({
+        "estilo": form.get("fila_estilo") or "ia",
         "modelo_proximo": form.get("fila_proximo") or "",
         "modelo_atraso": form.get("fila_atraso") or "",
     })
     autonomia.salvar_retencao({
         "modo": form.get("ret_modo") or "manual",
+        "estilo": form.get("ret_estilo") or "ia",
         "dias_sem_corte": form.get("ret_dias") or 20,
         "modelo": form.get("ret_modelo") or "",
     })
     autonomia.salvar_falta({
+        "estilo": form.get("fal_estilo") or "ia",
         "exigir_confirmacao_apos": form.get("fal_n") or 2,
         "modelo": form.get("fal_modelo") or "",
     })
     autonomia.salvar_pos({
         "modo": form.get("pos_modo") or "automatico",
+        "estilo": form.get("pos_estilo") or "ia",
         "minutos_apos": form.get("pos_min") or 30,
         "link_google": form.get("pos_link") or "",
         "modelo": form.get("pos_modelo") or "",
@@ -2066,6 +2102,7 @@ async def salvar_configuracoes(request: Request):
     autonomia.salvar_clube({
         "ativo": form.get("clube_ativo") in ("1", "on"),
         "cobranca_modo": form.get("clube_cob") or "manual",
+        "estilo": form.get("clube_estilo") or "ia",
         "dias_antes_cobranca": form.get("clube_dias") or 2,
         "pix": form.get("clube_pix") or "",
         "modelo_cobranca": form.get("clube_modelo") or "",
@@ -2104,8 +2141,10 @@ def ver_clientes_sumidos(ok: str | None = None):
 def convidar_cliente_sumido(telefone: str = Form(...)):
     cfg = autonomia.retencao()
     cli = db.obter_cliente(telefone) or {}
-    txt = autonomia.render_modelo(
-        cfg.get("modelo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo") or "",
+        tarefa="Convidar cliente sumido a voltar e marcar horário.",
         nome=(cli.get("nome") or "").split(" ")[0] or "cliente",
     )
     _enviar_whats_cliente(telefone, txt)
@@ -2289,8 +2328,10 @@ def clube_cobrar(membro_id: int = Form(...)):
         ).fetchone()
     if not m:
         return RedirectResponse("/clube?erro=" + quote("Membro não encontrado."), status_code=303)
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_cobranca") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_cobranca") or "",
+        tarefa="Cobrar mensalidade do clube com Pix, educado e curto.",
         nome=(m["nome"] or "").split(" ")[0] or "cliente",
         plano=m["plano_nome"],
         valor=f"{float(m['valor']):.2f}",

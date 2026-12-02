@@ -538,21 +538,24 @@ class Atendente:
         saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
-            if a.get("modelo_pos"):
-                try:
-                    from barbearia import autonomia
-                    txt = autonomia.render_modelo(
-                        a["modelo_pos"],
-                        nome=nome or "cliente",
-                        link_google=a.get("link_google") or "",
-                        barbeiro=a.get("barbeiro") or "",
-                        servico=a.get("servico") or "",
-                    )
-                    if txt.strip():
-                        saida.append((a["telefone"], txt.strip()))
-                        continue
-                except Exception:  # noqa: BLE001
-                    pass
+            try:
+                from barbearia import autonomia
+                cfg_pos = autonomia.pos()
+                txt = autonomia.montar_aviso(
+                    estilo=cfg_pos.get("estilo") or "ia",
+                    modelo=a.get("modelo_pos") or cfg_pos.get("modelo") or "",
+                    tarefa="Pedir avaliação do atendimento (nota 1 a 5) e, se houver, link do Google.",
+                    cliente_ia=self.ia,
+                    nome=nome or "cliente",
+                    link_google=a.get("link_google") or cfg_pos.get("link_google") or "",
+                    barbeiro=a.get("barbeiro") or "",
+                    servico=a.get("servico") or "",
+                )
+                if txt.strip():
+                    saida.append((a["telefone"], txt.strip()))
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
             saud = f", {nome}" if nome else ""
             extra = f"\n{a['link_google']}" if a.get("link_google") else ""
             saida.append((a["telefone"], (
@@ -561,8 +564,8 @@ class Atendente:
             )))
         try:
             from barbearia import autonomia
-            saida.extend(autonomia.convites_retencao_pendentes())
-            for tel, txt, mid in autonomia.cobrancas_clube_pendentes():
+            saida.extend(autonomia.convites_retencao_pendentes(cliente_ia=self.ia))
+            for tel, txt, mid in autonomia.cobrancas_clube_pendentes(cliente_ia=self.ia):
                 saida.append((tel, txt))
                 autonomia.marcar_cobranca_enviada(mid)
         except Exception:  # noqa: BLE001
@@ -656,14 +659,21 @@ class Atendente:
             self.enviar(telefone, texto)
         return len(mensagens)
 
-    @staticmethod
-    def _texto_lembrete(lembrete: dict) -> str:
+    def _texto_lembrete(self, lembrete: dict) -> str:
         nome = (lembrete["nome"] or "").split(" ")[0]
         try:
             from barbearia import autonomia
             cfg = autonomia.lembrete()
-            txt = autonomia.render_modelo(
-                cfg.get("modelo") or "",
+            tarefa = (
+                "Lembrete de horário: avise que é amanhã."
+                if lembrete.get("tipo") == "vespera"
+                else "Lembrete de horário: avise que é hoje / em breve."
+            )
+            txt = autonomia.montar_aviso(
+                estilo=cfg.get("estilo") or "ia",
+                modelo=cfg.get("modelo") or "",
+                tarefa=tarefa,
+                cliente_ia=self.ia,
                 nome=nome or "cliente",
                 servico=lembrete.get("servico") or "",
                 barbeiro=lembrete.get("barbeiro") or "",

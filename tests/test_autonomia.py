@@ -72,7 +72,7 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert r.status_code == 200 and "Automações" in r.text and "Base de conhecimento" in r.text
     assert "com quantos minutos de antecedência" in r.text
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
-    assert "texto pronto" in r.text.lower() or "Texto do lembrete" in r.text
+    assert "Automático (IA humaniza)" in r.text and "Texto fixo" in r.text
     assert "responde como pessoa" in r.text
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
@@ -104,6 +104,37 @@ def test_pausa_ao_responder_config_clamp():
     autonomia.salvar_ia({"pausa_ao_responder_min": 999})
     assert autonomia.ia()["pausa_ao_responder_min"] == 240
     autonomia.salvar_ia({"pausa_ao_responder_min": 30})
+
+
+def test_estilo_fixo_e_ia_no_aviso():
+    autonomia.salvar_lembrete({
+        "estilo": "fixo",
+        "modelo": "Oi {nome}, horário às {hora}.",
+    })
+    fixo = autonomia.montar_aviso(
+        estilo="fixo",
+        modelo="Oi {nome}, horário às {hora}.",
+        tarefa="lembrete",
+        nome="Gui",
+        hora="10:00",
+    )
+    assert fixo == "Oi Gui, horário às 10:00."
+
+    class Fake:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert "humanizado" in instrucoes.lower() or "pessoa real" in instrucoes.lower()
+            return {"role": "model", "parts": [{"text": "E aí Gui, te espero às 10h ✂️"}]}
+
+    ia_txt = autonomia.montar_aviso(
+        estilo="ia",
+        modelo="Oi {nome}, horário às {hora}.",
+        tarefa="lembrete",
+        cliente_ia=Fake(),
+        nome="Gui",
+        hora="10:00",
+    )
+    assert "Gui" in ia_txt and "10" in ia_txt
+    autonomia.salvar_lembrete({"estilo": "ia"})
 
 
 def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():

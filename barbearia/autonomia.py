@@ -24,7 +24,8 @@ _IA = {
 }
 
 _LEMBRETE = {
-    "modo": "automatico",  # automatico | manual
+    "modo": "automatico",  # automatico | manual  (quando manda)
+    "estilo": "ia",  # ia | fixo  (como escreve o texto)
     "antecedencia_min": 120,
     "modelo": (
         "Fala {nome}! Lembrete: {servico} com {barbeiro} "
@@ -35,6 +36,7 @@ _LEMBRETE = {
 }
 
 _FILA = {
+    "estilo": "ia",
     "modelo_proximo": (
         "Fala {nome}, liberei aqui mais cedo! Se quiser já pode encostar "
         "pro seu {servico} com {barbeiro}."
@@ -47,6 +49,7 @@ _FILA = {
 
 _RETENCAO = {
     "modo": "manual",  # automatico | manual | off
+    "estilo": "ia",
     "dias_sem_corte": 20,
     "modelo": (
         "Fala {nome}! Faz um tempinho que você não aparece na {salao}. "
@@ -56,6 +59,7 @@ _RETENCAO = {
 
 _POS = {
     "modo": "automatico",  # automatico | manual | off
+    "estilo": "ia",
     "minutos_apos": 30,
     "modelo": (
         "Valeu pela preferência, {nome}! De 1 a 5, que nota você dá pro atendimento? "
@@ -65,6 +69,7 @@ _POS = {
 }
 
 _FALTA = {
+    "estilo": "ia",
     "exigir_confirmacao_apos": 2,
     "modelo": (
         "Fala {nome}, sentimos sua falta no horário de hoje. "
@@ -75,6 +80,7 @@ _FALTA = {
 _CLUBE = {
     "ativo": False,
     "cobranca_modo": "manual",  # automatico | manual
+    "estilo": "ia",
     "dias_antes_cobranca": 2,
     "modelo_cobranca": (
         "Fala {nome}! Mensalidade do {plano} ({valor}). "
@@ -128,6 +134,10 @@ def lembrete() -> dict[str, Any]:
     return _load("autonomia_lembrete", _LEMBRETE)
 
 
+def _estilo_ok(valor: Any) -> str:
+    return "fixo" if str(valor or "").strip().lower() == "fixo" else "ia"
+
+
 def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
     atual = lembrete()
     for k in _LEMBRETE:
@@ -135,6 +145,7 @@ def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual"):
         atual["modo"] = "automatico"
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["antecedencia_min"] = max(5, min(int(atual.get("antecedencia_min") or 120), 24 * 60))
     except (TypeError, ValueError):
@@ -153,6 +164,7 @@ def salvar_fila(dados: dict[str, Any]) -> dict[str, Any]:
     for k in _FILA:
         if k in dados:
             atual[k] = dados[k]
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     _save("autonomia_fila", atual)
     return atual
 
@@ -168,6 +180,7 @@ def salvar_retencao(dados: dict[str, Any]) -> dict[str, Any]:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual", "off"):
         atual["modo"] = "manual"
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["dias_sem_corte"] = max(7, min(int(atual.get("dias_sem_corte") or 20), 180))
     except (TypeError, ValueError):
@@ -187,6 +200,7 @@ def salvar_pos(dados: dict[str, Any]) -> dict[str, Any]:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual", "off"):
         atual["modo"] = "automatico"
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["minutos_apos"] = max(5, min(int(atual.get("minutos_apos") or 30), 24 * 60))
     except (TypeError, ValueError):
@@ -204,6 +218,7 @@ def salvar_falta(dados: dict[str, Any]) -> dict[str, Any]:
     for k in _FALTA:
         if k in dados:
             atual[k] = dados[k]
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["exigir_confirmacao_apos"] = max(0, min(int(atual.get("exigir_confirmacao_apos") or 0), 20))
     except (TypeError, ValueError):
@@ -224,6 +239,7 @@ def salvar_clube(dados: dict[str, Any]) -> dict[str, Any]:
     atual["ativo"] = bool(atual.get("ativo"))
     if atual.get("cobranca_modo") not in ("automatico", "manual"):
         atual["cobranca_modo"] = "manual"
+    atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["dias_antes_cobranca"] = max(0, min(int(atual.get("dias_antes_cobranca") or 0), 14))
     except (TypeError, ValueError):
@@ -259,7 +275,9 @@ def _marcar_envio(chave: str, item_id: str, marca: str) -> None:
     db.salvar_config(chave, json.dumps(data, ensure_ascii=False))
 
 
-def convites_retencao_pendentes() -> list[tuple[str, str]]:
+def convites_retencao_pendentes(
+    cliente_ia: Any | None = None,
+) -> list[tuple[str, str]]:
     """[(telefone, texto)] para retenção automática (no máx. 1x / ciclo de dias)."""
     cfg = retencao()
     if cfg.get("modo") != "automatico":
@@ -285,7 +303,13 @@ def convites_retencao_pendentes() -> list[tuple[str, str]]:
             except ValueError:
                 pass
         nome = ((c.get("nome") or "").split(" ") or [""])[0] or "cliente"
-        txt = render_modelo(cfg.get("modelo") or "", nome=nome).strip()
+        txt = montar_aviso(
+            estilo=cfg.get("estilo") or "ia",
+            modelo=cfg.get("modelo") or "",
+            tarefa="Convidar cliente sumido a voltar e marcar horário.",
+            cliente_ia=cliente_ia,
+            nome=nome,
+        )
         if not txt:
             continue
         saida.append((tel, txt))
@@ -295,7 +319,9 @@ def convites_retencao_pendentes() -> list[tuple[str, str]]:
     return saida
 
 
-def cobrancas_clube_pendentes() -> list[tuple[str, str, int]]:
+def cobrancas_clube_pendentes(
+    cliente_ia: Any | None = None,
+) -> list[tuple[str, str, int]]:
     """[(telefone, texto, membro_id)] cobranças automáticas do clube."""
     cfg = clube()
     if not cfg.get("ativo") or cfg.get("cobranca_modo") != "automatico":
@@ -315,13 +341,16 @@ def cobrancas_clube_pendentes() -> list[tuple[str, str, int]]:
         tel = m.get("telefone") or ""
         if not tel or not db.aceita_mensagens(tel) or db.eh_sem_bot(tel):
             continue
-        txt = render_modelo(
-            cfg.get("modelo_cobranca") or "",
+        txt = montar_aviso(
+            estilo=cfg.get("estilo") or "ia",
+            modelo=cfg.get("modelo_cobranca") or "",
+            tarefa="Cobrar mensalidade do clube com Pix, educado e curto.",
+            cliente_ia=cliente_ia,
             nome=((m.get("nome") or "").split(" ") or [""])[0] or "cliente",
             plano=m.get("plano_nome") or "",
             valor=f"{float(m.get('valor') or 0):.2f}",
             pix=cfg.get("pix") or "",
-        ).strip()
+        )
         if not txt:
             continue
         saida.append((tel, txt, int(m["id"])))
@@ -361,6 +390,85 @@ def render_modelo(modelo: str, **campos: Any) -> str:
         return txt.format(**dados)
     except (KeyError, ValueError):
         return txt
+
+
+def _texto_de_ia(cliente_ia: Any, instrucoes: str) -> str:
+    """Pede um único balão de WhatsApp ao Gemini (sem ferramentas)."""
+    if cliente_ia is None:
+        return ""
+    try:
+        resp = cliente_ia.gerar(
+            instrucoes,
+            [{"role": "user", "parts": [{"text": "Escreva só a mensagem agora."}]}],
+            [],
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+    partes = []
+    for p in (resp or {}).get("parts") or []:
+        t = (p.get("text") or "").strip()
+        if t:
+            partes.append(t)
+    return "\n".join(partes).strip()
+
+
+def _cliente_gemini() -> Any | None:
+    try:
+        from barbearia import contas
+        from barbearia.ia import Gemini
+        key = contas.gemini_api_key()
+        if not key:
+            return None
+        return Gemini(api_key=key)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def montar_aviso(
+    *,
+    estilo: str,
+    modelo: str,
+    tarefa: str,
+    cliente_ia: Any | None = None,
+    **campos: Any,
+) -> str:
+    """Monta texto de WhatsApp: estilo=fixo usa o modelo; estilo=ia pede à Gemini.
+
+    Se a IA falhar ou não houver chave, cai no texto fixo.
+    """
+    fixo = render_modelo(modelo, **campos).strip()
+    if _estilo_ok(estilo) != "ia":
+        return fixo
+    cfg_ia = ia()
+    fatos = []
+    for k, v in campos.items():
+        if v is None or str(v).strip() == "":
+            continue
+        fatos.append(f"- {k}: {v}")
+    fatos.append(f"- salão: {db.nome_salao()}")
+    if db.endereco():
+        fatos.append(f"- endereço: {db.endereco()}")
+    guia = fixo or "(sem texto-guia)"
+    instrucoes = (
+        "Você escreve UMA mensagem curta de WhatsApp de barbearia, em português do Brasil.\n"
+        "Soará como pessoa real: natural, direta, sem enrolação, sem soar robô.\n"
+        f"Tom do salão: {cfg_ia.get('tom') or 'simpático e firme'}.\n"
+        f"Conhecimento: {(cfg_ia.get('conhecimento') or '')[:500] or '(nenhum)'}\n"
+        f"Extras: {(cfg_ia.get('instrucoes_extras') or '')[:400] or '(nenhum)'}\n"
+        f"Tarefa: {tarefa}\n"
+        "Fatos (use só o que couber; não invente horário, preço nem promoção):\n"
+        + "\n".join(fatos)
+        + "\n"
+        f"Texto-guia do dono (pode parafrasear se estilo IA): {guia}\n"
+        "Regras: 1 a 3 frases; sem aspas envolvendo tudo; sem hashtag; "
+        "sem 'como IA'; sem markdown; pode 1 emoji no máximo."
+    )
+    ia_cli = cliente_ia if cliente_ia is not None else _cliente_gemini()
+    gerado = _texto_de_ia(ia_cli, instrucoes)
+    if gerado:
+        # corta balão absurdo
+        return gerado[:700].strip()
+    return fixo
 
 
 def horarios_funcionamento() -> dict[int, tuple[str, str] | None]:
