@@ -1,13 +1,25 @@
-"""Integração Google Agenda via OAuth (o dono faz login na conta dele).
+"""Google Agenda via OAuth (conta do dono), cota gratuita.
 
-Fluxo: painel → Conectar Google → autoriza → refresh_token por salão.
-Novos agendamentos/cancelamentos são espelhados na agenda primary.
+Fonte da verdade = agenda do app (SQLite). O Google só espelha.
+
+Escopos mínimos (não pedimos calendar completo):
+- calendar.events → criar/editar/apagar eventos na agenda primary
+- openid + email → mostrar qual conta conectou
+
+Cota free do Calendar API (projeto Google Cloud) costuma ser ~1M queries/dia
+e milhares/minuto — uma barbearia usa dezenas. Ainda assim:
+- reutiliza access_token até expirar
+- não reenvia PUT se o evento não mudou (fingerprint)
+- sincronização em lote com pausa + backoff em 429/403 rate limit
+- falha no Google NÃO desfaz o horário no app
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import time
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -19,13 +31,21 @@ from barbearia import db, tenancy
 
 log = logging.getLogger("google_calendar")
 
+# Escopos mínimos — suficientes e gratuitos no OAuth do Cloud Console.
 SCOPES = (
     "https://www.googleapis.com/auth/calendar.events "
-    "https://www.googleapis.com/auth/userinfo.email"
+    "openid "
+    "email"
 )
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/calendar/v3"
+USERINFO = "https://www.googleapis.com/oauth2/v2/userinfo"
+
+# Pacing da sync em lote (fica longe do rate limit).
+_PAUSA_ENTRE_EVENTOS = 0.12
+_MAX_BACKOFF = 8.0
 
 
 def configurado() -> bool:
@@ -44,10 +64,17 @@ def _client() -> tuple[str, str]:
 
 def status_conexao() -> dict[str, Any]:
     email = db.obter_config("google_email")
+    ultimo = db.obter_config("google_ultimo_sync")
     return {
         "configurado": configurado(),
         "conectado": bool(db.obter_config("google_refresh_token")),
         "email": email or "",
+        "escopos": SCOPES.strip(),
+        "ultimo_sync": ultimo or "",
+        "cota": (
+            "Plano gratuito do Google Cloud: Calendar API ~1M consultas/dia. "
+            "O app só espelha eventos e evita chamadas repetidas."
+        ),
     }
 
 
@@ -59,8 +86,7 @@ def url_autorizacao(state: str) -> str:
         "response_type": "code",
         "scope": SCOPES,
         "access_type": "offline",
-        "prompt": "consent",
-        "include_granted_scopes": "true",
+        "prompt": "consent",  # garante refresh_token na 1ª vez
         "state": state,
     }
     return f"{AUTH_URL}?{urlencode(params)}"
@@ -104,7 +130,19 @@ def salvar_conexao(tokens: dict[str, Any], email: str = "") -> None:
 
 
 def desconectar() -> None:
-    for chave in ("google_refresh_token", "google_access_token", "google_access_expira", "google_email"):
+    """Revoga o token no Google (best-effort) e apaga do salão."""
+    refresh = db.obter_config("google_refresh_token")
+    access = db.obter_config("google_access_token")
+    token = refresh or access
+    if token:
+        try:
+            requests.post(REVOKE_URL, data={"token": token}, timeout=10)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Falha ao revogar token Google: %s", exc)
+    for chave in (
+        "google_refresh_token", "google_access_token", "google_access_expira",
+        "google_email", "google_ultimo_sync",
+    ):
         with db.conexao() as con:
             con.execute(
                 "DELETE FROM configuracoes WHERE salao_id = ? AND chave = ?",
@@ -147,13 +185,30 @@ def _access_token() -> str | None:
 
 def email_da_conta(access_token: str) -> str:
     r = requests.get(
-        "https://www.googleapis.com/oauth2/v2/userinfo",
+        USERINFO,
         headers={"Authorization": f"Bearer {access_token}"},
         timeout=15,
     )
     if r.status_code >= 400:
         return ""
     return (r.json().get("email") or "").strip()
+
+
+def _fingerprint(ag: dict[str, Any]) -> str:
+    bruto = "|".join([
+        str(ag.get("inicio") or ""),
+        str(ag.get("fim") or ""),
+        str(ag.get("servico") or ""),
+        str(ag.get("barbeiro") or ""),
+        str(ag.get("nome_cliente") or ""),
+        str(ag.get("telefone") or ""),
+        str(db.endereco() or ""),
+    ])
+    return hashlib.sha256(bruto.encode("utf-8")).hexdigest()[:20]
+
+
+def _fp_chave(agendamento_id: int) -> str:
+    return f"google_fp_{int(agendamento_id)}"
 
 
 def _evento_body(ag: dict[str, Any]) -> dict[str, Any]:
@@ -172,6 +227,12 @@ def _evento_body(ag: dict[str, Any]) -> dict[str, Any]:
         "location": db.endereco() or "",
         "start": {"dateTime": ini.isoformat(timespec="seconds"), "timeZone": tz},
         "end": {"dateTime": fim.isoformat(timespec="seconds"), "timeZone": tz},
+        "extendedProperties": {
+            "private": {
+                "agendbarber_id": str(ag.get("id")),
+                "salao_id": str(db._sid()),
+            }
+        },
     }
 
 
@@ -183,7 +244,41 @@ def _guardar_event_id(agendamento_id: int, event_id: str | None) -> None:
         )
 
 
-def sincronizar_agendamento(agendamento_id: int, *, tentativas: int = 2) -> str | None:
+def _request_com_backoff(
+    method: str,
+    url: str,
+    *,
+    headers: dict,
+    data: str | None = None,
+    tentativas: int = 4,
+) -> requests.Response:
+    """Chamada HTTP com backoff em 429 / rateLimitExceeded (cota)."""
+    espera = 0.5
+    ultimo: requests.Response | None = None
+    for i in range(max(1, tentativas)):
+        ultimo = requests.request(
+            method, url, headers=headers, data=data, timeout=20,
+        )
+        if ultimo.status_code != 429 and not (
+            ultimo.status_code == 403 and "rateLimit" in (ultimo.text or "")
+        ):
+            return ultimo
+        log.warning(
+            "Google cota/rate limit (%s) — espera %.1fs (tentativa %s)",
+            ultimo.status_code, espera, i + 1,
+        )
+        time.sleep(espera)
+        espera = min(espera * 2, _MAX_BACKOFF)
+    assert ultimo is not None
+    return ultimo
+
+
+def sincronizar_agendamento(
+    agendamento_id: int,
+    *,
+    tentativas: int = 2,
+    forcar: bool = False,
+) -> str | None:
     """Cria ou atualiza o evento no Google. Devolve o event_id ou None.
 
     O agendamento já está salvo no app; esta função só espelha. Falha aqui
@@ -199,6 +294,12 @@ def sincronizar_agendamento(agendamento_id: int, *, tentativas: int = 2) -> str 
     if not row or row["status"] != "confirmado":
         return None
     ag = dict(row)
+    fp = _fingerprint(ag)
+    event_id = ag.get("google_event_id")
+    if not forcar and event_id and db.obter_config(_fp_chave(agendamento_id)) == fp:
+        # Nada mudou — economiza cota
+        return event_id
+
     body = _evento_body(ag)
     ultimo_erro: Exception | None = None
     for tentativa in range(max(1, tentativas)):
@@ -206,31 +307,40 @@ def sincronizar_agendamento(agendamento_id: int, *, tentativas: int = 2) -> str 
         if not token:
             return None
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        event_id = ag.get("google_event_id")
         try:
             if event_id:
-                r = requests.put(
+                r = _request_com_backoff(
+                    "PUT",
                     f"{API}/calendars/primary/events/{event_id}",
                     headers=headers,
                     data=json.dumps(body),
-                    timeout=20,
                 )
                 if r.status_code == 404:
-                    ag["google_event_id"] = None
                     event_id = None
+                    ag["google_event_id"] = None
                 else:
                     r.raise_for_status()
+                    db.salvar_config(_fp_chave(agendamento_id), fp)
+                    db.salvar_config(
+                        "google_ultimo_sync",
+                        datetime.now().isoformat(timespec="seconds"),
+                    )
                     return event_id
-            r = requests.post(
+            r = _request_com_backoff(
+                "POST",
                 f"{API}/calendars/primary/events",
                 headers=headers,
                 data=json.dumps(body),
-                timeout=20,
             )
             r.raise_for_status()
             novo = r.json().get("id")
             if novo:
                 _guardar_event_id(agendamento_id, novo)
+                db.salvar_config(_fp_chave(agendamento_id), fp)
+                db.salvar_config(
+                    "google_ultimo_sync",
+                    datetime.now().isoformat(timespec="seconds"),
+                )
             return novo
         except Exception as exc:  # noqa: BLE001
             ultimo_erro = exc
@@ -253,15 +363,20 @@ def remover_agendamento(agendamento_id: int) -> None:
         ).fetchone()
     event_id = row["google_event_id"] if row else None
     if not event_id:
+        with db.conexao() as con:
+            con.execute(
+                "DELETE FROM configuracoes WHERE salao_id = ? AND chave = ?",
+                (db._sid(), _fp_chave(agendamento_id)),
+            )
         return
     token = _access_token()
     if not token:
         return
     try:
-        r = requests.delete(
+        r = _request_com_backoff(
+            "DELETE",
             f"{API}/calendars/primary/events/{event_id}",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=20,
         )
         if r.status_code not in (204, 404, 410):
             r.raise_for_status()
@@ -269,13 +384,21 @@ def remover_agendamento(agendamento_id: int) -> None:
         log.warning("Google Agenda delete falhou (#%s): %s", agendamento_id, exc)
     finally:
         _guardar_event_id(agendamento_id, None)
+        with db.conexao() as con:
+            con.execute(
+                "DELETE FROM configuracoes WHERE salao_id = ? AND chave = ?",
+                (db._sid(), _fp_chave(agendamento_id)),
+            )
 
 
-def sincronizar_proximos(dias: int = 60) -> dict[str, int]:
-    """Empurra próximos N dias confirmados para o Google (botão manual)."""
+def sincronizar_proximos(dias: int = 60, *, forcar: bool = False) -> dict[str, int]:
+    """Empurra próximos N dias confirmados para o Google (botão manual).
+
+    Com forcar=False, pula os que já estão iguais (economiza cota).
+    """
     from barbearia import agenda
     inicio = agenda.agora().date()
-    fim = inicio + timedelta(days=dias)
+    fim = inicio + timedelta(days=max(1, min(int(dias), 90)))
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id FROM agendamentos
@@ -286,8 +409,13 @@ def sincronizar_proximos(dias: int = 60) -> dict[str, int]:
         ).fetchall()
     ok = falha = 0
     for r in rows:
-        if sincronizar_agendamento(r["id"]):
+        if sincronizar_agendamento(r["id"], forcar=forcar):
             ok += 1
         else:
             falha += 1
-    return {"ok": ok, "falha": falha}
+        time.sleep(_PAUSA_ENTRE_EVENTOS)
+    db.salvar_config(
+        "google_ultimo_sync",
+        datetime.now().isoformat(timespec="seconds"),
+    )
+    return {"ok": ok, "falha": falha, "total": len(rows)}

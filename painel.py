@@ -191,6 +191,13 @@ tr.estoque-baixo td{background:#f8e8e8}
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
 body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
+/* Páginas públicas (privacidade/termos): NÃO herdam texto branco do login */
+body.legal-body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink)}
+body.legal-body .legal-shell{max-width:760px;margin:0 auto;padding:28px 16px 56px}
+body.legal-body .card{color:var(--ink)}
+body.legal-body .card p,body.legal-body .card li{margin:0 0 12px;font-size:15px;line-height:1.6}
+body.legal-body .card h3{margin:22px 0 8px;font-size:17px;color:var(--navy)}
+body.legal-body .card ul{margin:0 0 12px;padding-left:1.2rem}
 .auth-stage{min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:1.05fr 1fr}
 .auth-hero{position:relative;overflow:hidden;padding:clamp(28px,5vw,56px);
   display:flex;flex-direction:column;justify-content:space-between;gap:28px;
@@ -491,19 +498,19 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
 
 
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
-           admin: bool = False) -> HTMLResponse:
+           admin: bool = False, publico: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
     user = _usuario_req.get()
     papel = (user or {}).get("papel") or ("admin" if admin else "dono")
-    if logado:
+    if logado and not publico:
         nav_barra, nav_baixo, nav_portal = _montar_nav(
             admin=admin, caminho=caminho, papel=papel,
         )
     else:
         nav_barra = nav_baixo = nav_portal = ""
     tip = ""
-    if logado and not admin and papel == "dono":
+    if logado and not admin and not publico and papel == "dono":
         tip = """<div class="install-tip" id="install-tip" hidden>
 <strong>Instalar no celular.</strong>
 No iPhone: Compartilhar → Adicionar à Tela de Início.
@@ -513,7 +520,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     if admin:
         salao = "Administração"
         chip = "A"
-    elif logado and tenancy.salao_id(obrigatorio=False) is not None:
+    elif logado and not publico and tenancy.salao_id(obrigatorio=False) is not None:
         salao = db.nome_salao()
         if papel == "barbeiro":
             chip = "B"
@@ -524,7 +531,12 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     else:
         salao = "Painel do salão"
         chip = "·"
-    body_cls = "login-body" if not logado else ""
+    if publico:
+        body_cls = "legal-body"
+    elif not logado:
+        body_cls = "login-body"
+    else:
+        body_cls = ""
     script = """
 <script>
 (function(){
@@ -599,7 +611,9 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
 <style>{ESTILO}</style></head>"""
-    if not logado:
+    if not logado or publico:
+        if publico:
+            corpo = f'<div class="legal-shell">{corpo}</div>'
         return HTMLResponse(f"""{head}<body class="{body_cls}">
 {corpo}
 {script}
@@ -711,6 +725,106 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
         if atual and atual["ativo"] and atual["papel"] == "dono":
             return {"username": "dono", "papel": "dono", "salao_id": atual["salao_id"]}
     return None
+
+
+def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
+    """Páginas públicas (privacidade/termos) — exigidas pelo Google OAuth em produção."""
+    return pagina(titulo, f"""
+    <section class="page-head">
+      <span class="eyebrow">{e(config.NOME_APP)}</span>
+      <h1>{e(titulo)}</h1>
+    </section>
+    <div class="card" style="line-height:1.55">{corpo}
+      <p style="margin-top:18px"><a class="text-link" href="/login">Entrar no painel</a>
+      · <a class="text-link" href="/privacidade">Privacidade</a>
+      · <a class="text-link" href="/termos">Termos</a></p>
+    </div>""", logado=False, publico=True)
+
+
+@app.get("/privacidade")
+def privacidade():
+    """Política pública — texto para OAuth Google / LGPD (empresa: CondoOrganize)."""
+    return _pagina_legal("Política de Privacidade", """
+    <p>Esta Política de Privacidade descreve como o <b>AgendBarber</b> coleta, utiliza,
+    armazena e protege os dados pessoais dos usuários, em conformidade com a Lei Geral
+    de Proteção de Dados Pessoais (Lei nº 13.709/2018), com última atualização em
+    dezembro de 2026.</p>
+    <p>Para viabilizar o atendimento e o agendamento de horários, o AgendBarber coleta
+    apenas os dados estritamente necessários, incluindo o nome informado pelo usuário,
+    o número de telefone utilizado no WhatsApp, os detalhes do agendamento (serviços
+    selecionados, profissional escolhido, datas, horários e histórico de marcações ou
+    cancelamentos), bem como as mensagens enviadas durante o fluxo de atendimento.
+    Se o dono do salão conectar o Google Agenda, também tratamos o e-mail da conta
+    Google autorizada e os eventos espelhados na agenda (criar, alterar e cancelar).</p>
+    <p>Essas informações são utilizadas exclusivamente para registrar, confirmar,
+    alterar e cancelar agendamentos, enviar notificações e lembretes automáticos,
+    permitir que a barbearia gerencie sua agenda e identifique o cliente no atendimento,
+    e aprimorar o funcionamento técnico do assistente virtual.</p>
+    <p>O AgendBarber <b>não vende nem comercializa</b> dados pessoais, realizando o
+    compartilhamento apenas quando estritamente necessário para a operação do serviço,
+    o que inclui a barbearia escolhida pelo cliente, os provedores de tecnologia
+    responsáveis por hospedagem, banco de dados e APIs de mensageria (como WhatsApp
+    e a Meta), o Google (somente se o dono autorizar o espelhamento da agenda), ou
+    autoridades competentes mediante obrigação legal ou ordem judicial.</p>
+    <p>Os dados coletados são armazenados em servidores com medidas técnicas e
+    administrativas voltadas à proteção contra acessos não autorizados, perda,
+    alteração ou vazamento, sendo mantidos somente pelo tempo necessário para cumprir
+    as finalidades descritas ou exigências legais.</p>
+    <p>Em conformidade com a LGPD, o titular dos dados pode solicitar a qualquer momento
+    a confirmação da existência de tratamento, o acesso, a correção de dados incompletos
+    ou desatualizados, a exclusão ou anonimização de suas informações pessoais (salvo
+    nos casos de guarda obrigatória por lei), e a revogação do consentimento para
+    recebimento de mensagens.</p>
+    <p>Para exercer esses direitos, tirar dúvidas ou solicitar a exclusão dos dados,
+    o usuário pode entrar em contato com o responsável pelo tratamento,
+    <b>CondoOrganize</b>, por meio do e-mail
+    <a class="text-link" href="mailto:contato@condoorganize.com">contato@condoorganize.com</a>,
+    ou pelo WhatsApp do salão informado no atendimento.</p>
+    <p class="vazio">Atualizado em dezembro de 2026 · CondoOrganize · AgendBarber</p>
+    """)
+
+
+@app.get("/termos")
+def termos():
+    """Termos públicos — texto para OAuth Google (empresa: CondoOrganize)."""
+    return _pagina_legal("Termos de Uso", """
+    <p>Estes Termos de Uso regulam a utilização do <b>AgendBarber</b>, um assistente
+    virtual voltado para o agendamento automatizado de serviços de barbearia, com
+    última atualização em dezembro de 2026. Ao iniciar uma conversa ou realizar um
+    agendamento por meio da plataforma, o usuário concorda integralmente com todas
+    as condições descritas neste documento.</p>
+    <p>O AgendBarber atua exclusivamente como intermediador tecnológico para facilitar
+    a marcação, remarcação, cancelamento e o envio de lembretes de horários entre
+    clientes e barbearias cadastradas, sendo a execução do serviço presencial de
+    responsabilidade exclusiva da barbearia escolhida.</p>
+    <p>Ao utilizar o assistente virtual, o usuário compromete-se a fornecer informações
+    verdadeiras e atualizadas, como nome e telefone; a não utilizar o sistema para
+    envio de spam, mensagens ofensivas, conteúdos ilícitos ou tentativas de explorar
+    falhas técnicas; além de respeitar os horários agendados e comunicar eventuais
+    cancelamentos com antecedência conforme as regras do estabelecimento.</p>
+    <p>As políticas de tolerância para atrasos, cancelamentos de última hora ou
+    cobranças por não comparecimento são definidas individualmente por cada barbearia
+    e informadas durante o atendimento quando aplicável.</p>
+    <p>O AgendBarber busca manter o funcionamento contínuo do serviço, mas não garante
+    disponibilidade ininterrupta, podendo ocorrer instabilidades temporárias por
+    manutenções técnicas ou falhas em plataformas de terceiros, como WhatsApp, Meta,
+    Google ou provedores de internet, não havendo responsabilidade por danos decorrentes
+    de indisponibilidade momentânea ou por falhas na prestação do serviço presencial.</p>
+    <p>A conexão opcional com o Google Agenda segue os escopos autorizados pelo dono
+    do salão; a agenda do AgendBarber permanece a fonte da verdade do estabelecimento.</p>
+    <p>Todos os direitos sobre o software, marca, fluxos de conversação, textos e
+    tecnologias utilizadas pertencem exclusivamente à <b>CondoOrganize</b>, sendo
+    proibida a cópia, engenharia reversa ou reprodução sem autorização prévia.</p>
+    <p>Estes Termos de Uso podem ser atualizados a qualquer momento para refletir
+    melhorias no serviço ou exigências legais, implicando o uso contínuo na aceitação
+    das novas condições.</p>
+    <p>Fica eleito o foro da comarca de <b>Feira de Santana/BA</b> para dirimir quaisquer
+    controvérsias oriundas destes Termos, com renúncia a qualquer outro, por mais
+    privilegiado que seja.</p>
+    <p>Contato: <a class="text-link" href="mailto:contato@condoorganize.com">contato@condoorganize.com</a>
+    · <a class="text-link" href="https://condoorganize.com" target=_blank rel=noopener>condoorganize.com</a></p>
+    <p class="vazio">Atualizado em dezembro de 2026 · CondoOrganize · AgendBarber</p>
+    """)
 
 
 @app.get("/login")
@@ -2259,17 +2373,24 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
 
+    ultimo = e(st.get("ultimo_sync") or "")
     if not st["configurado"]:
         bloco_oauth = (
-            '<p class="aviso">Para o login com Google, configure no servidor '
+            '<p class="aviso">OAuth ainda não está no servidor. No .env: '
             '<b>GOOGLE_CLIENT_ID</b>, <b>GOOGLE_CLIENT_SECRET</b> e '
-            '<b>GOOGLE_REDIRECT_URI</b> (callback do painel).</p>'
+            '<b>GOOGLE_REDIRECT_URI</b>.</p>'
+            '<p class="vazio">No Google Cloud (plano gratuito): ative '
+            '<b>Google Calendar API</b>, crie OAuth “Aplicativo da Web” e coloque o '
+            'redirect exatamente igual ao do .env. Em testes, adicione seu e-mail como '
+            'usuário de teste na tela de consentimento.</p>'
         )
     elif st["conectado"]:
         bloco_oauth = f"""
         <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st['email'] else ''}.</p>
-        <p class="vazio">Horários do WhatsApp e do painel ficam no app e também vão para a
-        agenda principal dessa conta (criar, remarcar e cancelar).</p>
+        <p class="vazio">A agenda <b>deste painel</b> é a fonte da verdade. O Google só espelha
+        (criar, remarcar, cancelar). Escopos: eventos + e-mail — sem acesso total à conta.</p>
+        {"<p class=vazio>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
+        <p class="vazio">{e(st.get("cota") or "")}</p>
         <form method=post action=/integracoes/google/sincronizar style="display:inline;margin-right:8px">
           <button type=submit>Sincronizar próximos 60 dias</button>
         </form>
@@ -2280,8 +2401,18 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         """
     else:
         bloco_oauth = """
-        <p class="vazio">Faça login na sua conta Google. Cada marcação fica no app e também
-        aparece na sua agenda (criar, remarcar e cancelar automaticamente).</p>
+        <p class="vazio">Faça login na <b>sua</b> conta Google. Cada horário marcado no WhatsApp
+        ou no painel continua no app e também aparece na agenda primary dessa conta.</p>
+        <p class="vazio">Permissões pedidas: só eventos da agenda + ver o e-mail da conta
+        (gratuito, dentro da cota do Google Cloud).</p>
+        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b>:
+        o app OAuth está em <b>teste</b>. Para <b>qualquer</b> Gmail conectar, no
+        <a class="text-link" href="https://console.cloud.google.com/apis/credentials/consent"
+          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>
+        mude o status para <b>Em produção</b> (Publicar app). Enquanto estiver em teste,
+        só entram os e-mails de <b>Usuários de teste</b>.
+        Na 1ª vez pode aparecer “app não verificado” → Avançado → Ir para o app
+        (normal no plano gratuito até pedir verificação ao Google).</p>
         <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
           style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
           border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
@@ -2290,29 +2421,47 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     token = _token_calendario()
     if token:
         sid = tenancy.salao_id()
-        # URL pública do painel (domínio do Caddy); fallback relativo
         base = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
         url = f"{base}/calendario/{sid}/{quote(token)}.ics"
         bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
-        dica_ics = "Opcional: assinatura só-leitura (Apple/Outlook/Google por URL)."
+        dica_ics = (
+            "Só-leitura: cole no Google Agenda → Outros agendas → Por URL "
+            "(não precisa de login OAuth)."
+        )
     else:
         bloco_ics = (
             '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env para o feed ICS.</p>'
         )
         dica_ics = "Sem token o feed público não fica disponível."
+    base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
     return pagina("Agenda Google", f"""
     <section class="page-head">
       <span class="eyebrow">INTEGRAÇÕES</span>
       <h1>Google Agenda</h1>
-      <p>Conecte sua conta Google — o jeito certo de espelhar a barbearia na sua agenda.</p>
+      <p>O app guarda os horários. O Google (opcional) espelha na sua conta — de graça na cota.</p>
     </section>
     {msg}
     <div class="card">
-      <h2>Login com Google (recomendado)</h2>
+      <h2>Links para o Google Cloud (produção)</h2>
+      <p class="vazio">Na tela “Domínio do app”, cole:</p>
+      <ul>
+        <li>Página inicial: <code class="code">{e(base_pub)}</code></li>
+        <li>Privacidade: <code class="code">{e(base_pub)}/privacidade</code></li>
+        <li>Termos: <code class="code">{e(base_pub)}/termos</code></li>
+      </ul>
+      <p class="vazio">Domínio autorizado: <b>condoorganize.com</b>. Depois: Publicar app → Em produção.</p>
+    </div>
+    <div class="card">
+      <h2>Agenda neste app</h2>
+      <p class="vazio">Marque, remarque e cancele em <a class="text-link" href="/">Agenda</a>.
+      Isso já funciona sem Google. A conexão abaixo só copia para o celular/Google.</p>
+    </div>
+    <div class="card">
+      <h2>Login com Google (espelho)</h2>
       {bloco_oauth}
     </div>
     <div class="card">
-      <h2>Feed ICS (alternativa)</h2>
+      <h2>Feed ICS (alternativa sem OAuth)</h2>
       <p class="vazio">{dica_ics}</p>
       {bloco_ics}
       <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar arquivo .ics agora</a></p>
@@ -2334,8 +2483,16 @@ def google_conectar():
 def google_callback(request: Request, code: str | None = None, state: str | None = None,
                     error: str | None = None):
     if error:
+        if error == "access_denied":
+            msg = (
+                "Google bloqueou (app em fase de testes). No Cloud Console → "
+                "Tela de consentimento OAuth → Usuários de teste, adicione o "
+                "mesmo Gmail que você usa para conectar. Depois tente de novo."
+            )
+        else:
+            msg = f"Google recusou: {error}"
         return RedirectResponse(
-            "/integracoes?erro=" + quote(f"Google recusou: {error}"),
+            "/integracoes?erro=" + quote(msg),
             status_code=303,
         )
     # precisa estar logado como dono do salão do state
