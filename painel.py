@@ -86,9 +86,10 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .shell{max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px))}
 .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
-.brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;
-  border-radius:11px 11px 11px 4px;background:var(--navy);color:#fff;
-  font:700 26px/1 Georgia,serif;padding-bottom:3px;flex-shrink:0}
+.brand-mark{display:inline-grid;place-items:center;width:40px;height:40px;
+  border-radius:11px;background:#fff;border:1px solid var(--line);
+  overflow:hidden;flex-shrink:0;padding:2px}
+.brand-mark img{width:100%;height:100%;object-fit:contain;display:block}
 .brand-name{font:700 22px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.04em;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand-name span{color:var(--muted);font-weight:500;font-size:14px}
@@ -203,11 +204,9 @@ body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
 .auth-hero > *{position:relative;z-index:1}
 .auth-kicker{font-size:11px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;
   color:#9db0d0}
-.auth-brand{font-family:Georgia,"Iowan Old Style","Palatino Linotype",serif;
-  font-size:clamp(48px,9vw,92px);line-height:.92;letter-spacing:-.05em;font-weight:700;
-  max-width:11ch;margin:18px 0 16px}
-.auth-brand span{display:block;color:#9db0d0;font-size:.42em;letter-spacing:-.02em;
-  font-weight:500;margin-top:.35em;max-width:18ch}
+.auth-brand{margin:18px 0 16px;max-width:min(420px,100%)}
+.auth-logo{display:block;width:min(420px,100%);height:auto;
+  background:#fff;border-radius:18px;padding:12px 14px}
 .auth-tag{font-size:clamp(15px,2vw,18px);line-height:1.45;color:#c5d0e6;max-width:28ch}
 .auth-foot{font-size:13px;color:#8fa3c4;line-height:1.45;max-width:32ch}
 .auth-panel{background:#eef1f5;color:var(--ink);display:flex;align-items:center;
@@ -245,7 +244,8 @@ body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
 @media(max-width:860px){
   .auth-stage{grid-template-columns:1fr}
   .auth-hero{min-height:34vh;padding:24px 20px 28px;justify-content:flex-end}
-  .auth-brand{font-size:clamp(40px,12vw,64px);margin:10px 0 10px}
+  .auth-brand{margin:10px 0}
+  .auth-logo{width:min(280px,86vw);padding:10px 12px;border-radius:16px}
   .auth-foot{display:none}
   .auth-panel{padding:24px 18px calc(28px + env(safe-area-inset-bottom,0px))}
   .field-row{grid-template-columns:1fr}
@@ -484,7 +484,6 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     else:
         salao = "Painel do salão"
         chip = "·"
-    marca = (config.NOME_APP[:1] or "A").upper()
     body_cls = "login-body" if not logado else ""
     script = """
 <script>
@@ -559,7 +558,9 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <div class="shell">
   <header class="topline">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">{e(marca)}</span>
+      <span class="brand-mark" aria-hidden="true">
+        <img src="/static/logo-agendbarber.png" width="40" height="40" alt="">
+      </span>
       <div class="brand-name">{e(config.NOME_APP)} <span>· {e(salao)}</span></div>
     </div>
     <div class="owner-chip" aria-label="Conta">{e(chip)}</div>
@@ -589,8 +590,9 @@ def _auth_shell(*, kicker: str, titulo_form: str, lead: str, form_html: str,
   <div class="auth-hero">
     <div>
       <p class="auth-kicker">{e(kicker)}</p>
-      <h1 class="auth-brand">{e(config.NOME_APP)}
-        <span>painel do salão</span>
+      <h1 class="auth-brand">
+        <img class="auth-logo" src="/static/logo-agendbarber.png"
+          width="720" height="720" alt="{e(config.NOME_APP)}">
       </h1>
       <p class="auth-tag">{e(tag)}</p>
     </div>
