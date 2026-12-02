@@ -716,6 +716,22 @@ def test_avaliacao_pos_atendimento(monkeypatch):
     assert "demorou muito" in bot.responder("dono", "#avaliacoes")[0]
 
 
+def test_pos_avaliacao_respeita_sem_bot(monkeypatch):
+    from barbearia import autonomia
+
+    autonomia.salvar_pos({"estilo": "fixo", "modo": "automatico"})
+    agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
+    db.adicionar_sem_bot(TEL, "particular")
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
+    assert Atendente(FakeIA([])).mensagens_programadas() == []
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT pedido_avaliacao FROM agendamentos WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        ).fetchone()
+    assert row and row["pedido_avaliacao"] == 1  # marca p/ não insistir, mas não envia
+
+
 def test_cliente_que_pede_para_parar_nao_recebe_mais(monkeypatch):
     agenda.agendar(TEL, "Ana", "2026-11-20", "15:00", "Corte", "Rafael")
     ferramentas.executar("preferencia_mensagens", {"aceita": False}, TEL)
@@ -1137,9 +1153,14 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and "ok=desconectado" in r.headers["location"]
     assert chamado["n"] == 1
 
-    ics = c.get("/calendario/1/tokensecreto123.ics")
+    tok1 = painel._token_calendario_salao(1)
+    assert tok1 and len(tok1) == 32
+    ics = c.get(f"/calendario/1/{tok1}.ics")
     assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
     assert c.get("/calendario/1/errado.ics").status_code == 404
+    # token do salão 1 não abre salão 2 (mesmo segredo no .env)
+    assert c.get(f"/calendario/2/{tok1}.ics").status_code == 404
+    assert painel._token_calendario_salao(2) != tok1
     r = _post(c, "/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
                follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]

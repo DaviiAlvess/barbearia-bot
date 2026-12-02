@@ -1358,7 +1358,7 @@ def salvar_clube_plano(
 def listar_clube_membros(*, so_ativos: bool = True) -> list[dict[str, Any]]:
     q = """SELECT m.*, p.nome AS plano_nome
            FROM clube_membros m
-           JOIN clube_planos p ON p.id = m.plano_id
+           JOIN clube_planos p ON p.id = m.plano_id AND p.salao_id = m.salao_id
            WHERE m.salao_id = ?"""
     if so_ativos:
         q += " AND m.ativo = 1"
@@ -1372,7 +1372,7 @@ def membro_clube_por_telefone(telefone: str) -> dict[str, Any] | None:
         row = con.execute(
             """SELECT m.*, p.nome AS plano_nome
                FROM clube_membros m
-               JOIN clube_planos p ON p.id = m.plano_id
+               JOIN clube_planos p ON p.id = m.plano_id AND p.salao_id = m.salao_id
                WHERE m.salao_id = ? AND m.telefone = ? AND m.ativo = 1
                LIMIT 1""",
             (_sid(), telefone),

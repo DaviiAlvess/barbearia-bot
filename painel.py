@@ -1772,11 +1772,16 @@ def desbloquear(
             raise HTTPException(403, "Você só remove a própria folga.")
         barbeiro = fixo
     bid = int(bloqueio_id) if bloqueio_id.strip().isdigit() else None
-    agenda.desbloquear(
+    n = agenda.desbloquear(
         data or None, barbeiro or None,
         hora_inicio=hora_inicio or None, hora_fim=hora_fim or None,
         bloqueio_id=bid,
     )
+    if not n:
+        return RedirectResponse(
+            "/bloqueios?erro=" + quote("Não achei esse bloqueio."),
+            status_code=303,
+        )
     return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio tirado."), status_code=303)
 
 
@@ -3260,9 +3265,22 @@ def apagar_despesa(id: int = Form(...)):
 
 
 # ---------- Google Agenda / ICS ----------
-def _token_calendario() -> str | None:
+def _segredo_calendario() -> str | None:
     token = (os.getenv("CALENDARIO_TOKEN") or "").strip()
     return token or None
+
+
+def _token_calendario_salao(salao_id: int) -> str | None:
+    """Token por salão (HMAC do id com CALENDARIO_TOKEN) — evita IDOR no feed ICS."""
+    segredo = _segredo_calendario()
+    if not segredo:
+        return None
+    dig = hmac.new(
+        segredo.encode("utf-8"),
+        f"salao:{int(salao_id)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return dig[:32]
 
 
 def _ics_escape(txt: str) -> str:
@@ -3392,14 +3410,14 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     ultimo = e(st.get("ultimo_sync") or "")
     base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
 
-    token = _token_calendario()
+    sid = tenancy.salao_id()
+    token = _token_calendario_salao(int(sid)) if sid else None
     if token:
-        sid = tenancy.salao_id()
         url = f"{base_pub}/calendario/{sid}/{quote(token)}.ics"
         bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
         dica_ics = (
-            "Só-leitura: cole no Google Agenda → Outros agendas → Por URL "
-            "(não precisa de login OAuth)."
+            "Só-leitura e só deste salão: cole no Google Agenda → Outros agendas → Por URL "
+            "(não precisa de login OAuth). O link muda se trocar CALENDARIO_TOKEN no .env."
         )
     else:
         bloco_ics = (
@@ -3644,8 +3662,8 @@ def baixar_ics():
 
 @app.get("/calendario/{salao_id}/{token}.ics")
 def feed_ics(salao_id: int, token: str):
-    esperado = _token_calendario()
-    if not esperado or not secrets.compare_digest(token, esperado):
+    esperado = _token_calendario_salao(salao_id)
+    if not esperado or not secrets.compare_digest((token or "").strip(), esperado):
         raise HTTPException(404, "Calendário não encontrado")
     salao = contas.obter_salao(salao_id)
     if not salao or not salao.get("ativo"):

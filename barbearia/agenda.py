@@ -953,7 +953,7 @@ def avaliacoes_pendentes():
         for r in rows:
             con.execute("UPDATE agendamentos SET pedido_avaliacao = 1 WHERE salao_id = ? AND id = ?",
                         (sid, r["id"]))
-            if db.aceita_mensagens(r["telefone"]):
+            if db.aceita_mensagens(r["telefone"]) and not db.eh_sem_bot(r["telefone"]):
                 item = {
                     "id": r["id"], "telefone": r["telefone"], "nome": r["nome_cliente"],
                     "barbeiro": r["barbeiro"], "servico": r["servico"],
