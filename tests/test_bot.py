@@ -1809,6 +1809,69 @@ def test_instance_evolution_nao_pode_colidir():
         contas._assert_instance_livre(contas.instance_evolution(1), sid2)
 
 
+def test_webhook_sem_instance_nao_cai_no_salao_1_com_multi():
+    """P0 tenancy: com 2+ salões, payload sem instance não processa no salão 1."""
+    import bot_whatsapp
+    from barbearia import contas
+
+    sid2 = contas.criar_salao("centro-wh", "Centro WH", "Rua Z", "5575990003333")
+    assert sid2 != 1
+    assert len(contas.listar_saloes(apenas_ativos=True)) >= 2
+
+    visto = []
+
+    class _Pool:
+        def submit(self, fn, *a, **k):
+            visto.append(a)
+
+    bot_whatsapp._pool = _Pool()
+    bot_whatsapp._vistos.clear()
+
+    payload = {
+        "event": "messages.upsert",
+        # sem instance / instanceName
+        "data": {
+            "key": {
+                "remoteJid": f"{TEL}@s.whatsapp.net",
+                "fromMe": False,
+                "id": "SEM-INST-1",
+            },
+            "message": {"conversation": "oi sem instance"},
+            "messageType": "conversation",
+        },
+    }
+    bot_whatsapp.tratar_mensagem(payload)
+    assert visto == []
+    assert bot_whatsapp._instance_do_webhook(payload) is None
+
+    # com instance do salão 2, roteia certo
+    payload["instance"] = contas.instance_evolution(sid2)
+    payload["data"]["key"]["id"] = "COM-INST-2"
+    bot_whatsapp.tratar_mensagem(payload)
+    assert len(visto) == 1 and visto[0][2] == sid2
+
+
+def test_webhook_legado_um_salao_aceita_fallback_instance(monkeypatch):
+    """Instalação antiga (1 salão): sem instance no payload ainda usa EVOLUTION_INSTANCE."""
+    import bot_whatsapp
+    from barbearia import contas, evolution as evo
+
+    monkeypatch.setattr(evo, "INSTANCE", "barbearia")
+    assert [s["id"] for s in contas.listar_saloes(apenas_ativos=True)] == [1]
+    assert bot_whatsapp._instance_do_webhook({"event": "messages.upsert"}) == "barbearia"
+
+
+def test_assert_instance_livre_bloqueia_salao_inativo():
+    from barbearia import contas
+
+    sid2 = contas.criar_salao("velha-inst", "Velha", "Rua W", "5575990004444")
+    nome = contas.instance_evolution(sid2)
+    contas.desativar_salao(sid2)
+    sid3 = contas.criar_salao("nova-inst", "Nova", "Rua V", "5575990005555")
+    with pytest.raises(ValueError, match="inativo"):
+        contas._assert_instance_livre(nome, sid3)
+
+
 def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
     """estado=connecting: enfileira na hora; garantir_conexao não chama connect."""
     from barbearia import operacao
