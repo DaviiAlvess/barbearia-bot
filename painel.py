@@ -2302,7 +2302,7 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_choice("pos_modo", "off", pos.get("modo") or "automatico",
                    "Pós off", "Não pede avaliação.")}
           {_choice("pos_modo", "manual", pos.get("modo") or "automatico",
-                   "Pós manual", "Você dispara na Agenda.")}
+                   "Pós pausado", "Não manda sozinho (fica só o texto pronto).")}
           {_choice("pos_modo", "automatico", pos.get("modo") or "automatico",
                    "Pós automático", "Pede nota / Google sozinho.")}
         </div>

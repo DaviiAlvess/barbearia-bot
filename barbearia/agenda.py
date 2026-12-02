@@ -572,6 +572,10 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                 try:
                     from barbearia import autonomia
                     status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+                    # Após N faltas, força pendente mesmo com confirmação automática
+                    lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
+                    if lim > 0 and db.faltas_cliente(telefone) >= lim:
+                        status = "pendente"
                 except Exception:  # noqa: BLE001
                     status = "confirmado"
                 cur = con.execute(

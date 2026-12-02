@@ -99,6 +99,20 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     autonomia.salvar_ia({"confirmacao": "automatica"})
 
 
+def test_faltas_exigem_aprovacao_mesmo_com_confirmacao_automatica():
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+    autonomia.salvar_falta({"exigir_confirmacao_apos": 2})
+    db.salvar_cliente(TEL, nome="Guilherme")
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clientes SET faltas = 2 WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        )
+    r = agenda.agendar(TEL, "Guilherme", SABADO, "16:30", "Corte", "Rafael")
+    assert r["status"] == "pendente" and r["aguarda_aprovacao"] is True
+    autonomia.salvar_falta({"exigir_confirmacao_apos": 2})
+
+
 def test_trocar_horarios_entre_clientes():
     from datetime import datetime, timedelta
 

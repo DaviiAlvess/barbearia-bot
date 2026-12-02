@@ -520,10 +520,37 @@ def montar_aviso(
     if db.endereco():
         fatos.append(f"- endereço: {db.endereco()}")
     guia = fixo or "(sem texto-guia)"
+    form = str(cfg_ia.get("formalidade") or "leve").strip().lower()
+    if form == "respeitoso":
+        form_txt = "linguagem cuidada, sem gíria"
+    elif form == "equilibrado":
+        form_txt = "educado e claro, sem excesso de informalidade"
+    else:
+        form_txt = "leve e próxima, como papo de barbearia"
+    tam = str(cfg_ia.get("tamanho_resposta") or "curta").strip().lower()
+    if tam == "completa":
+        tam_txt = "até ~4 frases curtas"
+    elif tam == "media":
+        tam_txt = "1–3 frases"
+    else:
+        tam_txt = "1–2 frases (bem curto)"
+    emoji_txt = (
+        "pode 1 emoji no máximo, só se couber natural"
+        if cfg_ia.get("usar_emoji") else "não use emoji"
+    )
+    nome_ass = str(cfg_ia.get("nome_assistente") or "").strip()
+    nome_linha = (
+        f"Se precisar se apresentar, use o nome \"{nome_ass}\".\n"
+        if nome_ass else ""
+    )
     instrucoes = (
         "Você escreve UMA mensagem curta de WhatsApp de barbearia, em português do Brasil.\n"
         "Soará como pessoa real: natural, direta, sem enrolação, sem soar robô.\n"
         f"Tom do salão: {cfg_ia.get('tom') or 'simpático e firme'}.\n"
+        f"Formalidade: {form_txt}.\n"
+        f"Tamanho: {tam_txt}.\n"
+        f"Emoji: {emoji_txt}.\n"
+        f"{nome_linha}"
         f"Conhecimento: {(cfg_ia.get('conhecimento') or '')[:500] or '(nenhum)'}\n"
         f"Extras: {(cfg_ia.get('instrucoes_extras') or '')[:400] or '(nenhum)'}\n"
         f"Tarefa: {tarefa}\n"
@@ -531,8 +558,8 @@ def montar_aviso(
         + "\n".join(fatos)
         + "\n"
         f"Texto-guia do dono (pode parafrasear se estilo IA): {guia}\n"
-        "Regras: 1 a 3 frases; sem aspas envolvendo tudo; sem hashtag; "
-        "sem 'como IA'; sem markdown; pode 1 emoji no máximo."
+        "Regras: sem aspas envolvendo tudo; sem hashtag; "
+        "sem 'como IA'; sem markdown."
     )
     ia_cli = cliente_ia if cliente_ia is not None else _cliente_gemini()
     gerado = _texto_de_ia(ia_cli, instrucoes)
