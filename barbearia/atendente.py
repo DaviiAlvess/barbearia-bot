@@ -532,12 +532,30 @@ class Atendente:
     # ------------------------------------------------------------------
     def mensagens_programadas(self) -> list[tuple[str, str]]:
         """Lembretes, avaliações, retenção, clube e retomada: [(telefone, texto)]."""
+        return [(m["telefone"], m["texto"]) for m in self._programadas_detalhadas()]
+
+    def _programadas_detalhadas(self) -> list[dict]:
+        """Itens com meta para reabrir claim se o envio falhar."""
         # De noite: ainda retoma marcação no meio / cliente sem resposta (não deixa no vácuo).
         if em_horario_de_silencio():
-            return self._followups_esquecidos(somente_urgente=True, incluir_marcacao_aberta=True)
-        saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
+            return [
+                {"telefone": t, "texto": x, "tipo": "followup"}
+                for t, x in self._followups_esquecidos(
+                    somente_urgente=True, incluir_marcacao_aberta=True,
+                )
+            ]
+        saida: list[dict] = []
+        for lem in agenda.lembretes_pendentes():
+            saida.append({
+                "telefone": lem["telefone"],
+                "texto": self._texto_lembrete(lem),
+                "tipo": "lembrete",
+                "id": lem.get("id"),
+                "lembrete_tipo": lem.get("tipo"),
+            })
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
+            txt = ""
             try:
                 from barbearia import autonomia
                 cfg_pos = autonomia.pos()
@@ -551,26 +569,35 @@ class Atendente:
                     barbeiro=a.get("barbeiro") or "",
                     servico=a.get("servico") or "",
                 )
-                if txt.strip():
-                    saida.append((a["telefone"], txt.strip()))
-                    continue
             except Exception:  # noqa: BLE001
-                pass
-            saud = f", {nome}" if nome else ""
-            extra = f"\n{a['link_google']}" if a.get("link_google") else ""
-            saida.append((a["telefone"], (
-                f"Oi{saud}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
-                f"atendimento do {a['barbeiro']}?{extra}"
-            )))
+                txt = ""
+            if not (txt or "").strip():
+                saud = f", {nome}" if nome else ""
+                extra = f"\n{a['link_google']}" if a.get("link_google") else ""
+                txt = (
+                    f"Oi{saud}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
+                    f"atendimento do {a['barbeiro']}?{extra}"
+                )
+            saida.append({
+                "telefone": a["telefone"],
+                "texto": txt.strip(),
+                "tipo": "avaliacao",
+                "id": a.get("id"),
+            })
         try:
             from barbearia import autonomia
-            saida.extend(autonomia.convites_retencao_pendentes(cliente_ia=self.ia))
+            for tel, txt in autonomia.convites_retencao_pendentes(cliente_ia=self.ia):
+                saida.append({"telefone": tel, "texto": txt, "tipo": "retencao"})
             for tel, txt, mid in autonomia.cobrancas_clube_pendentes(cliente_ia=self.ia):
-                saida.append((tel, txt))
+                # claim no fetch (igual lembrete) evita cobrança duplicada no próximo ciclo
                 autonomia.marcar_cobranca_enviada(mid)
+                saida.append({
+                    "telefone": tel, "texto": txt, "tipo": "clube", "id": mid,
+                })
         except Exception:  # noqa: BLE001
             log.exception("Falha ao montar retenção/clube programados")
-        saida.extend(self._followups_esquecidos())
+        for t, x in self._followups_esquecidos():
+            saida.append({"telefone": t, "texto": x, "tipo": "followup"})
         return saida
 
     def _followups_esquecidos(
@@ -654,10 +681,33 @@ class Atendente:
 
     def enviar_programadas(self) -> int:
         """Manda lembretes, avaliações e follow-ups. Chame com frequência (ex.: a cada 1 min)."""
-        mensagens = self.mensagens_programadas()
-        for telefone, texto in mensagens:
-            self.enviar(telefone, texto)
-        return len(mensagens)
+        enviados = 0
+        for item in self._programadas_detalhadas():
+            telefone, texto = item["telefone"], item["texto"]
+            try:
+                resultado = None
+                if self._enviar_canal:
+                    resultado = self._enviar_canal(telefone, texto)
+                    if resultado is False:
+                        # ficou na outbox — ainda conta como aceito; não reabre
+                        enviados += 1
+                        continue
+                    if not _eh_dono(telefone):
+                        db.guardar_aviso(telefone, texto)
+                enviados += 1
+            except Exception:  # noqa: BLE001
+                log.exception("Falha ao enviar programada (%s) para %s", item.get("tipo"), telefone)
+                self._reabrir_programada(item)
+        return enviados
+
+    def _reabrir_programada(self, item: dict) -> None:
+        try:
+            if item.get("tipo") == "lembrete" and item.get("id"):
+                agenda.reabrir_lembrete(int(item["id"]), item.get("lembrete_tipo"))
+            elif item.get("tipo") == "avaliacao" and item.get("id"):
+                agenda.reabrir_avaliacao(int(item["id"]))
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao reabrir programada %s", item)
 
     def _texto_lembrete(self, lembrete: dict) -> str:
         nome = (lembrete["nome"] or "").split(" ")[0]

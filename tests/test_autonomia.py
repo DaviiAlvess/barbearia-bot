@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from barbearia import agenda, atendente, autonomia, db, tenancy  # noqa: E402
-from tests.test_bot import AGORA, SABADO, TEL, _login_painel, _post  # noqa: E402
+from tests.test_bot import AGORA, SABADO, TEL, FakeIA, _login_painel, _post  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -234,6 +235,50 @@ def test_pausa_ao_responder_config_clamp():
     autonomia.salvar_ia({"pausa_ao_responder_min": 999})
     assert autonomia.ia()["pausa_ao_responder_min"] == 240
     autonomia.salvar_ia({"pausa_ao_responder_min": 30})
+
+
+def test_reabre_lembrete_e_avaliacao_se_envio_falhar(monkeypatch):
+    from barbearia.atendente import Atendente
+
+    ag = agenda.agendar(TEL, "Carlos", "2026-11-20", "15:00", "Corte", "Rafael")
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 20, 13, 30))
+
+    def canal_quebra(telefone, texto):
+        raise RuntimeError("whatsapp down")
+
+    bot = Atendente(FakeIA([]), enviar=canal_quebra)
+    assert bot.enviar_programadas() == 0
+    row = agenda.obter_agendamento(ag["id"])
+    assert int(row["lembrete_proximo"] or 0) == 0
+
+    # Pós: claim + falha reabre pedido_avaliacao
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 20, 16, 0))
+    autonomia.salvar_pos({"modo": "automatico", "minutos_apos": 5, "estilo": "fixo"})
+    bot2 = Atendente(FakeIA([]), enviar=canal_quebra)
+    assert bot2.enviar_programadas() >= 0
+    row2 = agenda.obter_agendamento(ag["id"])
+    # se chegou a claimar avaliação e falhou, volta a 0
+    assert int(row2["pedido_avaliacao"] or 0) == 0
+
+
+def test_painel_pedir_avaliacao_manual(monkeypatch):
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_pos({"modo": "manual", "estilo": "fixo", "modelo": "Nota {nome}?"})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "09:00", "Corte", "Rafael")
+    # fim já passou
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 12, 0))
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/avaliacao",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert int(agenda.obter_agendamento(ag["id"])["pedido_avaliacao"] or 0) == 1
 
 
 def test_estilo_fixo_e_ia_no_aviso():

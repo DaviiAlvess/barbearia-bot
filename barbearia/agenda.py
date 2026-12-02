@@ -835,12 +835,72 @@ def marcar_lembrete_enviado(agendamento_id: int) -> None:
         )
 
 
+def reabrir_lembrete(agendamento_id: int, tipo: str | None = None) -> None:
+    """Se o envio falhar após o claim, devolve a chance de reenviar."""
+    with db.conexao() as con:
+        if tipo == "vespera":
+            con.execute(
+                """UPDATE agendamentos SET lembrete_vespera = 0
+                   WHERE salao_id = ? AND id = ? AND lembrete_proximo = 0""",
+                (_sid(), agendamento_id),
+            )
+        else:
+            # "proximo" também marca vespera=1 no claim
+            con.execute(
+                """UPDATE agendamentos
+                   SET lembrete_proximo = 0, lembrete_vespera = 0
+                   WHERE salao_id = ? AND id = ?""",
+                (_sid(), agendamento_id),
+            )
+
+
+def reabrir_avaliacao(agendamento_id: int) -> None:
+    with db.conexao() as con:
+        con.execute(
+            """UPDATE agendamentos SET pedido_avaliacao = 0
+               WHERE salao_id = ? AND id = ?""",
+            (_sid(), agendamento_id),
+        )
+
+
+def marcar_pedido_avaliacao(agendamento_id: int) -> None:
+    with db.conexao() as con:
+        con.execute(
+            """UPDATE agendamentos SET pedido_avaliacao = 1
+               WHERE salao_id = ? AND id = ?""",
+            (_sid(), agendamento_id),
+        )
+
+
+def obter_para_avaliacao(agendamento_id: int) -> dict | None:
+    """Agendamento elegível a pedir avaliação (manual ou automático)."""
+    with db.conexao() as con:
+        row = con.execute(
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND status = 'confirmado'""",
+            (_sid(), agendamento_id),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        from barbearia import autonomia
+        item["link_google"] = (autonomia.pos().get("link_google") or "").strip()
+        item["modelo_pos"] = autonomia.pos().get("modelo") or ""
+        item["estilo_pos"] = autonomia.pos().get("estilo") or "ia"
+    except Exception:  # noqa: BLE001
+        item["link_google"] = ""
+        item["modelo_pos"] = ""
+        item["estilo_pos"] = "ia"
+    return item
+
+
 # ---------- visão do dono ----------
 def agenda_do_dia(d: date):
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, inicio, fim, barbeiro, servico, nome_cliente, telefone, preco,
-                      status, observacoes
+                      status, observacoes, pedido_avaliacao
                FROM agendamentos
                WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
                  AND inicio LIKE ?

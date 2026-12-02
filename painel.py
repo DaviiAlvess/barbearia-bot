@@ -1129,6 +1129,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     # barbeiro vê a agenda toda do salão, mas marca/age no próprio nome
     nome_fix = (user.get("barbeiro_nome") or "").strip()
     total = sum(i["preco"] or 0 for i in itens if i.get("status") == "confirmado")
+    pos_modo = (autonomia.pos().get("modo") or "automatico")
+    agora_agenda = agenda.agora()
     # Lista em cartões (mobile-first) + ações manuais de autonomia.
     def _card_ag(i: dict) -> str:
         tel = i.get("telefone") or ""
@@ -1161,12 +1163,31 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
                     f'<input type=hidden name=data value={d.isoformat()}>'
                     f'<button type=submit>Aprovar</button></form>'
                 )
+            avaliar = ""
+            try:
+                fim = datetime.strptime(str(i.get("fim") or ""), "%Y-%m-%d %H:%M")
+            except ValueError:
+                fim = None
+            if (
+                i.get("status") == "confirmado"
+                and not int(i.get("pedido_avaliacao") or 0)
+                and fim
+                and fim <= agora_agenda
+                and pos_modo != "off"
+            ):
+                avaliar = (
+                    f'<form method=post action=/agenda/avaliacao style="display:inline">'
+                    f'<input type=hidden name=id value={i["id"]}>'
+                    f'<input type=hidden name=data value={d.isoformat()}>'
+                    f'<button type=submit>Pedir avaliação</button></form>'
+                )
             acoes = (
                 f'{aprovar}'
                 f'<form method=post action=/agenda/lembrete style="display:inline">'
                 f'<input type=hidden name=id value={i["id"]}>'
                 f'<input type=hidden name=data value={d.isoformat()}>'
                 f'<button type=submit>Lembrete</button></form>'
+                f'{avaliar}'
                 f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
                 f'<input type=hidden name=id value={i["id"]}>'
                 f'<input type=hidden name=data value={d.isoformat()}>'
@@ -1383,6 +1404,63 @@ def agenda_confirmar(
     except agenda.ErroAgenda as exc:
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/avaliacao")
+def agenda_avaliacao_manual(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
+    if (autonomia.pos().get("modo") or "automatico") == "off":
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Pós-atendimento está desligado nas Automações."),
+            status_code=303,
+        )
+    ag = agenda.obter_para_avaliacao(id)
+    if not ag:
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."),
+            status_code=303,
+        )
+    if int(ag.get("pedido_avaliacao") or 0):
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Avaliação já foi pedida neste horário."),
+            status_code=303,
+        )
+    try:
+        fim = datetime.strptime(str(ag.get("fim") or ""), "%Y-%m-%d %H:%M")
+    except ValueError:
+        fim = None
+    if not fim or fim > agenda.agora():
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Só dá para pedir avaliação depois do horário."),
+            status_code=303,
+        )
+    if db.eh_sem_bot(ag.get("telefone") or "") or not db.aceita_mensagens(ag.get("telefone") or ""):
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Cliente não recebe mensagens do bot."),
+            status_code=303,
+        )
+    nome = (ag.get("nome_cliente") or "").split(" ")[0] or "cliente"
+    txt = autonomia.montar_aviso(
+        estilo=ag.get("estilo_pos") or autonomia.pos().get("estilo") or "ia",
+        modelo=ag.get("modelo_pos") or "",
+        tarefa="Pedir avaliação do atendimento (nota 1 a 5) e, se houver, link do Google.",
+        nome=nome,
+        link_google=ag.get("link_google") or "",
+        barbeiro=ag.get("barbeiro") or "",
+        servico=ag.get("servico") or "",
+    )
+    if not (txt or "").strip():
+        extra = f"\n{ag['link_google']}" if ag.get("link_google") else ""
+        txt = (
+            f"Oi, {nome}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
+            f"atendimento do {ag.get('barbeiro')}?{extra}"
+        )
+    _enviar_whats_cliente(ag["telefone"], txt.strip())
+    agenda.marcar_pedido_avaliacao(id)
+    return RedirectResponse(f"/?data={quote(data)}&ok=" + quote("Avaliação pedida."), status_code=303)
 
 
 @app.post("/agenda/lembrete")
@@ -2302,7 +2380,7 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_choice("pos_modo", "off", pos.get("modo") or "automatico",
                    "Pós off", "Não pede avaliação.")}
           {_choice("pos_modo", "manual", pos.get("modo") or "automatico",
-                   "Pós pausado", "Não manda sozinho (fica só o texto pronto).")}
+                   "Pós manual", "Você dispara com “Pedir avaliação” na Agenda.")}
           {_choice("pos_modo", "automatico", pos.get("modo") or "automatico",
                    "Pós automático", "Pede nota / Google sozinho.")}
         </div>
