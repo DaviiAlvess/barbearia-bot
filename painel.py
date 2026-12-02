@@ -60,12 +60,18 @@ async def _http_exception_html(request: Request, exc: HTTPException):
     if "application/json" in accept and "text/html" not in accept:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     if exc.status_code == 403:
+        user = _usuario_req.get()
         corpo = (
             '<div class=card><p class=erro>Sem permissão para esta ação.</p>'
             f'<p class=vazio>{e(str(exc.detail or ""))}</p>'
             '<p><a class=text-link href=/>Voltar à Agenda</a></p></div>'
         )
-        resp = pagina("Sem permissão", corpo, logado=True)
+        # Sem contexto de salão (ex.: dono em /admin) a nav não pode chamar clube().
+        resp = pagina(
+            "Sem permissão", corpo,
+            logado=bool(user),
+            admin=(user or {}).get("papel") == "admin",
+        )
         resp.status_code = 403
         return resp
     if exc.status_code == 404:
@@ -476,17 +482,34 @@ class IrParaAdmin(Exception):
 
 
 def _segredo() -> bytes:
-    senhas = f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
-    return hashlib.sha256(f"barbearia-painel|{senhas}".encode()).digest()
+    # Preferir segredo dedicado: PAINEL_SENHA no HMAC deixava forjar cookie com o .env.
+    dedicado = (os.getenv("PAINEL_SECRET") or "").strip()
+    if dedicado:
+        material = dedicado
+    else:
+        material = f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
+    return hashlib.sha256(f"barbearia-painel|{material}".encode()).digest()
 
 
 def _assinar(dados: str) -> str:
     return hmac.new(_segredo(), dados.encode(), hashlib.sha256).hexdigest()
 
 
+def _fp_senha(senha_hash: str | None) -> str:
+    """Curto fingerprint do hash — troca de senha invalida o cookie."""
+    bruto = (senha_hash or "").strip()
+    if not bruto:
+        return ""
+    return hashlib.sha256(bruto.encode()).hexdigest()[:16]
+
+
 def _token_sessao(user: dict[str, Any]) -> str:
     sid = user.get("salao_id")
-    dados = f"{user['username']}|{user['papel']}|{'' if sid is None else int(sid)}|{int(time.time())}"
+    fp = _fp_senha(user.get("senha_hash") or contas.senha_hash_de(user["username"]))
+    dados = (
+        f"{user['username']}|{user['papel']}|{'' if sid is None else int(sid)}"
+        f"|{int(time.time())}|{fp}"
+    )
     return f"{dados}.{_assinar(dados)}"
 
 
@@ -497,10 +520,10 @@ def _usuario_da_sessao(token: str | None) -> dict[str, Any] | None:
     dados, sig = token.rsplit(".", 1)
     if not secrets.compare_digest(sig, _assinar(dados)):
         return None
-    partes = dados.rsplit("|", 3)
-    if len(partes) != 4:
+    partes = dados.rsplit("|", 4)
+    if len(partes) != 5:
         return None
-    username, papel, sid_txt, ts = partes
+    username, papel, sid_txt, ts, fp = partes
     try:
         if int(time.time()) - int(ts) >= SESSAO_DIAS * 86400:
             return None
@@ -509,6 +532,8 @@ def _usuario_da_sessao(token: str | None) -> dict[str, Any] | None:
         return None
     atual = contas.obter_usuario(username)
     if not atual or not atual["ativo"] or atual["papel"] != papel or atual["salao_id"] != sid:
+        return None
+    if not secrets.compare_digest(fp, _fp_senha(contas.senha_hash_de(username))):
         return None
     return {"username": username, "papel": papel, "salao_id": sid}
 
@@ -642,6 +667,7 @@ async def _guardar_caminho(request: Request, call_next):
                     logado=False,
                 )
                 resp.status_code = 403
+                _gravar_csrf_cookie(resp, request, csrf)
                 return resp
             # Lê o body uma vez e devolve o mesmo bytes ao FastAPI (Form(...) quebra
             # se o middleware só chama request.form() sem repor o receive).
@@ -666,6 +692,7 @@ async def _guardar_caminho(request: Request, call_next):
                     logado=False,
                 )
                 resp.status_code = 403
+                _gravar_csrf_cookie(resp, request, csrf)
                 return resp
 
             async def receive():
@@ -777,7 +804,10 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
-                if autonomia.clube().get("ativo") else []
+                if (
+                    tenancy.salao_id(obrigatorio=False) is not None
+                    and autonomia.clube().get("ativo")
+                ) else []
             ),
             '<span class="nav-grupo">Conta</span>',
             _link_nav("/salao", "Perfil", caminho),
@@ -1711,6 +1741,7 @@ def agenda_trocar(
     avisar: str = Form("0"),
     user: dict[str, Any] = Depends(autenticar),
 ):
+    _exigir_dono(user)
     _agendamento_permitido(user, id_a)
     _agendamento_permitido(user, id_b)
     try:
@@ -3725,17 +3756,22 @@ def _montar_ics(eventos: list[dict], nome_cal: str) -> str:
     return "\r\n".join(linhas) + "\r\n"
 
 
-def _eventos_agenda(dias: int = 60) -> list[dict]:
+def _eventos_agenda(dias: int = 60, barbeiro: str | None = None) -> list[dict]:
     inicio = agenda.agora().date()
     fim = inicio + timedelta(days=dias)
-    with db.conexao() as con:
-        rows = con.execute(
-            """SELECT id, barbeiro, servico, nome_cliente, telefone, inicio, fim
+    sql = """SELECT id, barbeiro, servico, nome_cliente, telefone, inicio, fim
                FROM agendamentos
-               WHERE salao_id = ? AND status = 'confirmado' AND inicio >= ? AND inicio < ?
-               ORDER BY inicio""",
-            (tenancy.salao_id(), inicio.isoformat() + " 00:00", fim.isoformat() + " 23:59"),
-        ).fetchall()
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio >= ? AND inicio < ?"""
+    args: list[Any] = [
+        tenancy.salao_id(), inicio.isoformat() + " 00:00", fim.isoformat() + " 23:59",
+    ]
+    nome = (barbeiro or "").strip()
+    if nome:
+        sql += " AND barbeiro = ?"
+        args.append(nome)
+    sql += " ORDER BY inicio"
+    with db.conexao() as con:
+        rows = con.execute(sql, args).fetchall()
     eventos = []
     for r in rows:
         ini = datetime.strptime(r["inicio"], "%Y-%m-%d %H:%M")
@@ -4057,9 +4093,14 @@ def google_sincronizar():
     )
 
 
-@app.get("/calendario/baixar.ics", dependencies=[Depends(autenticar)])
-def baixar_ics():
-    ics = _montar_ics(_eventos_agenda(), f"{db.nome_salao()} — agenda")
+@app.get("/calendario/baixar.ics")
+def baixar_ics(user: dict[str, Any] = Depends(autenticar)):
+    # Barbeiro só baixa a própria agenda (sem telefone/cliente dos colegas).
+    fixo = _barbeiro_fixo(user)
+    nome_cal = f"{db.nome_salao()} — agenda"
+    if fixo:
+        nome_cal = f"{db.nome_salao()} — {fixo}"
+    ics = _montar_ics(_eventos_agenda(barbeiro=fixo), nome_cal)
     return PlainTextResponse(
         ics,
         media_type="text/calendar; charset=utf-8",

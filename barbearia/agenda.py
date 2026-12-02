@@ -599,7 +599,8 @@ def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
     }
 
 
-def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
+def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
+            exceto_ids: set[int] | None = None):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
@@ -612,6 +613,7 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
     preco, minutos = servicos()[servico]
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
+    ignorar = {int(x) for x in (exceto_ids or set())}
 
     # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
     # ao abrir segunda conexão dentro da transação (autonomia/faltas/reservas).
@@ -631,7 +633,9 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
         for b in candidatos:
             if b not in barbeiros_do_dia(d):
                 continue
-            ocup = _ocupados(con, b, d)
+            ocup = (
+                _ocupados_exceto(con, b, d, ignorar) if ignorar else _ocupados(con, b, d)
+            )
             if _cabe(inicio, fim, d, ocup, b):
                 cur = con.execute(
                     """INSERT INTO agendamentos
@@ -742,8 +746,12 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
         ).fetchone()
     if not row:
         raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
-    novo = agendar(telefone, row["nome_cliente"], nova_data, nova_hora, row["servico"],
-                   barbeiro or row["barbeiro"])
+    # Ignora o próprio horário ao checar conflito (senão remarcar no mesmo slot falha).
+    novo = agendar(
+        telefone, row["nome_cliente"], nova_data, nova_hora, row["servico"],
+        barbeiro or row["barbeiro"],
+        exceto_ids={int(agendamento_id)},
+    )
     cancelar(telefone, agendamento_id)
     return {"ok": True, "antigo": row["inicio"], "antigo_barbeiro": row["barbeiro"], "novo": novo}
 

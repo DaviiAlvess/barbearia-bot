@@ -1893,3 +1893,100 @@ def test_reabre_programada_clube(monkeypatch):
     with db.conexao() as con:
         row2 = dict(con.execute("SELECT ultima_cobranca_em FROM clube_membros WHERE id=?", (mid,)).fetchone())
     assert row2["ultima_cobranca_em"] in (None, "")
+
+
+def test_dono_admin_403_html_sem_salao(monkeypatch):
+    """Dono em /admin recebe 403 HTML (não 500 por nav/clube sem salão)."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app, raise_server_exceptions=True)
+    _login_painel(c)
+    r = c.get("/admin")
+    assert r.status_code == 403
+    assert "Sem permissão" in r.text
+
+
+def test_trocar_horarios_so_dono(monkeypatch):
+    """Barbeiro não troca horários via POST mesmo conhecendo os IDs."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    _post(dono, "/profissionais/acesso", data={
+        "barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12",
+    })
+    a = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    b = agenda.agendar("5575999000111", "Bia", SABADO, "11:00", "Corte", "Rafael")
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    assert _post(barb, "/login", data={
+        "username": "rafael", "senha": "rafa12", "next": "/",
+    }, follow_redirects=False).status_code == 303
+    barb.get("/")
+    r = _post(barb, "/agenda/trocar", data={
+        "id_a": str(a["id"]), "id_b": str(b["id"]), "data": SABADO,
+    }, follow_redirects=False)
+    assert r.status_code == 403
+    assert agenda.obter_agendamento(a["id"])["inicio"].endswith("10:00")
+    assert agenda.obter_agendamento(b["id"])["inicio"].endswith("11:00")
+    assert contas.autenticar("rafael", "rafa12")
+
+
+def test_ics_barbeiro_so_propria_agenda(monkeypatch):
+    """Barbeiro baixa .ics só com os próprios clientes."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    _post(dono, "/profissionais/acesso", data={
+        "barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12",
+    })
+    agenda.agendar(TEL, "ClienteRafa", SABADO, "10:00", "Corte", "Rafael")
+    agenda.agendar("5575999000222", "ClienteDiego", SABADO, "10:00", "Corte", "Diego")
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    _post(barb, "/login", data={"username": "rafael", "senha": "rafa12", "next": "/"},
+          follow_redirects=False)
+    ics = barb.get("/calendario/baixar.ics")
+    assert ics.status_code == 200
+    assert "ClienteRafa" in ics.text
+    assert "ClienteDiego" not in ics.text
+    assert "Diego" not in ics.text
+
+
+def test_sessao_cai_ao_trocar_senha(monkeypatch):
+    """Cookie antigo deixa de valer depois que a senha muda no banco."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    assert c.get("/").status_code == 200
+    contas.alterar_senha("dono", "nova88")
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code in (303, 401) or "/login" in (r.headers.get("location") or "")
+    if r.status_code == 200:
+        assert "Entrar" in r.text or "senha" in r.text.lower()
+
+
+def test_remarcar_mesmo_horario_nao_conflita_consigo():
+    """Remarcar para o próprio slot (ou sobreposição do próprio id) não falha."""
+    marcado = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    # mesmo horário / mesma duração — sem except_ids isso bloqueava
+    r = agenda.remarcar(TEL, marcado["id"], SABADO, "10:00", "Rafael")
+    assert r["ok"] is True
+    novo = agenda.obter_agendamento(r["novo"]["id"])
+    assert novo["inicio"].endswith("10:00")

@@ -91,6 +91,7 @@ def autenticar(username: str, senha: str) -> dict[str, Any] | None:
         "papel": row["papel"],
         "salao_id": row["salao_id"],
         "barbeiro_nome": row["barbeiro_nome"],
+        "senha_hash": row["senha_hash"],
     }
 
 
@@ -391,6 +392,16 @@ def obter_usuario(username: str) -> dict[str, Any] | None:
             ((username or "").strip().lower(),),
         ).fetchone()
     return dict(row) if row else None
+
+
+def senha_hash_de(username: str) -> str | None:
+    """Hash armazenado — só para invalidar sessão após troca de senha."""
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT senha_hash FROM usuarios WHERE lower(username) = ?",
+            ((username or "").strip().lower(),),
+        ).fetchone()
+    return row["senha_hash"] if row else None
 
 
 def acesso_barbeiro(salao_id: int, barbeiro_nome: str) -> dict[str, Any] | None:
