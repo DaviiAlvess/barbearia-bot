@@ -88,19 +88,35 @@ def _lembrar(mid: str) -> bool:
     return False
 
 
+def _enviar_salao(salao_id: int, instance: str):
+    def enviar(numero: str, texto: str) -> bool:
+        return operacao.enviar_ou_enfileirar(
+            numero, texto, instance=instance, salao_id=salao_id,
+        )
+
+    return enviar
+
+
 def _atendente(salao_id: int, instance: str) -> Atendente:
     key = contas.gemini_api_key(salao_id)
     if not key:
         raise ErroIA(
             f"Salão {salao_id} sem chave Gemini. Cadastre em Salão / Admin.",
         )
+    return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
 
-    def enviar(numero: str, texto: str) -> bool:
-        return operacao.enviar_ou_enfileirar(
-            numero, texto, instance=instance, salao_id=salao_id,
-        )
 
-    return Atendente(Gemini(api_key=key), enviar=enviar)
+def _atendente_programadas(salao_id: int, instance: str) -> Atendente:
+    """Lembretes/retenção/clube não precisam de Gemini — só de WhatsApp."""
+    key = contas.gemini_api_key(salao_id)
+    if key:
+        return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
+
+    class _SemIA:
+        def responder(self, *_a, **_k):
+            raise ErroIA(f"Salão {salao_id} sem chave Gemini.")
+
+    return Atendente(_SemIA(), enviar=_enviar_salao(salao_id, instance))
 
 
 def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
@@ -171,13 +187,10 @@ def loop_programadas() -> None:
         try:
             for salao in contas.listar_saloes(apenas_ativos=True):
                 sid = int(salao["id"])
-                key = contas.gemini_api_key(sid)
-                if not key:
-                    continue
                 instance = contas.instance_evolution(sid)
                 token = tenancy.definir_salao(sid)
                 try:
-                    n = _atendente(sid, instance).enviar_programadas()
+                    n = _atendente_programadas(sid, instance).enviar_programadas()
                     if n:
                         log.info("Programadas salão %s: %s mensagem(ns)", sid, n)
                 except Exception:  # noqa: BLE001
@@ -259,6 +272,19 @@ def tratar_mensagem(payload: dict) -> None:
         token = tenancy.definir_salao(salao_id)
         try:
             if from_me:
+                # Dono respondeu no chat do cliente → pausa a IA nesse número
+                if numero and not _eh_dono(numero):
+                    try:
+                        from barbearia import autonomia
+                        mins = int(autonomia.ia().get("pausa_ao_responder_min") or 0)
+                    except Exception:  # noqa: BLE001
+                        mins = 0
+                    if mins > 0:
+                        db.pausar_bot(numero, time.time() + mins * 60)
+                        log.info(
+                            "fromMe: pausa IA %s min em %s (salão %s)",
+                            mins, numero, salao_id,
+                        )
                 destino = telefone_dono() or numero
                 if not destino:
                     log.warning("fromMe ignorado: TELEFONE_DONO cadastrado vazio (salão %s)", salao_id)
@@ -312,12 +338,10 @@ async def lifespan(_app: FastAPI):
             except Exception:  # noqa: BLE001
                 log.exception("Boot operação salão %s", salao.get("id"))
             sid = int(salao["id"])
-            if not contas.gemini_api_key(sid):
-                continue
             instance = contas.instance_evolution(sid)
             token = tenancy.definir_salao(sid)
             try:
-                n = _atendente(sid, instance).enviar_programadas()
+                n = _atendente_programadas(sid, instance).enviar_programadas()
                 if n:
                     log.info("Boot: %s retomada(s) no salão %s", n, sid)
             except Exception:  # noqa: BLE001

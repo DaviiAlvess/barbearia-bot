@@ -77,3 +77,45 @@ def test_painel_configuracoes_e_clube(monkeypatch):
         assert r.status_code == 200 and "Clube" in r.text
     finally:
         autonomia.salvar_clube({"ativo": False})
+
+
+def test_retencao_automatica_monta_convite():
+    autonomia.salvar_retencao({"modo": "automatico", "dias_sem_corte": 20, "modelo": "Oi {nome} volta"})
+    db.salvar_cliente(TEL, nome="Guilherme")
+    with db.conexao() as con:
+        con.execute(
+            """INSERT INTO agendamentos
+               (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim, status)
+               VALUES (1, ?, 'Guilherme', 'Rafael', 'Corte', 35,
+                       '2026-10-01 10:00', '2026-10-01 10:40', 'confirmado')""",
+            (TEL,),
+        )
+    msgs = autonomia.convites_retencao_pendentes()
+    assert len(msgs) == 1 and msgs[0][0] == TEL and "Guilherme" in msgs[0][1]
+    assert autonomia.convites_retencao_pendentes() == []  # mesmo dia não repete
+    autonomia.salvar_retencao({"modo": "manual"})
+
+
+def test_pausa_ao_responder_config_clamp():
+    autonomia.salvar_ia({"pausa_ao_responder_min": 999})
+    assert autonomia.ia()["pausa_ao_responder_min"] == 240
+    autonomia.salvar_ia({"pausa_ao_responder_min": 30})
+
+
+def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
+    from barbearia import contas
+
+    autonomia.salvar_ia({"conhecimento": "SO_PRINCIPAL"})
+    autonomia.salvar_clube({"ativo": True})
+    sid2 = contas.criar_salao("loja-audit", "Loja Audit", "Rua X", "5575990001111")
+    tenancy.definir_salao(sid2)
+    try:
+        assert autonomia.ia().get("conhecimento", "") == ""
+        assert autonomia.clube().get("ativo") is False
+        assert autonomia.lembrete().get("modo") == "automatico"
+        assert autonomia.ia().get("modo") == "automatico"
+        assert db.listar_servicos()  # defaults do config
+        assert db.listar_barbeiros()
+    finally:
+        tenancy.definir_salao(1)
+        autonomia.salvar_clube({"ativo": False})

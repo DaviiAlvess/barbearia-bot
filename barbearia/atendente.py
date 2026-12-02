@@ -531,7 +531,7 @@ class Atendente:
 
     # ------------------------------------------------------------------
     def mensagens_programadas(self) -> list[tuple[str, str]]:
-        """Lembretes, avaliações e retomada de conversas esquecidas: [(telefone, texto)]."""
+        """Lembretes, avaliações, retenção, clube e retomada: [(telefone, texto)]."""
         # De noite: ainda retoma marcação no meio / cliente sem resposta (não deixa no vácuo).
         if em_horario_de_silencio():
             return self._followups_esquecidos(somente_urgente=True, incluir_marcacao_aberta=True)
@@ -559,6 +559,14 @@ class Atendente:
                 f"Oi{saud}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
                 f"atendimento do {a['barbeiro']}?{extra}"
             )))
+        try:
+            from barbearia import autonomia
+            saida.extend(autonomia.convites_retencao_pendentes())
+            for tel, txt, mid in autonomia.cobrancas_clube_pendentes():
+                saida.append((tel, txt))
+                autonomia.marcar_cobranca_enviada(mid)
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao montar retenção/clube programados")
         saida.extend(self._followups_esquecidos())
         return saida
 
