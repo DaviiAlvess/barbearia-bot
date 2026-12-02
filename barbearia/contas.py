@@ -250,65 +250,6 @@ def criar_dono(username: str, senha: str, salao_id: int) -> None:
         )
 
 
-def slug_de_nome(nome: str) -> str:
-    """Gera slug a partir do nome do salão (letras/números/hífen)."""
-    import unicodedata
-    base = unicodedata.normalize("NFKD", (nome or "").strip().lower())
-    base = "".join(c for c in base if not unicodedata.combining(c))
-    base = re.sub(r"[^a-z0-9]+", "-", base).strip("-")
-    base = re.sub(r"-{2,}", "-", base)[:40] or "salao"
-    if not _SLUG_OK.match(base):
-        base = "salao"
-    return base
-
-
-def _slug_unico(base: str) -> str:
-    candidato = base
-    n = 2
-    with db.conexao() as con:
-        while con.execute("SELECT 1 FROM saloes WHERE slug = ?", (candidato,)).fetchone():
-            sufixo = f"-{n}"
-            candidato = (base[: max(1, 40 - len(sufixo))] + sufixo)
-            n += 1
-            if n > 99:
-                raise ValueError("Não foi possível criar um identificador único para o salão.")
-    return candidato
-
-
-def cadastrar_publico(
-    *,
-    nome_salao: str,
-    username: str,
-    senha: str,
-    telefone: str = "",
-    endereco: str = "",
-) -> dict[str, Any]:
-    """Cadastro self-service: cria salão + dono. Devolve dados para login."""
-    nome_salao = (nome_salao or "").strip()
-    if len(nome_salao) < 2:
-        raise ValueError("Informe o nome do salão.")
-    if len(senha) < 6:
-        raise ValueError("Senha com pelo menos 6 caracteres.")
-    username = (username or "").strip().lower()
-    if not _USER_OK.match(username):
-        raise ValueError("Usuário: 3–40 caracteres (letras, números, . _ -).")
-    if username in {"admin", "dono"}:
-        raise ValueError("Esse usuário é reservado. Escolha outro.")
-    with db.conexao() as con:
-        if con.execute("SELECT 1 FROM usuarios WHERE username = ?", (username,)).fetchone():
-            raise ValueError("Esse usuário já existe. Escolha outro ou entre na conta.")
-    slug = _slug_unico(slug_de_nome(nome_salao))
-    sid = criar_salao(slug, nome_salao, endereco=endereco, telefone_dono=telefone)
-    try:
-        criar_dono(username, senha, sid)
-    except Exception:
-        # se o dono falhar, desativa o salão órfão
-        with db.conexao() as con:
-            con.execute("UPDATE saloes SET ativo = 0 WHERE id = ?", (sid,))
-        raise
-    return {"salao_id": sid, "slug": slug, "username": username, "nome_salao": nome_salao}
-
-
 def alterar_senha(username: str, nova_senha: str) -> None:
     usuario = obter_usuario(username)
     if not usuario:

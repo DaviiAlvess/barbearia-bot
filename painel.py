@@ -15,7 +15,6 @@ import os
 import secrets
 import sqlite3
 import time
-from collections import defaultdict, deque
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -609,12 +608,8 @@ def _auth_shell(*, kicker: str, titulo_form: str, lead: str, form_html: str,
 </section>"""
 
 
-def _corpo_login(next: str, erro: str = "", username: str = "", ok: str = "") -> str:
-    alerta = ""
-    if erro:
-        alerta = f'<div class="auth-alert erro" role="alert">{e(erro)}</div>'
-    elif ok:
-        alerta = f'<div class="auth-alert ok" role="status">{e(ok)}</div>'
+def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
+    alerta = f'<div class="auth-alert erro" role="alert">{e(erro)}</div>' if erro else ""
     form = f"""
 {alerta}
 <form class="stack-form" method=post action=/login novalidate>
@@ -638,10 +633,8 @@ def _corpo_login(next: str, erro: str = "", username: str = "", ok: str = "") ->
   </div>
 </form>"""
     switch = """
-<p class="auth-switch">Ainda não tem salão?
-  <a href="/cadastro">Criar conta</a>
-</p>
-<p class="hint">Salão principal: usuário <b>dono</b>. Administração: <b>admin</b>.</p>"""
+<p class="hint">Salão principal: usuário <b>dono</b>. Administração: <b>admin</b>.
+Novos salões e donos são criados pelo admin.</p>"""
     return _auth_shell(
         kicker="Acesso",
         titulo_form="Entrar",
@@ -650,92 +643,6 @@ def _corpo_login(next: str, erro: str = "", username: str = "", ok: str = "") ->
         switch_html=switch,
         tag="De volta ao ritmo do salão — um login e você está na agenda.",
     )
-
-
-def _corpo_cadastro(
-    *,
-    erro: str = "",
-    nome_salao: str = "",
-    username: str = "",
-    telefone: str = "",
-    endereco: str = "",
-) -> str:
-    alerta = f'<div class="auth-alert erro" role="alert">{e(erro)}</div>' if erro else ""
-    form = f"""
-{alerta}
-<form class="stack-form" method=post action=/cadastro novalidate>
-  <div class="field">
-    <label for=nome_salao>Nome do salão</label>
-    <input id=nome_salao name=nome_salao value="{e(nome_salao)}" required maxlength=80
-      placeholder="Barbearia do Centro" autocomplete=organization autofocus>
-  </div>
-  <div class="field-row">
-    <div class="field">
-      <label for=username>Seu usuário</label>
-      <input id=username name=username value="{e(username)}" required maxlength=40 minlength=3
-        placeholder="joao.silva" autocomplete=username autocapitalize=none spellcheck=false>
-    </div>
-    <div class="field">
-      <label for=telefone>WhatsApp (opcional)</label>
-      <input id=telefone name=telefone value="{e(telefone)}" maxlength=20
-        placeholder="75999990000" autocomplete=tel inputmode=tel>
-    </div>
-  </div>
-  <div class="field">
-    <label for=endereco>Endereço (opcional)</label>
-    <input id=endereco name=endereco value="{e(endereco)}" maxlength=160
-      placeholder="Rua, número — bairro" autocomplete=street-address>
-  </div>
-  <div class="field-row">
-    <div class="field">
-      <label for=senha>Senha</label>
-      <div class="pass-wrap">
-        <input id=senha type=password name=senha required minlength=6
-          autocomplete=new-password placeholder="mín. 6">
-        <button type=button class="pass-toggle" data-pass-toggle="senha"
-          aria-pressed="false">Mostrar</button>
-      </div>
-    </div>
-    <div class="field">
-      <label for=senha2>Confirmar senha</label>
-      <div class="pass-wrap">
-        <input id=senha2 type=password name=senha2 required minlength=6
-          autocomplete=new-password placeholder="repita">
-        <button type=button class="pass-toggle" data-pass-toggle="senha2"
-          aria-pressed="false">Mostrar</button>
-      </div>
-    </div>
-  </div>
-  <div class="auth-actions">
-    <button class="largo primary" type=submit>Criar meu salão</button>
-  </div>
-</form>"""
-    switch = """
-<p class="auth-switch">Já tem conta?
-  <a href="/login">Entrar</a>
-</p>
-<p class="hint">Você vira dono do salão na hora. Depois conecta WhatsApp e Gemini no Perfil.</p>"""
-    return _auth_shell(
-        kicker="Cadastro",
-        titulo_form="Abrir salão",
-        lead="Crie o painel do seu salão em um minuto. Sem cartão, sem enrolação.",
-        form_html=form,
-        switch_html=switch,
-        tag="Comece pelo nome da casa. O resto — agenda e WhatsApp — você liga depois.",
-    )
-
-
-_cadastros_recentes: defaultdict[str, deque] = defaultdict(deque)
-
-
-def _cadastro_excedeu(ip: str, agora: float) -> bool:
-    fila = _cadastros_recentes[ip or "local"]
-    while fila and agora - fila[0] > 3600:
-        fila.popleft()
-    if len(fila) >= 5:
-        return True
-    fila.append(agora)
-    return False
 
 
 def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
@@ -755,13 +662,10 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
 
 
 @app.get("/login")
-def login_form(next: str = "/", ok: str | None = None, username: str = ""):
-    msg_ok = ""
-    if ok == "cadastro":
-        msg_ok = "Salão criado. Entre com o usuário que você escolheu."
+def login_form(next: str = "/", username: str = ""):
     return pagina(
         "Entrar",
-        _corpo_login(next, ok=msg_ok, username=(username or "").strip()),
+        _corpo_login(next, username=(username or "").strip()),
         logado=False,
     )
 
@@ -788,63 +692,10 @@ def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
 
 
 @app.get("/cadastro")
-def cadastro_form():
-    return pagina("Cadastro", _corpo_cadastro(), logado=False)
-
-
 @app.post("/cadastro")
-def cadastro_post(
-    request: Request,
-    nome_salao: str = Form(""),
-    username: str = Form(""),
-    senha: str = Form(""),
-    senha2: str = Form(""),
-    telefone: str = Form(""),
-    endereco: str = Form(""),
-):
-    dados = {
-        "nome_salao": (nome_salao or "").strip(),
-        "username": (username or "").strip().lower(),
-        "telefone": (telefone or "").strip(),
-        "endereco": (endereco or "").strip(),
-    }
-    ip = (request.client.host if request.client else "") or "local"
-    if _cadastro_excedeu(ip, time.time()):
-        return pagina(
-            "Cadastro",
-            _corpo_cadastro(erro="Muitas tentativas. Espere um pouco e tente de novo.", **dados),
-            logado=False,
-        )
-    if senha != senha2:
-        return pagina(
-            "Cadastro",
-            _corpo_cadastro(erro="As senhas não são iguais.", **dados),
-            logado=False,
-        )
-    try:
-        contas.cadastrar_publico(
-            nome_salao=dados["nome_salao"],
-            username=dados["username"],
-            senha=senha,
-            telefone=dados["telefone"],
-            endereco=dados["endereco"],
-        )
-    except ValueError as exc:
-        return pagina(
-            "Cadastro",
-            _corpo_cadastro(erro=str(exc), **dados),
-            logado=False,
-        )
-    except sqlite3.IntegrityError:
-        return pagina(
-            "Cadastro",
-            _corpo_cadastro(erro="Não deu para criar. Tente outro usuário ou nome.", **dados),
-            logado=False,
-        )
-    return RedirectResponse(
-        f"/login?ok=cadastro&username={quote(dados['username'])}",
-        status_code=303,
-    )
+def cadastro_desativado():
+    """Cadastro público desligado — só o admin cria salão/dono."""
+    return RedirectResponse("/login", status_code=303)
 
 
 @app.get("/sair")
