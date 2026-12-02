@@ -345,6 +345,10 @@ tr.estoque-baixo td{background:#f8e8e8}
 .gcal-frame-wrap{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
   background:var(--white);margin:0 0 14px;min-height:420px}
 .gcal-frame{display:block;width:100%;height:min(70vh,560px);border:0;background:#fff}
+.gcal-mobile-hint{display:none;margin:0 0 14px;padding:14px 16px;border:1px solid var(--line);
+  border-radius:var(--radius);background:var(--white)}
+.gcal-mobile-hint p{margin:0 0 10px;font-size:14px;line-height:1.45;color:var(--ink)}
+.gcal-mobile-hint .vazio{margin:0}
 .gcal-lista{list-style:none;margin:0;padding:0}
 .gcal-lista li{padding:12px 0;border-bottom:1px solid var(--line)}
 .gcal-lista li:last-child{border-bottom:0}
@@ -376,6 +380,9 @@ details.setup-google[open] summary{margin-bottom:10px}
 @media(max-width:760px){
   .metrics{grid-template-columns:1fr}
   .period-label{flex-wrap:wrap;text-align:center}
+  /* Safari/iOS bloqueia cookie do Google no iframe — some o quadro e manda abrir no app. */
+  .gcal-frame-wrap{display:none}
+  .gcal-mobile-hint{display:block}
 }
 @media(max-width:560px){
   .shell{padding-left:12px;padding-right:12px}
@@ -383,6 +390,7 @@ details.setup-google[open] summary{margin-bottom:10px}
   .toolbar form{flex:1 1 100%}
   .nav-bottom{gap:4px;padding-left:8px;padding-right:8px}
   .nav-bottom a{font-size:12px;padding:10px 4px}
+  .gcal-desktop-note{display:none}
 }
 /* Auth (login) */
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
@@ -3987,14 +3995,25 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         embed = gcal.url_embed_calendario(st.get("email") or "")
         eventos = gcal.listar_eventos(14)
         if embed:
+            abrir = e(gcal.url_abrir_google())
             bloco_frame = f"""
+            <div class="gcal-mobile-hint">
+              <p><b>No celular o Google não mostra a agenda embutida</b> (bloqueia cookies
+              de terceiros no Safari/Chrome). A sincronização do app continua normal.</p>
+              <p class="vazio">Use <b>Abrir no Google Agenda</b> ou a lista de eventos abaixo.</p>
+              <div class="gcal-acoes">
+                <a class="text-link" href="{abrir}" target=_blank rel=noopener
+                  style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
+                  border-radius:12px;font-weight:650;text-decoration:none">Abrir no Google Agenda</a>
+              </div>
+            </div>
             <div class="gcal-frame-wrap">
               <iframe class="gcal-frame" title="Google Agenda"
                 src="{e(embed)}" loading="lazy"
                 referrerpolicy="no-referrer-when-downgrade"></iframe>
             </div>
-            <p class="vazio">Se o quadro ficar vazio no celular, abra no Google (precisa estar
-            logado no mesmo Gmail) ou use a lista abaixo.</p>
+            <p class="vazio gcal-desktop-note">No computador, se o quadro pedir login do Google,
+            entre no mesmo Gmail nesta aba ou use Abrir no Google Agenda.</p>
             """
         else:
             bloco_frame = '<p class="aviso">Sem e-mail da conta para montar o calendário embutido.</p>'
