@@ -644,6 +644,9 @@ def test_painel(monkeypatch):
     assert 'class="auth-stage"' in login_html and 'class="auth-brand"' in login_html
     assert 'src="/static/logo-agendbarber.png"' in login_html
     assert c.get("/static/logo-agendbarber.png").status_code == 200
+    assert c.get("/static/favicon.ico").status_code == 200
+    assert c.get("/static/capa-agendbarber.png").status_code == 200
+    assert c.get("/static/icons/icon-512-maskable.png").status_code == 200
     assert 'href="/cadastro"' not in login_html
     assert "admin cria" in login_html.lower() or "criados pelo admin" in login_html.lower()
     assert c.get("/cadastro", follow_redirects=False).status_code == 303

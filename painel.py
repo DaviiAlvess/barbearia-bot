@@ -541,12 +541,22 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{meta}
 <meta name="theme-color" content="#0b1f4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="{e(config.NOME_APP)}">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="application-name" content="{e(config.NOME_APP)}">
+<meta name="msapplication-TileColor" content="#0b1f4a">
+<meta name="msapplication-TileImage" content="/static/icons/icon-192-maskable.png">
+<meta property="og:title" content="{e(config.NOME_APP)}">
+<meta property="og:description" content="Painel do salão: agenda, estoque e WhatsApp">
+<meta property="og:image" content="/static/capa-agendbarber.png">
+<meta property="og:type" content="website">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
 <style>{ESTILO}</style></head>"""
     if not logado:
