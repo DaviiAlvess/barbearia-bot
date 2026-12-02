@@ -280,6 +280,19 @@ def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tup
         idade = int(agora - float(cached["ts"]))
         return str(cached["b64"]), idade
 
+    # Bot e painel são containers separados: se a sessão já está connecting,
+    # connect() de novo invalida o QR. Sem forcar, só reusa cache ou devolve vazio
+    # (o botão "Gerar QR novo" chama reiniciar_qr / forcar=True).
+    if not forcar:
+        try:
+            st = (estado_conexao(nome) or "").lower()
+        except Exception:  # noqa: BLE001
+            st = "unknown"
+        if st == "connecting":
+            if cached and cached.get("b64"):
+                return str(cached["b64"]), int(agora - float(cached["ts"]))
+            return "", None
+
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if not b64:

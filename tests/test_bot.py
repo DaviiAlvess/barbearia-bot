@@ -1728,6 +1728,7 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
         return {"base64": f"data:image/png;base64,QUSE{chamados['n']}"}
 
     monkeypatch.setattr(evo, "conectar", _fake_conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "close")
     b1, idade1 = evo.obter_qr_base64("salao-teste")
     b2, idade2 = evo.obter_qr_base64("salao-teste")
     assert chamados["n"] == 1
@@ -1735,6 +1736,27 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
 
     b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
+
+
+def test_qr_painel_nao_conecta_em_connecting(monkeypatch):
+    """Painel com cache vazio em connecting não chama connect (evita thrash vs bot)."""
+    from barbearia import evolution as evo
+
+    evo._qr_cache.clear()
+    chamados = {"n": 0}
+
+    def _fake_conectar(instance=None):
+        chamados["n"] += 1
+        return {"base64": "x"}
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "conectar", _fake_conectar)
+    b64, idade = evo.obter_qr_base64("salao-teste")
+    assert b64 == "" and idade is None and chamados["n"] == 0
+    st = evo.status_para_painel("salao-teste")
+    assert st.get("estado") == "connecting" and st.get("temQr") is False and chamados["n"] == 0
+    b2, _ = evo.obter_qr_base64("salao-teste", forcar=True)
+    assert chamados["n"] == 1 and b2 == "x"
 
 
 def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
