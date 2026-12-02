@@ -1059,7 +1059,19 @@ def test_painel(monkeypatch):
     assert "calendar/embed" in integ3.text
     assert "Corte · Rafael" in integ3.text
     assert "Abrir no Google Agenda" in integ3.text
+    assert "Desconectar Google Agenda" in integ3.text
+    assert "action=/integracoes/google/desconectar" in integ3.text.replace('"', "")
     assert "Conectar Google Agenda" not in integ3.text
+
+    chamado = {"n": 0}
+
+    def _fake_desconectar():
+        chamado["n"] += 1
+
+    monkeypatch.setattr(gcal, "desconectar", _fake_desconectar)
+    r = c.post("/integracoes/google/desconectar", follow_redirects=False)
+    assert r.status_code == 303 and "ok=desconectado" in r.headers["location"]
+    assert chamado["n"] == 1
 
     ics = c.get("/calendario/1/tokensecreto123.ics")
     assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
