@@ -145,7 +145,8 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .install-tip button{margin-top:8px}
 .card,.panel{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
   padding:18px;margin-bottom:14px;max-width:100%;min-width:0}
-.card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:14px;color:var(--ink)}
+.card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:10px;color:var(--ink)}
+.card > .vazio{margin:0 0 12px}
 .page-head{margin-bottom:16px}
 .page-head .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
   color:var(--muted);margin-bottom:8px}
@@ -192,12 +193,6 @@ td small{color:var(--muted)}
 .agenda-dia form{margin:0}
 .agenda-dia button.perigo{min-height:40px;padding:8px 14px}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
-@media(max-width:560px){
-  .shell{padding-left:12px;padding-right:12px}
-  .card,.panel{padding:14px 12px}
-  .toolbar form{flex:1 1 100%}
-  .form-row > *{flex:1 1 100%}
-}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
 tr.estoque-baixo td{background:#f8e8e8}
@@ -221,12 +216,26 @@ details.setup-google[open] summary{margin-bottom:10px}
 .passos{line-height:1.65;padding-left:1.2rem;color:var(--ink)}
 .text-link{color:var(--navy-mid);font-weight:650;font-size:13px}
 .text-link:hover{text-decoration:underline}
-.form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
-.form-row > *{flex:1 1 140px;margin:0}
-.form-row button{flex:0 0 auto;margin-bottom:12px}
-.stack-form{display:grid;gap:12px}
-.stack-form label{display:grid;gap:6px}
+/* Campos lado a lado só em tela larga; no celular empilha (senão Data/Hora tortos). */
+.form-row{display:grid;grid-template-columns:1fr;gap:12px;align-items:start;min-width:0}
+.form-row > *{min-width:0;margin:0;display:grid;gap:6px}
+.form-row label{margin:0}
+.form-row input,.form-row select,.form-row textarea{width:100%;margin:0;min-width:0}
+.form-row button{width:100%;margin:0}
+.stack-form{display:grid;gap:14px;min-width:0}
+.stack-form > .vazio,.stack-form > .ok,.stack-form > .erro,.stack-form > .aviso{margin:0}
 .alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
+@media(min-width:640px){
+  .form-row{grid-template-columns:1fr 1fr}
+  .form-row button{width:auto;justify-self:start}
+}
+@media(max-width:560px){
+  .shell{padding-left:12px;padding-right:12px}
+  .card,.panel{padding:14px 12px}
+  .toolbar form{flex:1 1 100%}
+  .nav-bottom{gap:4px;padding-left:8px;padding-right:8px}
+  .nav-bottom a{font-size:12px;padding:10px 4px}
+}
 /* Auth (login) */
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
