@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
+import config
 from barbearia import db
 
 
@@ -94,6 +96,68 @@ def _achar_hora(texto: str) -> str | None:
     return None
 
 
+def _curto(texto: str) -> str:
+    return re.sub(r"[!.?,]", "", (texto or "").strip().lower()).strip()
+
+
+def _eh_fork_preco_marcar(ultima: str | None) -> bool:
+    if not ultima:
+        return False
+    u = _sem_acento(ultima)
+    return bool(re.search(
+        r"(tabela|pre[cç]os?).{0,50}(marcar|agenda)|(marcar|agenda).{0,50}(tabela|pre[cç]os?)",
+        u,
+    ))
+
+
+def _eh_fork_dois_horarios(ultima: str | None) -> bool:
+    if not ultima:
+        return False
+    return bool(re.search(
+        r"\b\d{1,2}:\d{2}\b.+\b(ou|e)\b.+\b\d{1,2}:\d{2}\b",
+        ultima,
+        re.I,
+    ))
+
+
+def _eh_oferta_vazia(ultima: str | None) -> bool:
+    if not ultima:
+        return False
+    return bool(re.search(r"\b(algum desses|alguma dessas|qual desses)\b", _sem_acento(ultima)))
+
+
+def _eh_pedido_confirmacao(ultima: str | None) -> bool:
+    if not ultima:
+        return False
+    u = _sem_acento(ultima)
+    return bool(re.search(
+        r"\b(posso (confirmar|marcar|fechar)|marco|fecho|confirma|pode confirmar|"
+        r"fechamos|fechou entao|quero confirmar)\b",
+        u,
+    )) or ("?" in ultima and re.search(r"\b(confirmar|marcar|fechar)\b", u))
+
+
+def _lado_fork_preco_marcar(texto_n: str) -> str | None:
+    """preco | marcar | ambiguo | None se não for resposta de fork."""
+    if texto_n in {"preco", "precos", "tabela", "valores", "servicos"} or re.search(
+        r"\b(pre[cç]os?|tabela|valores|ver (a |os )?(tabela|pre[cç]os?|servi[cç]os)|"
+        r"manda (a |os )?(tabela|pre[cç]os?))\b",
+        texto_n,
+    ):
+        return "preco"
+    if re.search(
+        r"\b(marcar|agendar|ja quero|já quero|ja sei|já sei|pode marcar|"
+        r"quero marcar|partiu marcar|vamos marcar|direto)\b",
+        texto_n,
+    ) or texto_n in {"marcar", "agendar", "ja", "já"}:
+        return "marcar"
+    if _curto(texto_n) in {
+        "sim", "s", "ss", "ok", "blz", "beleza", "pode", "pode ser", "isso", "uhum", "fechou",
+    }:
+        return "ambiguo"
+    return None
+
+
 def _intencao(texto_n: str) -> str:
     if re.search(r"\b(cancela|desmarca|desmarcar)\b", texto_n):
         return "cancelar"
@@ -104,16 +168,18 @@ def _intencao(texto_n: str) -> str:
         return "consultar"
     if re.search(
         r"\b(pre[cç]os?|tabela|valores|quanto (fica|custa|e|é)|manda (a |os )?(tabela|pre[cç]os?|servi[cç]os)|"
-        r"ver (a |os )?(tabela|pre[cç]os?|servi[cç]os))\b",
+        r"ver (a |os )?(tabela|pre[cç]os?|servi[cç]os)|quais servi[cç]os)\b",
         texto_n,
     ) or texto_n in {"preco", "precos", "tabela", "valores", "servicos"}:
         return "preco"
     if re.search(r"\b(endere[cç]o|onde fica|como chega|localiza[cç][aã]o)\b", texto_n):
         return "endereco"
-    if re.search(r"\b(abre|funcionamento|que horas (abre|fecha)|abre domingo)\b", texto_n):
+    if re.search(r"\b(abre|funcionamento|que horas (abre|fecha)|abre domingo|horario de funcionamento)\b", texto_n):
         return "funcionamento"
     if re.search(r"\b(fidelidade|brinde|cart[aã]o)\b", texto_n):
         return "fidelidade"
+    if re.search(r"\b(pagamento|aceita (pix|cartao|cartão|dinheiro)|formas de pagamento)\b", texto_n):
+        return "pagamento"
     if re.search(r"\b(humano|atendente|pessoa|algu[eé]m da equipe|reclam)\b", texto_n):
         return "humano"
     if re.search(
@@ -129,6 +195,20 @@ def _intencao(texto_n: str) -> str:
     return "geral"
 
 
+def _texto_funcionamento() -> str:
+    dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+    linhas = []
+    for i, nome in enumerate(dias):
+        slot = config.HORARIO_FUNCIONAMENTO.get(i)
+        if not slot:
+            linhas.append(f"- {nome}: fechado")
+        else:
+            linhas.append(f"- {nome}: {slot[0]} às {slot[1]}")
+    almoco = getattr(config, "ALMOCO", None)
+    extra = f"\nAlmoço: {almoco[0]}–{almoco[1]}." if almoco else ""
+    return "Funcionamento:\n" + "\n".join(linhas) + extra
+
+
 def dica_turno(
     texto: str,
     hist: list[dict] | None = None,
@@ -136,9 +216,21 @@ def dica_turno(
     pendentes: list | None = None,
 ) -> str | None:
     """Monta um bloco curto de coaching para a IA neste turno."""
+    pacote = preparar_turno(texto, hist=hist, cliente=cliente, pendentes=pendentes)
+    return pacote.get("coach")
+
+
+def preparar_turno(
+    texto: str,
+    hist: list[dict] | None = None,
+    cliente: dict | None = None,
+    pendentes: list | None = None,
+) -> dict[str, Any]:
+    """Coach + injeções determinísticas (tabela, endereço, etc.) para o turno."""
     bruto = (texto or "").strip()
+    vazio: dict[str, Any] = {"coach": None, "injecoes": [], "intencao": "geral", "bloquear_sim_curto": False}
     if not bruto:
-        return None
+        return vazio
     texto_n = _sem_acento(bruto)
     hist = hist or []
     cliente = cliente or {}
@@ -151,6 +243,32 @@ def dica_turno(
     hora = _achar_hora(bruto)
     ultima = _ultima_pergunta_bot(hist)
     nome = (cliente.get("nome") or "").split()[0] if cliente.get("nome") else None
+    injecoes: list[dict[str, str]] = []
+    bloquear_sim = False
+
+    # Resposta à fork tabela x marcar sobrescreve intenção
+    if _eh_fork_preco_marcar(ultima):
+        lado = _lado_fork_preco_marcar(texto_n)
+        if lado == "preco":
+            intencao = "preco"
+        elif lado == "marcar":
+            intencao = "marcar"
+        elif lado == "ambiguo":
+            intencao = "fork_ambiguo"
+            bloquear_sim = True
+
+    if _eh_fork_dois_horarios(ultima) and _curto(bruto) in {
+        "pode", "pode ser", "isso", "blz", "beleza", "fechou", "ok", "sim", "s",
+    }:
+        intencao = "horario_ambiguo"
+        bloquear_sim = True
+
+    if _eh_oferta_vazia(ultima) and (
+        re.search(r"\b(quais|qual|o que|como assim|quais sao|quais são)\b", texto_n)
+        or texto_n in {"quais", "qual", "quais?", "qual?"}
+        or intencao in {"geral", "saudacao"}
+    ):
+        intencao = "preco"
 
     linhas = [f"[Coach de atendimento — intenção provável: {intencao}]"]
 
@@ -176,7 +294,25 @@ def dica_turno(
             f"({p['servico']} com {p['barbeiro']}). Se for só um oi, mencione de leve."
         )
 
-    if intencao == "marcar":
+    if intencao == "fork_ambiguo":
+        linhas.append(
+            "Sua última pergunta tinha DUAS opções (tabela/preços OU marcar). "
+            "O cliente respondeu de forma ambígua (ex.: sim). "
+            "Pergunte qual das duas ele quer — não escolha sozinho e não pule etapas."
+        )
+        bloquear_sim = True
+    elif intencao == "horario_ambiguo":
+        linhas.append(
+            "Sua última pergunta ofereceu mais de um horário. "
+            "Peça qual dos dois o cliente quer — não escolha sozinho."
+        )
+        bloquear_sim = True
+    elif intencao == "marcar":
+        if _eh_fork_preco_marcar(ultima):
+            linhas.append(
+                "Cliente escolheu MARCAR (não pediu tabela agora). "
+                "Siga o fluxo de agendamento; não force a tabela de novo."
+            )
         falta = []
         if not nome:
             falta.append("nome")
@@ -193,22 +329,49 @@ def dica_turno(
                 "Parece que veio quase completo: resolver_data + ver_horarios_livres + "
                 "confirmar numa frase + esperar sim + agendar."
             )
-
-    if intencao == "preco":
+    elif intencao == "preco":
         linhas.append(
-            "OBRIGATÓRIO neste turno: chame ver_tabela_servicos e mostre a tabela completa "
+            "OBRIGATÓRIO neste turno: mostre a tabela completa "
             "(serviço + preço) antes de qualquer outra coisa. "
             "Só depois pergunte se quer marcar. "
             "PROIBIDO dizer \"algum desses\" / \"quer marcar algum\" sem ter listado os serviços e preços."
         )
-        if ultima and re.search(
-            r"(tabela|pre[cç]os?).{0,40}(marcar|agenda)|(marcar|agenda).{0,40}(tabela|pre[cç]os?)",
-            _sem_acento(ultima),
-        ):
+        if _eh_fork_preco_marcar(ultima):
             linhas.append(
                 "O cliente escolheu a opção de PREÇOS/TABELA da sua pergunta anterior — "
                 "não avance para marcação agora."
             )
+        injecoes.append({"tipo": "tabela", "rotulo": "Tabela real"})
+    elif intencao == "endereco":
+        linhas.append("Informe só o endereço real abaixo; não invente ponto de referência.")
+        end = (db.endereco() or "").strip()
+        if end:
+            injecoes.append({"tipo": "endereco", "rotulo": "Endereço real", "texto": end})
+    elif intencao == "funcionamento":
+        linhas.append("Use só o funcionamento real abaixo; não invente dia aberto.")
+        injecoes.append({
+            "tipo": "funcionamento",
+            "rotulo": "Funcionamento real",
+            "texto": _texto_funcionamento(),
+        })
+    elif intencao == "pagamento":
+        linhas.append("Cite só as formas de pagamento reais abaixo.")
+        pag = (getattr(config, "FORMAS_PAGAMENTO", "") or "").strip()
+        if pag:
+            injecoes.append({
+                "tipo": "pagamento",
+                "rotulo": "Pagamento real",
+                "texto": f"Formas de pagamento: {pag}",
+            })
+    elif intencao == "fidelidade":
+        linhas.append("Use o resumo real de fidelidade; não invente meta/brinde.")
+        meta = getattr(config, "FIDELIDADE_META", 10)
+        brinde = getattr(config, "FIDELIDADE_BRINDE", "um corte grátis")
+        injecoes.append({
+            "tipo": "fidelidade",
+            "rotulo": "Regra de fidelidade",
+            "texto": f"A cada {meta} atendimentos o cliente ganha {brinde}.",
+        })
     elif intencao == "cancelar":
         linhas.append("Use meus_agendamentos, confirme qual e só então cancelar_agendamento.")
     elif intencao == "remarcar":
@@ -222,32 +385,31 @@ def dica_turno(
     elif intencao == "saudacao" and not pegos:
         linhas.append("Recepção leve; uma pergunta só. Não despeje menu.")
 
-    # "pode" ambíguo com duas opções na última pergunta
-    if ultima and re.search(r"\b(14:00|15:00|16:00|\d{1,2}:\d{2}).+\b(ou|e)\b.+\d{1,2}:\d{2}", ultima, re.I):
-        curto = re.sub(r"[!.?,]", "", bruto.lower()).strip()
-        if curto in {"pode", "pode ser", "isso", "blz", "beleza", "fechou", "ok", "sim"}:
-            linhas.append(
-                "Sua última pergunta ofereceu mais de um horário. "
-                "Peça qual dos dois o cliente quer — não escolha sozinho."
-            )
-
     if hora and ultima and "?" in ultima and re.search(r"horario|hor[aá]rio|vaga|livre", _sem_acento(ultima)):
         linhas.append(f"Cliente respondeu com horário {hora}: avance (confirme + agendar se já tiver o resto).")
 
-    # "Quais?" / "qual?" depois de oferta vazia ("algum desses" sem lista)
-    if (
-        ultima
-        and re.search(r"\b(algum desses|alguma dessas|qual desses)\b", _sem_acento(ultima))
-        and (
-            re.search(r"\b(quais|qual|o que|como assim|quais sao|quais são)\b", texto_n)
-            or texto_n in {"quais", "qual", "quais?", "qual?"}
-        )
-    ):
+    if _eh_pedido_confirmacao(ultima) and _curto(bruto) in {
+        "sim", "s", "ss", "pode", "fechou", "blz", "beleza", "ok", "confirma", "confirmo", "isso",
+    }:
         linhas.append(
-            "Sua oferta ficou sem lista. Agora mostre a tabela real com ver_tabela_servicos "
-            "e só então pergunte se quer marcar."
+            "Cliente confirmou a proposta. Se já tiver serviço/dia/hora validados com ferramentas, "
+            "chame agendar. Nunca diga que está marcado sem retorno ok da ferramenta."
         )
 
-    if len(linhas) <= 1:
-        return None
-    return "\n".join(linhas)
+    # Serviço escolhido depois da tabela / "quer marcar algum?"
+    if servico and ultima and re.search(
+        r"\b(marcar|servico|servi[cç]o|tabela|pre[cç]o|qual)\b",
+        _sem_acento(ultima),
+    ):
+        linhas.append(
+            f"Cliente apontou o serviço {servico}. Siga marcação: dia → ver_horarios_livres → confirmar."
+        )
+
+    coach = "\n".join(linhas) if len(linhas) > 1 else None
+    return {
+        "coach": coach,
+        "injecoes": injecoes,
+        "intencao": intencao,
+        "bloquear_sim_curto": bloquear_sim,
+        "ultima": ultima,
+    }

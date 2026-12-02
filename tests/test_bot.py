@@ -383,10 +383,12 @@ def test_dica_sim_nao_curto():
     assert "recusou" in _dica_resposta_curta("não").lower()
     assert "recusou" in _dica_resposta_curta("vou pensar").lower()
     assert _dica_resposta_curta("quero marcar sábado") is None
+    amb = _dica_resposta_curta("sim", bloquear_sim=True).lower()
+    assert "ambíguo" in amb or "opção" in amb or "opcao" in amb
 
 
 def test_contexto_conversa_extrai_slots_e_intencao():
-    from barbearia import contexto_conversa
+    from barbearia import contexto_conversa, guardrails
     dica = contexto_conversa.dica_turno(
         "kero corte sabado 15h com o Rafael, sou o João",
         hist=[],
@@ -400,27 +402,52 @@ def test_contexto_conversa_extrai_slots_e_intencao():
     assert "Não peça de novo" in dica
 
     hist = [{"role": "model", "parts": [{"text": "Prefere 14:00 ou 15:00?"}]}]
-    amb = contexto_conversa.dica_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
-    assert amb and "mais de um horário" in amb.lower()
+    amb = contexto_conversa.preparar_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
+    assert amb["coach"] and "mais de um horário" in amb["coach"].lower()
+    assert amb["bloquear_sim_curto"] is True
 
     # "Preço" na fork tabela x marcar → força mostrar tabela, não pular pra marcar
     hist_fork = [{"role": "model", "parts": [{
         "text": "Beleza, José Raimundo. Quer ver a tabela de preços ou já quer marcar?",
     }]}]
-    preco = contexto_conversa.dica_turno(
+    preco = contexto_conversa.preparar_turno(
         "Preço", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
     )
-    assert preco and "ver_tabela_servicos" in preco
-    assert "PROIBIDO" in preco or "OBRIGATÓRIO" in preco
-    assert "PREÇOS/TABELA" in preco or "preços" in preco.lower()
+    assert preco["intencao"] == "preco"
+    assert any(i["tipo"] == "tabela" for i in preco["injecoes"])
+    assert preco["coach"] and ("PROIBIDO" in preco["coach"] or "OBRIGATÓRIO" in preco["coach"])
+    assert "PREÇOS/TABELA" in preco["coach"]
 
-    vazia = contexto_conversa.dica_turno(
+    marcar = contexto_conversa.preparar_turno(
+        "já quero marcar", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert marcar["intencao"] == "marcar"
+    assert "não force a tabela" in marcar["coach"].lower()
+
+    sim_amb = contexto_conversa.preparar_turno(
+        "sim", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert sim_amb["intencao"] == "fork_ambiguo" and sim_amb["bloquear_sim_curto"]
+
+    vazia = contexto_conversa.preparar_turno(
         "Quais ?",
         hist=[{"role": "model", "parts": [{"text": "Quer marcar algum desses?"}]}],
         cliente={"nome": "José Raimundo"},
         pendentes=[],
     )
-    assert vazia and "ver_tabela_servicos" in vazia
+    assert vazia["intencao"] == "preco" and any(i["tipo"] == "tabela" for i in vazia["injecoes"])
+
+    end = contexto_conversa.preparar_turno("onde fica?", hist=[], cliente=None, pendentes=[])
+    assert end["intencao"] == "endereco" and any(i["tipo"] == "endereco" for i in end["injecoes"])
+
+    func = contexto_conversa.preparar_turno("que horas abre?", hist=[], cliente=None, pendentes=[])
+    assert func["intencao"] == "funcionamento" and any(
+        i["tipo"] == "funcionamento" for i in func["injecoes"]
+    )
+
+    # guardrail: oferta vazia sem lista → completa com tabela
+    corrigido = guardrails.sanitizar_resposta("Quer marcar algum desses?")
+    assert "R$" in corrigido and "Quer marcar algum" in corrigido
 
 
 def test_baloes():

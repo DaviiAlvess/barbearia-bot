@@ -95,11 +95,17 @@ def _eh_dono(telefone: str) -> bool:
     return (telefone or "").strip() == dono
 
 
-def _dica_resposta_curta(texto: str) -> str | None:
+def _dica_resposta_curta(texto: str, *, bloquear_sim: bool = False) -> str | None:
     """Ajuda a IA a interpretar 'sim'/'não' curtos no WhatsApp."""
     t = (texto or "").strip().lower()
     t = t.replace("!", "").replace(".", "").replace(",", "").strip()
     if t in _CONFIRMACOES:
+        if bloquear_sim:
+            return (
+                "[Dica: a última pergunta tinha mais de uma opção. "
+                "Esse 'sim' é ambíguo — pergunte qual opção o cliente quer. "
+                "Não avance sozinho.]"
+            )
         return ("[Dica: o cliente confirmou com uma resposta curta. "
                 "Trate como SIM à sua última pergunta e avance (agendar/cancelar/etc.).]")
     if t in _NEGACOES:
@@ -190,39 +196,64 @@ class Atendente:
                 texto_ia = (f"[Contexto: antes desta mensagem, você mandou para o cliente: "
                             f"\"{' | '.join(avisos)}\". Ele está respondendo a isso.]\n{texto}")
                 conversa_nova = False  # ele está respondendo a nós; não cumprimenta do zero
-            dica = _dica_resposta_curta(texto)
+            pendentes = agenda.agendamentos_futuros(telefone)
+            cliente = db.obter_cliente(telefone)
+            pacote = contexto_conversa.preparar_turno(
+                texto, hist=hist, cliente=cliente, pendentes=pendentes,
+            )
+            dica = _dica_resposta_curta(
+                texto, bloquear_sim=bool(pacote.get("bloquear_sim_curto")),
+            )
             if dica:
                 texto_ia = f"{dica}\n{texto_ia}"
                 conversa_nova = False
 
-            pendentes = agenda.agendamentos_futuros(telefone)
-            cliente = db.obter_cliente(telefone)
-            coach = contexto_conversa.dica_turno(
-                texto, hist=hist, cliente=cliente, pendentes=pendentes,
-            )
+            coach = pacote.get("coach")
             if coach:
                 texto_ia = f"{coach}\n{texto_ia}"
                 # conversa já rolando + pedido concreto → não reabre recepção
-                if hist and any(x in coach for x in ("serviço=", "quando=", "hora=", "marcar", "preço", "preco", "TABELA")):
+                if hist and any(
+                    x in coach for x in (
+                        "serviço=", "quando=", "hora=", "marcar", "preço", "preco",
+                        "TABELA", "OBRIGATÓRIO", "Endereço", "Funcionamento",
+                    )
+                ):
                     conversa_nova = False
 
-            # Pediu preço/tabela: injeta a tabela real neste turno (não depende da IA chamar a ferramenta)
-            precisa_tabela = bool(coach and "ver_tabela_servicos" in coach)
-            if not precisa_tabela:
-                precisa_tabela = contexto_conversa._intencao(
-                    contexto_conversa._sem_acento(texto)
-                ) == "preco"
-            if precisa_tabela:
-                tabela = ferramentas.executar("ver_tabela_servicos", {}, telefone)
-                texto_tabela = (tabela or {}).get("texto") or ""
-                if texto_tabela:
+            # Injeções reais (tabela, endereço, etc.) — não dependem da IA chamar ferramenta
+            for inj in pacote.get("injecoes") or []:
+                tipo = inj.get("tipo")
+                corpo = (inj.get("texto") or "").strip()
+                if tipo == "tabela":
+                    tabela = ferramentas.executar("ver_tabela_servicos", {}, telefone)
+                    corpo = (tabela or {}).get("texto") or corpo
+                    if not corpo:
+                        continue
                     texto_ia = (
                         "[Tabela real já carregada — mostre estes serviços e preços AO CLIENTE "
                         "neste turno, com os valores. Só depois pergunte se quer marcar. "
                         "Não diga \"algum desses\" sem listar.]\n"
-                        f"{texto_tabela}\n{texto_ia}"
+                        f"{corpo}\n{texto_ia}"
                     )
                     conversa_nova = False
+                    continue
+                if tipo == "fidelidade":
+                    try:
+                        fid = agenda.fidelidade(telefone)
+                        if isinstance(fid, dict):
+                            corpo = (
+                                f"{inj.get('texto', '')}\n"
+                                f"Situação deste cliente: {fid}"
+                            ).strip()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if not corpo:
+                    continue
+                rotulo = inj.get("rotulo") or tipo or "Dado real"
+                texto_ia = (
+                    f"[{rotulo} — use só isto, sem inventar]\n{corpo}\n{texto_ia}"
+                )
+                conversa_nova = False
 
             modo_dono = _eh_dono(telefone)
             instrucoes = persona.montar(
