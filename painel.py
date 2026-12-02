@@ -15,6 +15,7 @@ import os
 import secrets
 import sqlite3
 import time
+from collections import defaultdict, deque
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -185,21 +186,77 @@ tr.estoque-baixo td{background:#f8e8e8}
 .stack-form{display:grid;gap:12px}
 .stack-form label{display:grid;gap:6px}
 .alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
-.login-screen{min-height:calc(100vh - 90px);display:grid;place-items:center;padding:8px 0 24px}
-.login-card{width:100%;max-width:420px;background:var(--white);border:1px solid var(--line);
-  border-radius:18px;padding:28px 24px 24px;box-shadow:0 18px 40px #0b1f4a12}
-.login-card .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
+/* —— Auth (login / cadastro): composição full-bleed, marca em primeiro plano —— */
+body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
+body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
+body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
+.auth-stage{min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:1.05fr 1fr}
+.auth-hero{position:relative;overflow:hidden;padding:clamp(28px,5vw,56px);
+  display:flex;flex-direction:column;justify-content:space-between;gap:28px;
+  background:
+    radial-gradient(900px 520px at 0% 0%,#1a3a7a 0%,transparent 55%),
+    radial-gradient(700px 420px at 100% 100%,#0e2a5c 0%,transparent 50%),
+    linear-gradient(160deg,#071536 0%,#0b1f4a 48%,#12284f 100%);
+  color:#f3f6fb}
+.auth-hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.35;
+  background:
+    repeating-linear-gradient(-18deg,transparent 0 14px,rgba(255,255,255,.03) 14px 15px)}
+.auth-hero > *{position:relative;z-index:1}
+.auth-kicker{font-size:11px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;
+  color:#9db0d0}
+.auth-brand{font-family:Georgia,"Iowan Old Style","Palatino Linotype",serif;
+  font-size:clamp(48px,9vw,92px);line-height:.92;letter-spacing:-.05em;font-weight:700;
+  max-width:11ch;margin:18px 0 16px}
+.auth-brand span{display:block;color:#9db0d0;font-size:.42em;letter-spacing:-.02em;
+  font-weight:500;margin-top:.35em;max-width:18ch}
+.auth-tag{font-size:clamp(15px,2vw,18px);line-height:1.45;color:#c5d0e6;max-width:28ch}
+.auth-foot{font-size:13px;color:#8fa3c4;line-height:1.45;max-width:32ch}
+.auth-panel{background:#eef1f5;color:var(--ink);display:flex;align-items:center;
+  justify-content:center;padding:clamp(20px,4vw,48px);
+  background-image:
+    radial-gradient(700px 380px at 100% 0%,#d5deec 0%,transparent 55%),
+    linear-gradient(180deg,#eef1f5,#e8ebf0)}
+.auth-form{width:100%;max-width:420px}
+.auth-form .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
   color:var(--muted);margin-bottom:10px}
-.login-card h1{font-size:clamp(28px,5vw,34px);margin-bottom:8px;color:var(--navy)}
-.login-card .lead{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:18px}
-.login-card .hint{margin:16px 0 0;font-size:.85rem;color:var(--muted);line-height:1.45}
-.login-card form label{margin-top:8px}
-.login-hero-bar{height:6px;border-radius:999px;margin-bottom:18px;
-  background:linear-gradient(90deg,var(--navy),var(--navy-mid),#6b7280)}
-body.login-body{background:
-  radial-gradient(1000px 520px at 15% -20%,#0b1f4a22 0%,transparent 55%),
-  radial-gradient(800px 420px at 100% 0%,#16336e18 0%,transparent 50%),
-  linear-gradient(180deg,#e7ecf5 0%,#eef1f5 40%,#e8ebf0 100%)}
+.auth-form h1{font-size:clamp(28px,4vw,36px);margin-bottom:8px;color:var(--navy);
+  font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.03em}
+.auth-form .lead{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:20px}
+.auth-form .hint{margin:16px 0 0;font-size:.85rem;color:var(--muted);line-height:1.45}
+.auth-form .hint a,.auth-switch a{color:var(--navy-mid);font-weight:700}
+.auth-form .hint a:hover,.auth-switch a:hover{text-decoration:underline}
+.auth-switch{margin-top:18px;padding-top:16px;border-top:1px solid var(--line);
+  font-size:14px;color:var(--muted);line-height:1.45}
+.auth-alert{margin:0 0 14px;padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.4}
+.auth-alert.erro{background:#f8e8e8;color:var(--danger);border:1px solid #e7c8c8}
+.auth-alert.ok{background:#e7f3eb;color:var(--ok);border:1px solid #c5dfd0}
+.field{display:grid;gap:6px;margin-bottom:12px}
+.field label{margin:0;font-size:12px;font-weight:650;color:var(--muted)}
+.field input{margin:0}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pass-wrap{position:relative}
+.pass-wrap input{padding-right:72px}
+.pass-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  background:transparent;color:var(--navy-mid);border:0;padding:8px 10px;font-size:12px;
+  font-weight:700;min-height:auto;border-radius:8px}
+.pass-toggle:hover{background:#e4e8ef;color:var(--ink)}
+.auth-actions{display:grid;gap:10px;margin-top:8px}
+.auth-actions .ghost{background:transparent;color:var(--navy);border:1px solid var(--line)}
+.auth-actions .ghost:hover{background:#e4e8ef}
+@media(max-width:860px){
+  .auth-stage{grid-template-columns:1fr}
+  .auth-hero{min-height:34vh;padding:24px 20px 28px;justify-content:flex-end}
+  .auth-brand{font-size:clamp(40px,12vw,64px);margin:10px 0 10px}
+  .auth-foot{display:none}
+  .auth-panel{padding:24px 18px calc(28px + env(safe-area-inset-bottom,0px))}
+  .field-row{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:no-preference){
+  .auth-brand{animation:auth-rise .7s ease-out both}
+  .auth-tag{animation:auth-rise .7s .08s ease-out both}
+  .auth-form{animation:auth-rise .55s .12s ease-out both}
+}
+@keyframes auth-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .nav-bar{position:sticky;top:0;z-index:40;padding:8px 0 10px;
   background:rgba(238,241,245,.97)}
 @media(max-width:760px){
@@ -454,6 +511,17 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
   });}
   if(back) back.addEventListener('click', fechar);
   document.addEventListener('keydown', function(ev){ if(ev.key==='Escape') fechar(); });
+  document.querySelectorAll('[data-pass-toggle]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var id=btn.getAttribute('data-pass-toggle');
+      var input=document.getElementById(id);
+      if(!input) return;
+      var show=input.type==='password';
+      input.type=show?'text':'password';
+      btn.textContent=show?'Ocultar':'Mostrar';
+      btn.setAttribute('aria-pressed', show?'true':'false');
+    });
+  });
   if('serviceWorker' in navigator){
     navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});
   }
@@ -471,7 +539,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
   if(standalone && tip) tip.hidden=true;
 })();
 </script>"""
-    return HTMLResponse(f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
+    head = f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{meta}
 <meta name="theme-color" content="#0b1f4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -482,7 +550,13 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
 <title>{e(titulo)} · {e(config.NOME_APP)}</title>
-<style>{ESTILO}</style></head><body class="{body_cls}">
+<style>{ESTILO}</style></head>"""
+    if not logado:
+        return HTMLResponse(f"""{head}<body class="{body_cls}">
+{corpo}
+{script}
+</body></html>""")
+    return HTMLResponse(f"""{head}<body class="{body_cls}">
 <div class="shell">
   <header class="topline">
     <div class="brand">
@@ -508,28 +582,160 @@ def _status_whatsapp(instance: str | None = None) -> dict:
         return {"conectado": False, "temQr": False, "erro": str(exc)}
 
 
-def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
-    msg = f'<p class="erro">{e(erro)}</p>' if erro else ""
-    return f"""<div class="login-screen"><div class="login-card">
-    <div class="login-hero-bar" aria-hidden="true"></div>
-    <span class="eyebrow">ACESSO</span>
-    <h1>Entrar</h1>
-    <p class="lead">Painel em azul-marinho — agenda, equipe e WhatsApp do salão.</p>
-    {msg}
-    <form class="stack-form" method=post action=/login>
-    <input type=hidden name=next value="{e(next)}">
-    <label for=username>Usuário
-      <input id=username name=username value="{e(username)}" placeholder="dono" maxlength=40
-       autocomplete=username autocapitalize=none spellcheck=false>
-    </label>
-    <label for=senha>Senha
-      <input id=senha type=password name=senha required autocomplete=current-password autofocus>
-    </label>
-    <button class="largo primary" type=submit>Entrar</button>
-    </form>
-    <p class="hint">Dono do salão principal: usuário <b>dono</b> (pode deixar em branco).
-    Admin: usuário <b>admin</b>.</p>
-    </div></div>"""
+def _auth_shell(*, kicker: str, titulo_form: str, lead: str, form_html: str,
+                switch_html: str, tag: str | None = None) -> str:
+    tag = tag or "Agenda, WhatsApp e equipe do salão num só painel."
+    return f"""
+<section class="auth-stage" aria-label="{e(config.NOME_APP)}">
+  <div class="auth-hero">
+    <div>
+      <p class="auth-kicker">{e(kicker)}</p>
+      <h1 class="auth-brand">{e(config.NOME_APP)}
+        <span>o painel do seu salão</span>
+      </h1>
+      <p class="auth-tag">{e(tag)}</p>
+    </div>
+    <p class="auth-foot">Atendimento no WhatsApp, horários na agenda e Google Agenda — sem planilha.</p>
+  </div>
+  <div class="auth-panel">
+    <div class="auth-form">
+      <span class="eyebrow">{e(kicker)}</span>
+      <h1>{e(titulo_form)}</h1>
+      <p class="lead">{e(lead)}</p>
+      {form_html}
+      {switch_html}
+    </div>
+  </div>
+</section>"""
+
+
+def _corpo_login(next: str, erro: str = "", username: str = "", ok: str = "") -> str:
+    alerta = ""
+    if erro:
+        alerta = f'<div class="auth-alert erro" role="alert">{e(erro)}</div>'
+    elif ok:
+        alerta = f'<div class="auth-alert ok" role="status">{e(ok)}</div>'
+    form = f"""
+{alerta}
+<form class="stack-form" method=post action=/login novalidate>
+  <input type=hidden name=next value="{e(next)}">
+  <div class="field">
+    <label for=username>Usuário</label>
+    <input id=username name=username value="{e(username)}" placeholder="seu usuário"
+      maxlength=40 autocomplete=username autocapitalize=none spellcheck=false autofocus>
+  </div>
+  <div class="field">
+    <label for=senha>Senha</label>
+    <div class="pass-wrap">
+      <input id=senha type=password name=senha required autocomplete=current-password
+        placeholder="••••••••" minlength=1>
+      <button type=button class="pass-toggle" data-pass-toggle="senha"
+        aria-pressed="false">Mostrar</button>
+    </div>
+  </div>
+  <div class="auth-actions">
+    <button class="largo primary" type=submit>Entrar no painel</button>
+  </div>
+</form>"""
+    switch = """
+<p class="auth-switch">Ainda não tem salão?
+  <a href="/cadastro">Criar conta</a>
+</p>
+<p class="hint">Salão principal: usuário <b>dono</b>. Administração: <b>admin</b>.</p>"""
+    return _auth_shell(
+        kicker="Acesso",
+        titulo_form="Entrar",
+        lead="Use o usuário do salão para abrir a agenda, o estoque e o WhatsApp.",
+        form_html=form,
+        switch_html=switch,
+        tag="De volta ao ritmo do salão — um login e você está na agenda.",
+    )
+
+
+def _corpo_cadastro(
+    *,
+    erro: str = "",
+    nome_salao: str = "",
+    username: str = "",
+    telefone: str = "",
+    endereco: str = "",
+) -> str:
+    alerta = f'<div class="auth-alert erro" role="alert">{e(erro)}</div>' if erro else ""
+    form = f"""
+{alerta}
+<form class="stack-form" method=post action=/cadastro novalidate>
+  <div class="field">
+    <label for=nome_salao>Nome do salão</label>
+    <input id=nome_salao name=nome_salao value="{e(nome_salao)}" required maxlength=80
+      placeholder="Barbearia do Centro" autocomplete=organization autofocus>
+  </div>
+  <div class="field-row">
+    <div class="field">
+      <label for=username>Seu usuário</label>
+      <input id=username name=username value="{e(username)}" required maxlength=40 minlength=3
+        placeholder="joao.silva" autocomplete=username autocapitalize=none spellcheck=false>
+    </div>
+    <div class="field">
+      <label for=telefone>WhatsApp (opcional)</label>
+      <input id=telefone name=telefone value="{e(telefone)}" maxlength=20
+        placeholder="75999990000" autocomplete=tel inputmode=tel>
+    </div>
+  </div>
+  <div class="field">
+    <label for=endereco>Endereço (opcional)</label>
+    <input id=endereco name=endereco value="{e(endereco)}" maxlength=160
+      placeholder="Rua, número — bairro" autocomplete=street-address>
+  </div>
+  <div class="field-row">
+    <div class="field">
+      <label for=senha>Senha</label>
+      <div class="pass-wrap">
+        <input id=senha type=password name=senha required minlength=6
+          autocomplete=new-password placeholder="mín. 6 caracteres">
+        <button type=button class="pass-toggle" data-pass-toggle="senha"
+          aria-pressed="false">Mostrar</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for=senha2>Confirmar senha</label>
+      <div class="pass-wrap">
+        <input id=senha2 type=password name=senha2 required minlength=6
+          autocomplete=new-password placeholder="repita a senha">
+        <button type=button class="pass-toggle" data-pass-toggle="senha2"
+          aria-pressed="false">Mostrar</button>
+      </div>
+    </div>
+  </div>
+  <div class="auth-actions">
+    <button class="largo primary" type=submit>Criar meu salão</button>
+  </div>
+</form>"""
+    switch = """
+<p class="auth-switch">Já tem conta?
+  <a href="/login">Entrar</a>
+</p>
+<p class="hint">Você vira dono do salão na hora. Depois conecta WhatsApp e Gemini no Perfil.</p>"""
+    return _auth_shell(
+        kicker="Cadastro",
+        titulo_form="Abrir salão",
+        lead="Crie o painel do seu salão em um minuto. Sem cartão, sem enrolação.",
+        form_html=form,
+        switch_html=switch,
+        tag="Comece pelo nome da casa. O resto — agenda e WhatsApp — você liga depois.",
+    )
+
+
+_cadastros_recentes: defaultdict[str, deque] = defaultdict(deque)
+
+
+def _cadastro_excedeu(ip: str, agora: float) -> bool:
+    fila = _cadastros_recentes[ip or "local"]
+    while fila and agora - fila[0] > 3600:
+        fila.popleft()
+    if len(fila) >= 5:
+        return True
+    fila.append(agora)
+    return False
 
 
 def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
@@ -549,8 +755,15 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
 
 
 @app.get("/login")
-def login_form(next: str = "/"):
-    return pagina("Entrar", _corpo_login(next), logado=False)
+def login_form(next: str = "/", ok: str | None = None, username: str = ""):
+    msg_ok = ""
+    if ok == "cadastro":
+        msg_ok = "Salão criado. Entre com o usuário que você escolheu."
+    return pagina(
+        "Entrar",
+        _corpo_login(next, ok=msg_ok, username=(username or "").strip()),
+        logado=False,
+    )
 
 
 @app.post("/login")
@@ -572,6 +785,66 @@ def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
         max_age=SESSAO_DIAS * 86400,
     )
     return resp
+
+
+@app.get("/cadastro")
+def cadastro_form():
+    return pagina("Cadastro", _corpo_cadastro(), logado=False)
+
+
+@app.post("/cadastro")
+def cadastro_post(
+    request: Request,
+    nome_salao: str = Form(""),
+    username: str = Form(""),
+    senha: str = Form(""),
+    senha2: str = Form(""),
+    telefone: str = Form(""),
+    endereco: str = Form(""),
+):
+    dados = {
+        "nome_salao": (nome_salao or "").strip(),
+        "username": (username or "").strip().lower(),
+        "telefone": (telefone or "").strip(),
+        "endereco": (endereco or "").strip(),
+    }
+    ip = (request.client.host if request.client else "") or "local"
+    if _cadastro_excedeu(ip, time.time()):
+        return pagina(
+            "Cadastro",
+            _corpo_cadastro(erro="Muitas tentativas. Espere um pouco e tente de novo.", **dados),
+            logado=False,
+        )
+    if senha != senha2:
+        return pagina(
+            "Cadastro",
+            _corpo_cadastro(erro="As senhas não são iguais.", **dados),
+            logado=False,
+        )
+    try:
+        contas.cadastrar_publico(
+            nome_salao=dados["nome_salao"],
+            username=dados["username"],
+            senha=senha,
+            telefone=dados["telefone"],
+            endereco=dados["endereco"],
+        )
+    except ValueError as exc:
+        return pagina(
+            "Cadastro",
+            _corpo_cadastro(erro=str(exc), **dados),
+            logado=False,
+        )
+    except sqlite3.IntegrityError:
+        return pagina(
+            "Cadastro",
+            _corpo_cadastro(erro="Não deu para criar. Tente outro usuário ou nome.", **dados),
+            logado=False,
+        )
+    return RedirectResponse(
+        f"/login?ok=cadastro&username={quote(dados['username'])}",
+        status_code=303,
+    )
 
 
 @app.get("/sair")

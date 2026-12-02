@@ -639,7 +639,10 @@ def test_painel(monkeypatch):
     # sem login: redireciona para página HTML (não JSON)
     r = c.get("/", follow_redirects=False)
     assert r.status_code == 303 and "/login" in r.headers["location"]
-    assert "Entrar" in c.get("/login").text and "Senha" in c.get("/login").text
+    login_html = c.get("/login").text
+    assert "Entrar" in login_html and "Senha" in login_html
+    assert 'class="auth-stage"' in login_html and 'class="auth-brand"' in login_html
+    assert 'href="/cadastro"' in login_html
     assert c.post("/login", data={"senha": "errada", "next": "/"}).status_code == 200
     assert "Senha incorreta" in c.post("/login", data={"senha": "errada", "next": "/"}).text
     _login_painel(c)
@@ -982,6 +985,45 @@ def test_bot_usa_salao_do_ambiente(monkeypatch):
     t.start()
     t.join()
     assert visto == [3]  # threads do bot (pool/lembretes) enxergam o mesmo salão
+
+
+def test_cadastro_publico_cria_salao_e_dono(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+    c = TestClient(painel.app)
+    html = c.get("/cadastro").text
+    assert "Abrir salão" in html and 'class="auth-stage"' in html
+    assert 'href="/login"' in html
+    r = c.post("/cadastro", data={
+        "nome_salao": "Barbearia Nova",
+        "username": "joao.nova",
+        "senha": "segredo1",
+        "senha2": "diferente",
+        "telefone": "75999990000",
+        "endereco": "Rua A, 1",
+    })
+    assert r.status_code == 200 and "senhas não são iguais" in r.text.lower()
+    r = c.post("/cadastro", data={
+        "nome_salao": "Barbearia Nova",
+        "username": "joao.nova",
+        "senha": "segredo1",
+        "senha2": "segredo1",
+        "telefone": "75999990000",
+        "endereco": "Rua A, 1",
+    }, follow_redirects=False)
+    assert r.status_code == 303 and "/login" in r.headers["location"]
+    assert "ok=cadastro" in r.headers["location"]
+    user = contas.autenticar("joao.nova", "segredo1")
+    assert user and user["papel"] == "dono" and user["salao_id"]
+    salao = contas.obter_salao(user["salao_id"])
+    assert salao and salao["nome"] == "Barbearia Nova"
+    # login com o novo dono
+    r = c.post("/login", data={"username": "joao.nova", "senha": "segredo1", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert "Barbearia Nova" in c.get("/").text or "Agenda" in c.get("/").text
 
 
 def test_painel_admin_e_donos_separados(monkeypatch):
