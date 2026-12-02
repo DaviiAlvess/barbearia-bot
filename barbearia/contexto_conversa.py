@@ -102,7 +102,11 @@ def _intencao(texto_n: str) -> str:
         return "remarcar"
     if re.search(r"\b(meu horario|tenho algo|o que marquei|minha marca[cç][aã]o)\b", texto_n):
         return "consultar"
-    if re.search(r"\b(pre[cç]o|tabela|quanto (fica|custa|e|é)|manda os servi[cç]os|valores)\b", texto_n):
+    if re.search(
+        r"\b(pre[cç]os?|tabela|valores|quanto (fica|custa|e|é)|manda (a |os )?(tabela|pre[cç]os?|servi[cç]os)|"
+        r"ver (a |os )?(tabela|pre[cç]os?|servi[cç]os))\b",
+        texto_n,
+    ) or texto_n in {"preco", "precos", "tabela", "valores", "servicos"}:
         return "preco"
     if re.search(r"\b(endere[cç]o|onde fica|como chega|localiza[cç][aã]o)\b", texto_n):
         return "endereco"
@@ -191,7 +195,20 @@ def dica_turno(
             )
 
     if intencao == "preco":
-        linhas.append("Use ver_tabela_servicos e cite só o retorno; depois ofereça marcar.")
+        linhas.append(
+            "OBRIGATÓRIO neste turno: chame ver_tabela_servicos e mostre a tabela completa "
+            "(serviço + preço) antes de qualquer outra coisa. "
+            "Só depois pergunte se quer marcar. "
+            "PROIBIDO dizer \"algum desses\" / \"quer marcar algum\" sem ter listado os serviços e preços."
+        )
+        if ultima and re.search(
+            r"(tabela|pre[cç]os?).{0,40}(marcar|agenda)|(marcar|agenda).{0,40}(tabela|pre[cç]os?)",
+            _sem_acento(ultima),
+        ):
+            linhas.append(
+                "O cliente escolheu a opção de PREÇOS/TABELA da sua pergunta anterior — "
+                "não avance para marcação agora."
+            )
     elif intencao == "cancelar":
         linhas.append("Use meus_agendamentos, confirme qual e só então cancelar_agendamento.")
     elif intencao == "remarcar":
@@ -216,6 +233,20 @@ def dica_turno(
 
     if hora and ultima and "?" in ultima and re.search(r"horario|hor[aá]rio|vaga|livre", _sem_acento(ultima)):
         linhas.append(f"Cliente respondeu com horário {hora}: avance (confirme + agendar se já tiver o resto).")
+
+    # "Quais?" / "qual?" depois de oferta vazia ("algum desses" sem lista)
+    if (
+        ultima
+        and re.search(r"\b(algum desses|alguma dessas|qual desses)\b", _sem_acento(ultima))
+        and (
+            re.search(r"\b(quais|qual|o que|como assim|quais sao|quais são)\b", texto_n)
+            or texto_n in {"quais", "qual", "quais?", "qual?"}
+        )
+    ):
+        linhas.append(
+            "Sua oferta ficou sem lista. Agora mostre a tabela real com ver_tabela_servicos "
+            "e só então pergunte se quer marcar."
+        )
 
     if len(linhas) <= 1:
         return None

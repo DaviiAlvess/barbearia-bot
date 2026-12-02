@@ -203,7 +203,25 @@ class Atendente:
             if coach:
                 texto_ia = f"{coach}\n{texto_ia}"
                 # conversa já rolando + pedido concreto → não reabre recepção
-                if hist and any(x in coach for x in ("serviço=", "quando=", "hora=", "marcar")):
+                if hist and any(x in coach for x in ("serviço=", "quando=", "hora=", "marcar", "preço", "preco", "TABELA")):
+                    conversa_nova = False
+
+            # Pediu preço/tabela: injeta a tabela real neste turno (não depende da IA chamar a ferramenta)
+            precisa_tabela = bool(coach and "ver_tabela_servicos" in coach)
+            if not precisa_tabela:
+                precisa_tabela = contexto_conversa._intencao(
+                    contexto_conversa._sem_acento(texto)
+                ) == "preco"
+            if precisa_tabela:
+                tabela = ferramentas.executar("ver_tabela_servicos", {}, telefone)
+                texto_tabela = (tabela or {}).get("texto") or ""
+                if texto_tabela:
+                    texto_ia = (
+                        "[Tabela real já carregada — mostre estes serviços e preços AO CLIENTE "
+                        "neste turno, com os valores. Só depois pergunte se quer marcar. "
+                        "Não diga \"algum desses\" sem listar.]\n"
+                        f"{texto_tabela}\n{texto_ia}"
+                    )
                     conversa_nova = False
 
             modo_dono = _eh_dono(telefone)

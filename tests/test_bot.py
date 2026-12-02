@@ -403,6 +403,25 @@ def test_contexto_conversa_extrai_slots_e_intencao():
     amb = contexto_conversa.dica_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
     assert amb and "mais de um horário" in amb.lower()
 
+    # "Preço" na fork tabela x marcar → força mostrar tabela, não pular pra marcar
+    hist_fork = [{"role": "model", "parts": [{
+        "text": "Beleza, José Raimundo. Quer ver a tabela de preços ou já quer marcar?",
+    }]}]
+    preco = contexto_conversa.dica_turno(
+        "Preço", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert preco and "ver_tabela_servicos" in preco
+    assert "PROIBIDO" in preco or "OBRIGATÓRIO" in preco
+    assert "PREÇOS/TABELA" in preco or "preços" in preco.lower()
+
+    vazia = contexto_conversa.dica_turno(
+        "Quais ?",
+        hist=[{"role": "model", "parts": [{"text": "Quer marcar algum desses?"}]}],
+        cliente={"nome": "José Raimundo"},
+        pendentes=[],
+    )
+    assert vazia and "ver_tabela_servicos" in vazia
+
 
 def test_baloes():
     assert humanizar.em_baloes("**Oi!**\n\nTudo bem?") == ["Oi!", "Tudo bem?"]
