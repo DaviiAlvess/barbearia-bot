@@ -2,6 +2,7 @@
 Funciona com qualquer canal (terminal, WhatsApp...)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import random
@@ -11,7 +12,16 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from datetime import timedelta
 
-from barbearia import agenda, contexto_conversa, db, ferramentas, guardrails, humanizar, persona
+from barbearia import (
+    agenda,
+    contexto_conversa,
+    db,
+    ferramentas,
+    guardrails,
+    humanizar,
+    persona,
+    respostas_prontas,
+)
 from barbearia.ia import ErroIA, _limpar_part
 
 log = logging.getLogger(__name__)
@@ -299,17 +309,25 @@ class Atendente:
                 log.error("Falha na IA para %s: %s", telefone, e)
                 for aviso in avisos:  # devolve os avisos para não perder o contexto
                     db.guardar_aviso(telefone, aviso)
-                # Guarda a fala do cliente e libera follow-up urgente (não some no vazio)
-                so_cliente = _cortar_historico(hist[: inicio_turno + 1])
-                db.salvar_conversa(telefone, so_cliente, agora)
-                db.marcar_followup(telefone, 0)
                 err = str(e).lower()
-                if "429" in err or "quota" in err or "resource_exhausted" in err:
-                    return [(
-                        "Tô com bastante movimento agora. Me manda de novo em alguns minutos "
-                        "que eu te atendo na hora, beleza?"
-                    )]
-                return [random.choice(humanizar.SEM_IA)]
+                cota = "429" in err or "quota" in err or "resource_exhausted" in err
+                if pacote.get("intencao") == "humano" and not cota:
+                    with contextlib.suppress(Exception):
+                        ferramentas.executar("chamar_atendente_humano", {}, telefone, self.enviar)
+                baloes = respostas_prontas.baloes_fallback(
+                    texto,
+                    pacote=pacote,
+                    cliente=cliente,
+                    pendentes=pendentes,
+                    telefone=telefone,
+                    cota=cota,
+                )
+                # Guarda turno do cliente + resposta pronta (continua o papo depois)
+                so_cliente = _cortar_historico(hist[: inicio_turno + 1])
+                hist_fb = so_cliente + [{"role": "model", "parts": [{"text": "\n\n".join(baloes)}]}]
+                db.salvar_conversa(telefone, hist_fb, agora)
+                db.marcar_followup(telefone, 0)
+                return baloes
 
             apagou = any(p.get("functionCall", {}).get("name") == "apagar_meus_dados"
                          for h in hist[inicio_turno:] for p in h["parts"])
@@ -318,9 +336,17 @@ class Atendente:
             limpa = humanizar.suavizar_tom(guardrails.sanitizar_resposta(resposta))
             baloes = humanizar.em_baloes(limpa)
             if not baloes:
-                # modelo devolveu vazio: não deixa o cliente no vácuo
+                # modelo devolveu vazio: resposta pronta da situação
+                baloes = respostas_prontas.baloes_fallback(
+                    texto, pacote=pacote, cliente=cliente, pendentes=pendentes, telefone=telefone,
+                )
                 db.marcar_followup(telefone, 0)
-                return [random.choice(humanizar.SEM_IA)]
+                if not apagou:
+                    hist_fb = _cortar_historico(hist) + [
+                        {"role": "model", "parts": [{"text": "\n\n".join(baloes)}]},
+                    ]
+                    db.salvar_conversa(telefone, hist_fb, agora)
+                return baloes
             return baloes
         finally:
             trava.release()

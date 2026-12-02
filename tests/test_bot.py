@@ -351,11 +351,37 @@ def test_ia_fora_do_ar_responde_humano():
             raise ErroIA("503")
     bot = Atendente(Quebrada())
     r = bot.responder(TEL, "oi")[0]
-    assert r in humanizar.SEM_IA
     assert "sistema" not in r.lower() and "internet" not in r.lower() and "trav" not in r.lower()
-    # guarda a fala do cliente para retomar depois (não some no vácuo)
+    # saudação: resposta pronta humanizada (não genérica seca)
+    assert "leo" in r.lower() or "léo" in r.lower() or "marcar" in r.lower() or "preço" in r.lower() or "preco" in r.lower()
     hist, _, _ = db.carregar_conversa(TEL)
-    assert hist and hist[-1]["role"] == "user"
+    assert hist and hist[-1]["role"] == "model"
+
+
+def test_fallback_pronto_por_situacao():
+    """Sem Gemini: preço manda tabela; endereço manda local; marcar pede o que falta."""
+    from barbearia import respostas_prontas
+    from barbearia.contexto_conversa import preparar_turno
+
+    class Quebrada:
+        def gerar(self, *a):
+            from barbearia.ia import ErroIA
+            raise ErroIA("503")
+
+    bot = Atendente(Quebrada())
+    preco = "\n".join(bot.responder(TEL, "manda a tabela de preços"))
+    assert "R$" in preco and "Corte" in preco
+    assert "sistema" not in preco.lower()
+
+    db.salvar_conversa(TEL, [], 0)
+    end = "\n".join(bot.responder(TEL, "qual o endereço?"))
+    assert db.endereco().split(",")[0] in end or "Rua" in end or "fica" in end.lower()
+
+    pac = preparar_turno("quero corte sábado", hist=[], cliente={})
+    txt = respostas_prontas.montar("quero corte sábado", pacote=pac)
+    assert "Corte" in txt or "corte" in txt.lower()
+    assert "sábado" in txt.lower() or "sabado" in txt.lower() or "dia" in txt.lower()
+    assert humanizar.em_baloes(txt)
 
 
 def test_gemini_preserva_thought_signature():

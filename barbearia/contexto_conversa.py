@@ -412,4 +412,9 @@ def preparar_turno(
         "intencao": intencao,
         "bloquear_sim_curto": bloquear_sim,
         "ultima": ultima,
+        "servico": servico,
+        "barbeiro": barbeiro,
+        "quando": quando,
+        "hora": hora,
+        "nome": nome,
     }
