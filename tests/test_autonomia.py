@@ -1,11 +1,16 @@
 """Autonomia do dono: flags, pendente, troca, clube off por padrão."""
 from __future__ import annotations
 
+import os
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
-from barbearia import agenda, atendente, autonomia, db, tenancy
-from tests.test_bot import AGORA, SABADO, TEL, _login_painel
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from barbearia import agenda, atendente, autonomia, db, tenancy  # noqa: E402
+from tests.test_bot import AGORA, SABADO, TEL, _login_painel  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
