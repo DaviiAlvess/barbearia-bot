@@ -1,0 +1,98 @@
+SKILLS DO DAVI — EDIÇÃO AVANÇADA
+Atualização de 24/09/2026. Doze skills com critérios de trabalho sênior.
+
+O QUE MUDOU
+Todas agora orientam a IA a definir critérios de aceitação, preservar invariantes,
+avaliar impacto, justificar escolhas, considerar falhas e validar com evidências.
+A profundidade deve acompanhar o risco: senioridade não significa burocracia ou
+arquitetura complexa. As instruções não tornam um modelo equivalente a um
+profissional experiente nem garantem código seguro ou conformidade jurídica.
+
+AS DOZE SKILLS
+/davi-java-spring: invariantes, concorrência, transações, integração e migrações.
+/davi-investigar-bugs: hipóteses refutáveis, reprodução, causa e prevenção.
+/davi-revisar-aprender: revisão por impacto e evidência com explicações claras.
+/davi-devops: confiabilidade, pipeline, implantação, recuperação e operação.
+/davi-frontend-moderno: produto, direção visual, estado, acessibilidade e desempenho.
+/davi-ciberseguranca: ameaças, autorização, evidências, remediação e reteste.
+/davi-lgpd-juridico: fatos, fontes oficiais vigentes, aplicação e conclusões condicionadas.
+/davi-antipadroes-ia: clareza e identidade sem perder significado e comportamento.
+
+INSTALAR PELA PRIMEIRA VEZ
+1. Extraia o ZIP.
+2. Copie a pasta .cursor para a raiz do projeto, ao lado do pom.xml/build.gradle
+   ou do arquivo principal de configuração da sua stack.
+3. Caso já exista .cursor, mescle somente as doze pastas dentro de skills.
+4. Confira o caminho .cursor/skills/davi-java-spring/SKILL.md.
+5. Reabra o projeto no Cursor. No chat do Agent, digite / e selecione a skill.
+
+ATUALIZAR A VERSÃO ANTERIOR
+Os nomes continuam iguais. Faça uma cópia dos seus arquivos se os personalizou.
+Substitua os doze SKILL.md das pastas correspondentes em .cursor/skills pelos
+arquivos deste pacote. Não apague .cursor nem outras skills/configurações.
+Se personalizou os arquivos, compare e mescle as mudanças antes de substituir.
+Reabra o projeto e inicie um novo chat para usar as novas instruções.
+
+INSTALAÇÃO GLOBAL OPCIONAL NO WINDOWS
+Para todos os projetos locais, use %USERPROFILE%\.cursor\skills\ em vez da pasta
+por projeto. Evite cópias globais e locais divergentes da mesma skill.
+
+EXEMPLOS DE PEDIDOS
+/davi-java-spring Implemente esta regra verificando concorrência, autorização e compatibilidade. Siga os padrões existentes e valide o comportamento alterado.
+/davi-investigar-bugs Investigue este erro. Separe evidência de hipótese e confirme a causa antes de propor a correção.
+/davi-revisar-aprender Revise minhas alterações por impacto e evidência. Separe bloqueadores de melhorias opcionais, sem editar arquivos.
+/davi-devops Prepare o deploy com critérios de sucesso e recuperação. Confira a compatibilidade da migração. Não publique ainda.
+/davi-frontend-moderno Melhore esta tela respeitando a stack e a identidade. Trate estados assíncronos, teclado e responsividade.
+/davi-ciberseguranca Revise defensivamente a autorização deste projeto. Relacione cada achado a evidência, impacto e reteste.
+/davi-lgpd-juridico Avalie a coleta de dados deste fluxo com fontes oficiais atuais. Separe requisitos confirmados, interpretações e boas práticas.
+/davi-antipadroes-ia Refine este resultado removendo artificialidade e excessos. Preserve fatos, regras e usabilidade; justifique as mudanças relevantes.
+
+USO COMBINADO
+É possível pedir as capacidades pertinentes no mesmo trabalho: desenvolvimento
+com Java e revisão de segurança, ou front-end com revisão de antipadrões.
+Não é necessário carregar todas as skills em todas as tarefas. Cada uma funciona
+sozinha; sua descrição ajuda o Agent a decidir quando aplicá-la.
+
+VALIDAÇÃO E LIMITES
+A estrutura e o conteúdo dos doze arquivos foram verificados. A compatibilidade
+com a instalação local do Cursor e o comportamento no seu projeto ainda precisam
+ser conferidos. Testes em exemplos não equivalem a certificação profissional.
+Não foram instalados Java, Docker, dependências nem concedidos acessos externos.
+A jurídica depende de consulta a fontes atuais e distingue apoio de aprovação jurídica.
+A segurança trabalha no escopo autorizado. A skill de antipadrões não promete
+enganar detectores nem identificar autoria.
+
+DOCUMENTAÇÃO DE INSTALAÇÃO
+https://cursor.com/docs/skills
+
+
+DUAS NOVAS SKILLS INCLUÍDAS
+/davi-tester-explorador — Testes exploratórios orientados a risco, fronteiras, estados, concorrência e evidências.
+/davi-backend-principal — Entendimento de projetos desconhecidos e decisões de back-end, dados, integrações e operação.
+
+SE JÁ INSTALOU AS OITO SKILLS AVANÇADAS
+Copie somente as pastas davi-tester-explorador e davi-backend-principal deste pacote para .cursor/skills do projeto. As oito anteriores permanecem inalteradas.
+
+TESTE NO CURSOR
+Digite / e escolha a skill na lista de sugestões antes de enviar a tarefa.
+/davi-backend-principal Mapeie a stack real e explique um fluxo completo deste projeto, com referências ao código. Não altere arquivos.
+/davi-tester-explorador Explore o cadastro em ambiente local. Priorize limites, repetição e falhas. Distinga testes executados de propostas.
+
+As duas novas skills tiveram sua estrutura validada. O funcionamento no seu projeto ainda deve ser conferido no Cursor.
+
+
+ATUALIZAÇÃO DE 25/09/2026 — TOTAL DE 12 SKILLS
+Inclui todas as dez anteriores, mais:
+/davi-auditoria-publicacao — Secrets, abuso/custos de IA, injeções, privacidade/direitos e SEO técnico.
+/davi-ux-ui-design — Jornadas, arquitetura da informação, interfaces, acessibilidade e usabilidade.
+
+Se já instalou dez, copie somente as pastas davi-auditoria-publicacao e davi-ux-ui-design, incluindo suas subpastas references, para .cursor/skills no seu projeto. Se instalou apenas oito, copie também davi-tester-explorador e davi-backend-principal. Não apague outras configurações nem sobrescreva personalizações sem comparar.
+
+EXEMPLOS
+/davi-auditoria-publicacao Audite meu projeto antes de publicar. Verifique segredos, limites de custo, injeções, direitos dos titulares e SEO público. Traga evidências e prioridades, sem alterar arquivos.
+/davi-ux-ui-design Redesenhe a jornada de cadastro respeitando a marca e a stack. Considere clareza, acessibilidade, privacidade e recuperação de erros.
+
+CRITÉRIOS CORRIGIDOS EM RELAÇÃO AO MATERIAL DE REFERÊNCIA
+Build e execução são fases diferentes. Configuração pública não é necessariamente segredo; credenciais privadas não podem ser incorporadas ao cliente. Sanitização isolada não resolve SQL injection ou prompt injection. A verificação de identidade é necessária ao atender pedidos de dados; CPF/e-mail isolados não autorizam acesso. Consentimento não é a única hipótese legal. O prazo do art. 19 da LGPD não deve ser generalizado a todos os direitos. Robots.txt não controla acesso. Sitemap não garante indexação e llms.txt não é requisito do Google. Consulte as fontes oficiais incluídas nas novas skills.
+
+As duas novas skills tiveram a estrutura validada; a auditoria foi exercitada em um cenário sintético. Isso não equivale a auditoria do seu produto. O uso no Cursor depende dos arquivos e ferramentas disponíveis.

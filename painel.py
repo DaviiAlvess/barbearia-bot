@@ -64,7 +64,8 @@ ESTILO = """
   background:var(--paper)
 }
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;color:var(--ink);background:
+html{max-width:100%;overflow-x:clip}
+body{margin:0;min-height:100vh;max-width:100%;overflow-x:clip;color:var(--ink);background:
   radial-gradient(1200px 480px at 10% -10%,#d9e0ec 0%,transparent 55%),
   radial-gradient(900px 420px at 100% 0%,#cfd7e6 0%,transparent 50%),
   var(--paper)}
@@ -85,7 +86,8 @@ textarea{min-height:84px;resize:vertical}
 label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin-top:4px}
 h1,h2,h3,p{margin:0}
 h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
-.shell{max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px))}
+.shell{width:100%;max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px));
+  overflow-x:clip}
 .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand-mark{display:inline-grid;place-items:center;width:44px;height:44px;
@@ -142,23 +144,25 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .install-tip strong{color:var(--ink)}
 .install-tip button{margin-top:8px}
 .card,.panel{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
-  padding:18px;margin-bottom:14px}
-.card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:14px;color:var(--ink)}
+  padding:18px;margin-bottom:14px;max-width:100%;min-width:0}
+.card h2,.card h3,.panel h2,.panel h3{font-size:17px;margin-bottom:10px;color:var(--ink)}
+.card > .vazio{margin:0 0 12px}
 .page-head{margin-bottom:16px}
 .page-head .eyebrow{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;
   color:var(--muted);margin-bottom:8px}
 .page-head h1{font-size:clamp(26px,5vw,34px);font-weight:650;margin-bottom:6px}
 .page-head p{color:var(--muted);font-size:14px;line-height:1.5}
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:12px;min-width:0}
 .toolbar a{color:var(--navy-mid);font-size:1.2rem;padding:4px 8px;font-weight:650}
-.toolbar b{font-size:1rem}
-.toolbar form{display:flex;gap:8px;align-items:center;margin:0}
-.toolbar input[type=date]{width:auto;margin:0;padding:8px 10px}
+.toolbar b{font-size:clamp(.92rem,3.6vw,1rem);min-width:0;flex:1 1 auto}
+.toolbar form{display:flex;gap:8px;align-items:center;margin:0;min-width:0;flex:1 1 160px}
+.toolbar input[type=date]{width:auto;min-width:0;flex:1 1 auto;margin:0;padding:8px 10px}
 .semana{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;
-  padding:4px 0 12px;margin:0 0 4px;scrollbar-width:none}
+  width:100%;max-width:100%;padding:4px 2px 12px;margin:0 0 4px;scrollbar-width:none;
+  overscroll-behavior-x:contain}
 .semana::-webkit-scrollbar{display:none}
-.semana a{flex:1 0 3.4rem;min-width:3.4rem;text-align:center;color:var(--ink);
-  border:1px solid var(--line);border-radius:12px;padding:8px 4px;background:var(--white);
+.semana a{flex:0 0 auto;min-width:3.6rem;text-align:center;color:var(--ink);
+  border:1px solid var(--line);border-radius:12px;padding:8px 6px;background:var(--white);
   font-size:.78rem;font-weight:600;line-height:1.25}
 .semana a:hover{background:var(--navy-soft)}
 .semana a.hoje{border-color:var(--navy-mid);box-shadow:inset 0 0 0 1px #c5d0e6}
@@ -166,12 +170,28 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a .n{display:block;font-size:1.05rem;font-weight:700;margin-top:2px}
 .semana a .vazio-dia{color:var(--muted);font-weight:500}
 .semana a.ativo .vazio-dia{color:#c5d0e6}
-.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
-table{width:100%;border-collapse:collapse;min-width:480px}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+table{width:100%;border-collapse:collapse}
+.table-wrap > table{min-width:480px}
 th,td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;
   vertical-align:top;font-size:13px}
 th{color:var(--muted);font-size:12px;font-weight:650}
 td small{color:var(--muted)}
+.agenda-dia{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.agenda-dia > li{display:grid;gap:10px;padding:12px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;min-width:0}
+.agenda-dia .agenda-topo{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;
+  gap:6px 12px}
+.agenda-dia .hora{font-size:1.05rem;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums}
+.agenda-dia .barbeiro{font-size:13px;font-weight:650;color:var(--muted)}
+.agenda-dia .servico{font-size:15px;font-weight:650;color:var(--ink);word-break:break-word}
+.agenda-dia .cliente{display:block;margin-top:2px;font-size:14px;color:var(--ink);word-break:break-word}
+.agenda-dia .cliente small{display:block;margin-top:2px;color:var(--muted);font-size:12px}
+.agenda-dia .agenda-rodape{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:10px;margin-top:2px}
+.agenda-dia .preco{font-size:14px;font-weight:700;color:var(--ink)}
+.agenda-dia form{margin:0}
+.agenda-dia button.perigo{min-height:40px;padding:8px 14px}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
@@ -196,12 +216,26 @@ details.setup-google[open] summary{margin-bottom:10px}
 .passos{line-height:1.65;padding-left:1.2rem;color:var(--ink)}
 .text-link{color:var(--navy-mid);font-weight:650;font-size:13px}
 .text-link:hover{text-decoration:underline}
-.form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
-.form-row > *{flex:1 1 140px;margin:0}
-.form-row button{flex:0 0 auto;margin-bottom:12px}
-.stack-form{display:grid;gap:12px}
-.stack-form label{display:grid;gap:6px}
+/* Campos lado a lado só em tela larga; no celular empilha (senão Data/Hora tortos). */
+.form-row{display:grid;grid-template-columns:1fr;gap:12px;align-items:start;min-width:0}
+.form-row > *{min-width:0;margin:0;display:grid;gap:6px}
+.form-row label{margin:0}
+.form-row input,.form-row select,.form-row textarea{width:100%;margin:0;min-width:0}
+.form-row button{width:100%;margin:0}
+.stack-form{display:grid;gap:14px;min-width:0}
+.stack-form > .vazio,.stack-form > .ok,.stack-form > .erro,.stack-form > .aviso{margin:0}
 .alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
+@media(min-width:640px){
+  .form-row{grid-template-columns:1fr 1fr}
+  .form-row button{width:auto;justify-self:start}
+}
+@media(max-width:560px){
+  .shell{padding-left:12px;padding-right:12px}
+  .card,.panel{padding:14px 12px}
+  .toolbar form{flex:1 1 100%}
+  .nav-bottom{gap:4px;padding-left:8px;padding-right:8px}
+  .nav-bottom a{font-size:12px;padding:10px 4px}
+}
 /* Auth (login) */
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
@@ -896,13 +930,23 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     itens = agenda.agenda_do_dia(d)
     # barbeiro vê a agenda toda do salão, mas marca no próprio nome
     total = sum(i["preco"] or 0 for i in itens)
+    # Lista em cartões (mobile-first): tabela larga cortava Cancelar e Valor no celular.
     linhas = "".join(
-        f"<tr><td>{e(i['inicio'][11:])}</td><td>{e(i['barbeiro'])}</td><td>{e(i['servico'])}</td>"
-        f"<td>{e(i['nome_cliente'] or '')}<br><small>{e(i['telefone'])}</small></td>"
-        f"<td>R$ {i['preco'] or 0:.2f}</td><td><form method=post action=/cancelar "
-        f"onsubmit=\"return confirm('Cancelar este horário?')\"><input type=hidden name=id value={i['id']}>"
-        f"<input type=hidden name=data value={d.isoformat()}><button class=perigo>Cancelar</button>"
-        f"</form></td></tr>" for i in itens)
+        "<li>"
+        f'<div class="agenda-topo"><span class="hora">{e(i["inicio"][11:])}</span>'
+        f'<span class="barbeiro">{e(i["barbeiro"])}</span></div>'
+        f'<div><div class="servico">{e(i["servico"])}</div>'
+        f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
+        f'<small>{e(i["telefone"])}</small></span></div>'
+        f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
+        f'<form method=post action=/cancelar '
+        f"onsubmit=\"return confirm('Cancelar este horário?')\">"
+        f'<input type=hidden name=id value={i["id"]}>'
+        f'<input type=hidden name=data value={d.isoformat()}>'
+        f'<button class=perigo type=submit>Cancelar</button></form></div>'
+        "</li>"
+        for i in itens
+    )
     anterior, proximo = d - timedelta(days=1), d + timedelta(days=1)
     # Faixa da semana: 3 dias antes … 10 dias depois do dia aberto (fácil pular)
     inicio_faixa = d - timedelta(days=3)
@@ -977,8 +1021,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     </div>
     {semana_html}
     <p class=total>{len(itens)} atendimentos · R$ {total:.2f}</p>
-    {"<table><tr><th>Hora</th><th>Barbeiro</th><th>Serviço</th><th>Cliente</th><th>Valor</th><th></th></tr>"
-     + linhas + "</table>" if itens else
+    {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
      "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
     {form_marcar}"""
     if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
