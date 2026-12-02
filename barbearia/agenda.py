@@ -600,7 +600,7 @@ def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
 
 
 def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
-            exceto_ids: set[int] | None = None):
+            exceto_ids: set[int] | None = None, status_forcado: str | None = None):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
@@ -618,15 +618,18 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
     # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
     # ao abrir segunda conexão dentro da transação (autonomia/faltas/reservas).
     from barbearia import autonomia
-    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
-    try:
-        lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
-        if lim > 0 and db.faltas_cliente(telefone) >= lim:
-            status = "pendente"
-    except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).warning(
-            "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
-        )
+    if status_forcado in ("confirmado", "pendente"):
+        status = status_forcado
+    else:
+        status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+        try:
+            lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
+            if lim > 0 and db.faltas_cliente(telefone) >= lim:
+                status = "pendente"
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
+            )
 
     motivos: list[str] = []
     with db.conexao(imediata=True) as con:
@@ -747,10 +750,14 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
     if not row:
         raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
     # Ignora o próprio horário ao checar conflito (senão remarcar no mesmo slot falha).
+    # Mantém o status do antigo: com confirmação manual, remarcar não pode
+    # cancelar um confirmado e deixar só um pendente no lugar.
+    status_antigo = row["status"] if row["status"] in ("confirmado", "pendente") else "confirmado"
     novo = agendar(
         telefone, row["nome_cliente"], nova_data, nova_hora, row["servico"],
         barbeiro or row["barbeiro"],
         exceto_ids={int(agendamento_id)},
+        status_forcado=status_antigo,
     )
     cancelar(telefone, agendamento_id)
     return {"ok": True, "antigo": row["inicio"], "antigo_barbeiro": row["barbeiro"], "novo": novo}
@@ -770,7 +777,11 @@ def entrar_lista_espera(telefone, data_txt, servico, barbeiro=None):
 
 
 def quem_esperava(data_iso, barbeiro):
-    """Depois de um cancelamento: devolve quem está na espera daquele dia e marca como avisado."""
+    """Depois de um cancelamento: quem ainda espera aquele dia e tem horário livre.
+
+    Não marca `avisado` aqui — só depois do WhatsApp sair com sucesso
+    (`marcar_lista_espera_avisado`), senão falha de envio silencia a pessoa para sempre.
+    """
     sid = _sid()
     with db.conexao() as con:
         rows = con.execute(
@@ -778,19 +789,32 @@ def quem_esperava(data_iso, barbeiro):
                AND (barbeiro IS NULL OR barbeiro = ?) ORDER BY id""",
             (sid, data_iso, barbeiro),
         ).fetchall()
-        avisar = []
-        for r in rows:
-            try:
-                livres = horarios_livres(r["data"], r["servico"], r["barbeiro"])
-            except ErroAgenda:
-                continue
-            horas = [h for hs in livres.get("livres_por_barbeiro", {}).values() for h in hs]
-            if horas:
-                con.execute("UPDATE lista_espera SET avisado = 1 WHERE salao_id = ? AND id = ?",
-                            (sid, r["id"]))
-                avisar.append({"telefone": r["telefone"], "data": r["data"], "servico": r["servico"],
-                               "horarios": sorted(set(horas))[:3]})
+    avisar = []
+    for r in rows:
+        try:
+            livres = horarios_livres(r["data"], r["servico"], r["barbeiro"])
+        except ErroAgenda:
+            continue
+        horas = [h for hs in livres.get("livres_por_barbeiro", {}).values() for h in hs]
+        if horas:
+            avisar.append({
+                "id": r["id"],
+                "telefone": r["telefone"],
+                "data": r["data"],
+                "servico": r["servico"],
+                "horarios": sorted(set(horas))[:3],
+            })
     return avisar
+
+
+def marcar_lista_espera_avisado(espera_id: int) -> bool:
+    """Marca entrada da lista como avisada (idempotente). True se ainda estava pendente."""
+    with db.conexao(imediata=True) as con:
+        cur = con.execute(
+            "UPDATE lista_espera SET avisado = 1 WHERE salao_id = ? AND id = ? AND avisado = 0",
+            (_sid(), int(espera_id)),
+        )
+        return cur.rowcount > 0
 
 
 # ---------- fidelidade ----------
