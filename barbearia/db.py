@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -172,6 +173,10 @@ MIGRACOES = {
     },
     "usuarios": {
         "barbeiro_nome": "TEXT",
+    },
+    "bloqueios": {
+        "hora_inicio": "TEXT",  # NULL = dia inteiro; HH:MM = faixa
+        "hora_fim": "TEXT",
     },
 }
 
@@ -798,15 +803,109 @@ def listar_barbeiros() -> dict[str, dict[str, Any]]:
                 continue
             if 0 <= fi <= 6:
                 folgas.append(fi)
-        out[nome] = {
+        item = {
             "folgas": sorted(set(folgas)),
             "especialidade": str(val.get("especialidade") or "")[:80],
         }
+        alm = _normalizar_almoco_bloco(val.get("almoco"))
+        if alm:
+            item["almoco"] = alm
+        por_dia = _normalizar_almoco_por_dia(val.get("almoco_por_dia"))
+        if por_dia:
+            item["almoco_por_dia"] = por_dia
+        out[nome] = item
     return out or _barbeiros_padrao()
 
 
+def _hhmm_ok(txt: str | None) -> str | None:
+    t = (txt or "").strip()
+    if not re.fullmatch(r"[0-2]?\d:[0-5]\d", t or ""):
+        return None
+    h, m = map(int, t.split(":"))
+    if h > 23:
+        return None
+    return f"{h:02d}:{m:02d}"
+
+
+def _normalizar_almoco_bloco(val: Any) -> dict[str, str] | None:
+    if not isinstance(val, dict):
+        return None
+    ini = _hhmm_ok(val.get("inicio") or val.get("inicio_hm"))
+    fim = _hhmm_ok(val.get("fim") or val.get("fim_hm"))
+    if not ini or not fim or ini >= fim:
+        return None
+    return {"inicio": ini, "fim": fim}
+
+
+def _normalizar_almoco_por_dia(val: Any) -> dict[str, dict[str, str] | None]:
+    """Mapa weekday(0-6) → {inicio,fim} ou None (sem almoço naquele dia)."""
+    if not isinstance(val, dict):
+        return {}
+    out: dict[str, dict[str, str] | None] = {}
+    for k, v in val.items():
+        try:
+            dia = str(int(k))
+            if not (0 <= int(dia) <= 6):
+                continue
+        except (TypeError, ValueError):
+            continue
+        if v in (None, "", False):
+            out[dia] = None
+            continue
+        bloco = _normalizar_almoco_bloco(v)
+        if bloco:
+            out[dia] = bloco
+    return out
+
+
+def almoco_salao() -> dict[str, Any]:
+    """Almoço do salão: modo fixo ou por dia da semana.
+
+    Formato: {
+      "modo": "fixo" | "por_dia",
+      "fixo": {"inicio","fim"} | null,
+      "por_dia": {"0": {...}|null, ...}
+    }
+    """
+    import config
+    padrao = None
+    if getattr(config, "ALMOCO", None):
+        padrao = {"inicio": config.ALMOCO[0], "fim": config.ALMOCO[1]}
+    bruto = obter_config("almoco_json")
+    if not bruto:
+        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+    try:
+        dados = json.loads(bruto)
+    except json.JSONDecodeError:
+        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+    if not isinstance(dados, dict):
+        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+    modo = "por_dia" if dados.get("modo") == "por_dia" else "fixo"
+    return {
+        "modo": modo,
+        "fixo": _normalizar_almoco_bloco(dados.get("fixo")) or padrao,
+        "por_dia": _normalizar_almoco_por_dia(dados.get("por_dia")),
+    }
+
+
+def salvar_almoco_salao(*, modo: str, fixo: dict | None = None,
+                        por_dia: dict | None = None) -> None:
+    modo = "por_dia" if modo == "por_dia" else "fixo"
+    payload = {
+        "modo": modo,
+        "fixo": _normalizar_almoco_bloco(fixo) if fixo is not None else None,
+        "por_dia": _normalizar_almoco_por_dia(por_dia or {}),
+    }
+    if modo == "fixo" and not payload["fixo"]:
+        # limpar = herda config.py
+        payload["fixo"] = None
+    salvar_config("almoco_json", json.dumps(payload, ensure_ascii=False))
+
+
 def salvar_barbeiros(barbeiros: dict[str, dict] | list[dict]) -> None:
-    """Persiste a equipe. Aceita dict ou lista de {nome, especialidade, folgas}."""
+    """Persiste a equipe. Aceita dict ou lista de {nome, especialidade, folgas, almoco...}."""
+    # preserva almoço já salvo se a lista nova não trouxer o campo
+    atual = listar_barbeiros()
     normalizado: dict[str, dict] = {}
     pares = barbeiros.items() if isinstance(barbeiros, dict) else ((b.get("nome"), b) for b in barbeiros)
     for nome, val in pares:
@@ -823,13 +922,50 @@ def salvar_barbeiros(barbeiros: dict[str, dict] | list[dict]) -> None:
                 continue
             if 0 <= fi <= 6:
                 folgas.append(fi)
-        normalizado[nome] = {
+        antigo = atual.get(nome) or {}
+        item = {
             "folgas": sorted(set(folgas)),
             "especialidade": str(val.get("especialidade") or "")[:80],
         }
+        if "almoco" in val:
+            alm = _normalizar_almoco_bloco(val.get("almoco"))
+            if alm:
+                item["almoco"] = alm
+        elif antigo.get("almoco"):
+            item["almoco"] = antigo["almoco"]
+        if "almoco_por_dia" in val:
+            por = _normalizar_almoco_por_dia(val.get("almoco_por_dia"))
+            if por:
+                item["almoco_por_dia"] = por
+        elif antigo.get("almoco_por_dia"):
+            item["almoco_por_dia"] = antigo["almoco_por_dia"]
+        normalizado[nome] = item
     if not normalizado:
         raise ValueError("Informe ao menos um profissional.")
     salvar_config("barbeiros", json.dumps(normalizado, ensure_ascii=False))
+
+
+def salvar_almoco_barbeiro(nome: str, *, almoco: dict | None = None,
+                           almoco_por_dia: dict | None = None,
+                           limpar: bool = False) -> None:
+    """Almoço personalizado do profissional (ou limpa para herdar o do salão)."""
+    nome = (nome or "").strip()
+    equipe = listar_barbeiros()
+    chave = next((k for k in equipe if k.lower() == nome.lower()), None)
+    if not chave:
+        raise ValueError("Profissional não encontrado.")
+    info = dict(equipe[chave])
+    if limpar:
+        # chave presente + valor vazio = apagar (não herdar o antigo em salvar_barbeiros)
+        info["almoco"] = None
+        info["almoco_por_dia"] = {}
+    else:
+        if almoco is not None:
+            info["almoco"] = _normalizar_almoco_bloco(almoco)
+        if almoco_por_dia is not None:
+            info["almoco_por_dia"] = _normalizar_almoco_por_dia(almoco_por_dia)
+    equipe[chave] = info
+    salvar_barbeiros(equipe)
 
 
 def remover_barbeiro(nome: str) -> bool:

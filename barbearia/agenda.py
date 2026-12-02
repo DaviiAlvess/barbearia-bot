@@ -153,17 +153,24 @@ def _hm(d: date, hhmm: str):
     return datetime(d.year, d.month, d.day, h, m)
 
 
-def _bloqueios(d: date):
+def _bloqueios(d: date) -> list[dict]:
     with db.conexao() as con:
-        rows = con.execute("SELECT barbeiro, motivo FROM bloqueios WHERE salao_id = ? AND data = ?",
-                           (_sid(), d.isoformat())).fetchall()
+        rows = con.execute(
+            """SELECT id, barbeiro, motivo, hora_inicio, hora_fim
+               FROM bloqueios WHERE salao_id = ? AND data = ?""",
+            (_sid(), d.isoformat()),
+        ).fetchall()
     return [dict(r) for r in rows]
+
+
+def _eh_dia_inteiro(b: dict) -> bool:
+    return not (b.get("hora_inicio") or "").strip()
 
 
 def motivo_fechado(d: date):
     """Se a barbearia inteira estiver bloqueada nesse dia (feriado etc.), devolve o motivo."""
     for b in _bloqueios(d):
-        if b["barbeiro"] is None:
+        if b["barbeiro"] is None and _eh_dia_inteiro(b):
             return b["motivo"] or "fechado"
     return None
 
@@ -179,9 +186,68 @@ def expediente(d: date):
 def barbeiros_do_dia(d: date):
     if not expediente(d):
         return []
-    de_folga = {b["barbeiro"] for b in _bloqueios(d) if b["barbeiro"]}
+    # só folga de DIA INTEIRO tira o barbeiro; faixa (almoço/ausência) só bloqueia o horário
+    de_folga = {
+        b["barbeiro"] for b in _bloqueios(d)
+        if b["barbeiro"] and _eh_dia_inteiro(b)
+    }
     return [b for b, info in barbeiros().items()
             if d.weekday() not in info.get("folgas", []) and b not in de_folga]
+
+
+def _intervalo_almoco(d: date, barbeiro: str | None) -> tuple[datetime, datetime] | None:
+    """Almoço efetivo do dia: personalizado do barbeiro → salão → config.py."""
+    wd = str(d.weekday())
+    if barbeiro:
+        info = barbeiros().get(barbeiro) or {}
+        por = info.get("almoco_por_dia") or {}
+        if wd in por:
+            bloco = por[wd]
+            if not bloco:
+                return None  # explicitamente sem almoço nesse dia
+            return _hm(d, bloco["inicio"]), _hm(d, bloco["fim"])
+        if info.get("almoco"):
+            a = info["almoco"]
+            return _hm(d, a["inicio"]), _hm(d, a["fim"])
+
+    salao = db.almoco_salao()
+    if salao.get("modo") == "por_dia":
+        por = salao.get("por_dia") or {}
+        if wd in por:
+            bloco = por[wd]
+            if not bloco:
+                return None
+            return _hm(d, bloco["inicio"]), _hm(d, bloco["fim"])
+        # dia sem entrada em por_dia → cai no fixo / config
+    fixo = salao.get("fixo")
+    if fixo:
+        return _hm(d, fixo["inicio"]), _hm(d, fixo["fim"])
+    if getattr(config, "ALMOCO", None):
+        return _hm(d, config.ALMOCO[0]), _hm(d, config.ALMOCO[1])
+    return None
+
+
+def _faixas_bloqueadas(d: date, barbeiro: str | None) -> list[tuple[datetime, datetime, str]]:
+    """Intervalos do dia em que ninguém marca (ausência/almoço bloqueado no painel)."""
+    saida: list[tuple[datetime, datetime, str]] = []
+    for b in _bloqueios(d):
+        if _eh_dia_inteiro(b):
+            continue  # dia inteiro já tratado em expediente / barbeiros_do_dia
+        ini_hm = (b.get("hora_inicio") or "").strip()
+        fim_hm = (b.get("hora_fim") or "").strip()
+        if not ini_hm or not fim_hm:
+            continue
+        try:
+            a1, a2 = _hm(d, ini_hm), _hm(d, fim_hm)
+        except ValueError:
+            continue
+        if a1 >= a2:
+            continue
+        dono = b.get("barbeiro")
+        # NULL = salão todo; senão só aquele barbeiro
+        if dono is None or (barbeiro and dono == barbeiro):
+            saida.append((a1, a2, b.get("motivo") or "indisponível"))
+    return saida
 
 
 def _ocupados(con, barbeiro, d: date):
@@ -193,17 +259,45 @@ def _ocupados(con, barbeiro, d: date):
     return [(datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)) for r in rows]
 
 
-def _cabe(inicio, fim, d, ocupados):
+def _sobrepoe(inicio, fim, a1, a2) -> bool:
+    return inicio < a2 and fim > a1
+
+
+def _cabe(inicio, fim, d, ocupados, barbeiro: str | None = None):
     abre, fecha = expediente(d)
-    if inicio < abre or fim > fecha:
+    if not abre or inicio < abre or fim > fecha:
         return False
-    if config.ALMOCO:
-        a1, a2 = _hm(d, config.ALMOCO[0]), _hm(d, config.ALMOCO[1])
-        if inicio < a2 and fim > a1:
+    alm = _intervalo_almoco(d, barbeiro)
+    if alm and _sobrepoe(inicio, fim, alm[0], alm[1]):
+        return False
+    for a1, a2, _motivo in _faixas_bloqueadas(d, barbeiro):
+        if _sobrepoe(inicio, fim, a1, a2):
             return False
     if inicio < agora() + timedelta(minutes=15):  # não agenda no passado nem em cima da hora
         return False
-    return all(not (inicio < o_fim and fim > o_ini) for o_ini, o_fim in ocupados)
+    return all(not _sobrepoe(inicio, fim, o_ini, o_fim) for o_ini, o_fim in ocupados)
+
+
+def por_que_nao_cabe(inicio, fim, d, ocupados, barbeiro: str | None = None) -> str | None:
+    """Motivo humano se o slot não estiver livre (None = livre)."""
+    abre_fecha = expediente(d)
+    if not abre_fecha:
+        return motivo_fechado(d) or "fechado nesse dia"
+    abre, fecha = abre_fecha
+    if inicio < abre or fim > fecha:
+        return "fora do expediente"
+    alm = _intervalo_almoco(d, barbeiro)
+    if alm and _sobrepoe(inicio, fim, alm[0], alm[1]):
+        return f"almoço ({alm[0].strftime('%H:%M')}–{alm[1].strftime('%H:%M')})"
+    for a1, a2, motivo in _faixas_bloqueadas(d, barbeiro):
+        if _sobrepoe(inicio, fim, a1, a2):
+            return f"{motivo} ({a1.strftime('%H:%M')}–{a2.strftime('%H:%M')})"
+    if inicio < agora() + timedelta(minutes=15):
+        return "horário já passou ou está muito em cima"
+    for o_ini, o_fim in ocupados:
+        if _sobrepoe(inicio, fim, o_ini, o_fim):
+            return f"já marcado ({o_ini.strftime('%H:%M')}–{o_fim.strftime('%H:%M')})"
+    return None
 
 
 def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
@@ -257,18 +351,47 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     abre, fecha = expediente(d)
     livres_por = {}
     ocupados_por = {}
+    bloqueios_por = {}
     with db.conexao() as con:
         for b in equipe:
             ocup = _ocupados(con, b, d)
             ocupados_por[b] = _ocupados_detalhe(con, b, d)
+            alm = _intervalo_almoco(d, b)
+            faixas = _faixas_bloqueadas(d, b)
+            bloqueios_por[b] = {
+                "almoco": (
+                    f"{alm[0].strftime('%H:%M')}–{alm[1].strftime('%H:%M')}" if alm else None
+                ),
+                "ausencias": [
+                    {
+                        "inicio": a1.strftime("%H:%M"),
+                        "fim": a2.strftime("%H:%M"),
+                        "motivo": motivo,
+                    }
+                    for a1, a2, motivo in faixas
+                ],
+            }
             livres, t = [], abre
             while t + duracao <= fecha:
-                if _cabe(t, t + duracao, d, ocup):
+                if _cabe(t, t + duracao, d, ocup, b):
                     livres.append(t.strftime("%H:%M"))
                 t += passo
             livres_por[b] = livres
 
     total_livres = sum(len(v) for v in livres_por.values())
+    if total_livres == 0:
+        mensagem = (
+            f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
+            f"para {servico}. Diga isso ao cliente — não invente horário. "
+            "Ofereça outro dia ou entrar_lista_espera."
+        )
+    else:
+        mensagem = (
+            f"{total_livres} horário(s) livre(s) reais. "
+            "Fale SOMENTE os de livres_por_barbeiro. Se o cliente pedir um horário que não "
+            "está na lista, diga que está marcado/indisponível (veja ocupados_por_barbeiro "
+            "e bloqueios_por_barbeiro) — nunca invente vaga."
+        )
     return {
         "data": d.isoformat(),
         "dia_semana": DIAS_SEMANA[d.weekday()],
@@ -278,11 +401,14 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         "intervalo_min": config.INTERVALO_AGENDA,
         "livres_por_barbeiro": livres_por,
         "ocupados_por_barbeiro": ocupados_por,
+        "bloqueios_por_barbeiro": bloqueios_por,
         "total_livres": total_livres,
+        "mensagem": mensagem,
         "regra": (
-            f"Só entram horários em que o serviço '{servico}' ({mins} min) cabe inteiro, "
-            "sem sobrepor atendimento já marcado, almoço ou fechamento. "
-            "Nunca invente horário fora de livres_por_barbeiro."
+            f"ÚNICA fonte de verdade: livres_por_barbeiro. "
+            f"Só entram horários em que '{servico}' ({mins} min) cabe inteiro, "
+            "sem bater em atendimento marcado, almoço ou ausência bloqueada. "
+            "Se total_livres=0, diga que não tem vaga. NUNCA invente horário."
         ),
     }
 
@@ -334,16 +460,32 @@ def checar_horario_pedido(data_txt, hora: str, servico, barbeiro=None) -> dict:
         }
 
     algum_livre = any(v["livre"] for v in por_barbeiro.values())
+    # motivo extra (almoço / ausência) quando não há cliente marcado
+    d = ler_data(base["data"])
+    mins = int(base["duracao_min"])
+    inicio = _hm(d, hora_norm)
+    fim = inicio + timedelta(minutes=mins)
+    with db.conexao() as con:
+        for b, info in por_barbeiro.items():
+            if info["livre"] or info.get("ocupado_com"):
+                continue
+            motivo = por_que_nao_cabe(inicio, fim, d, _ocupados(con, b, d), b)
+            info["motivo"] = motivo
     return {
         **{k: base[k] for k in ("data", "dia_semana", "servico", "preco", "duracao_min")},
         "hora_pedida": hora_norm,
         "livre": algum_livre,
         "por_barbeiro": por_barbeiro,
+        "mensagem": (
+            f"{hora_norm} está livre." if algum_livre else
+            f"{hora_norm} NÃO está livre. Diga o motivo (ocupado_com ou motivo) e "
+            "ofereça só horários de livres_ate_fechar — não invente."
+        ),
         "regra": (
             "Se livre=true, confirme com o dono e use agendar_para_cliente. "
-            "Se livre=false, diga QUEM está no horário (ocupado_com.nome_cliente, "
-            "servico, inicio–fim) e ofereça mais_proximo + livres_ate_fechar; "
-            "só marque depois que ele aprovar um horário."
+            "Se livre=false, diga QUEM está no horário (ocupado_com) ou o motivo "
+            "(almoço/ausência) e ofereça mais_proximo + livres_ate_fechar; "
+            "só marque depois que ele aprovar um horário da lista."
         ),
     }
 
@@ -395,11 +537,13 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
 
+    motivos: list[str] = []
     with db.conexao(imediata=True) as con:
         for b in candidatos:
             if b not in barbeiros_do_dia(d):
                 continue
-            if _cabe(inicio, fim, d, _ocupados(con, b, d)):
+            ocup = _ocupados(con, b, d)
+            if _cabe(inicio, fim, d, ocup, b):
                 cur = con.execute(
                     """INSERT INTO agendamentos
                        (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim)
@@ -421,9 +565,16 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                     "salvo_no_app": True,
                 }
                 break
+            motivo = por_que_nao_cabe(inicio, fim, d, ocup, b)
+            if motivo:
+                motivos.append(f"{b}: {motivo}")
         else:
             quem = barbeiro or "nenhum barbeiro"
-            raise ErroAgenda(f"Esse horário não está livre para {quem}. Consulte os horários livres de novo.")
+            extra = f" ({'; '.join(motivos)})" if motivos else ""
+            raise ErroAgenda(
+                f"Esse horário não está livre para {quem}{extra}. "
+                "Consulte ver_horarios_livres de novo e só ofereça o que vier na lista."
+            )
     # fora do lock: espelha no Google Agenda se o dono conectou a conta
     google_ok = False
     try:
@@ -614,34 +765,106 @@ def resumo_dias(inicio: date | None = None, dias: int = 7) -> list[dict]:
     return saida
 
 
-# ---------- bloqueios (folga, feriado) ----------
-def bloquear(data_txt, barbeiro=None, motivo=None):
+# ---------- bloqueios (folga, feriado, ausência por faixa) ----------
+def _norm_hm(hora: str | None) -> str | None:
+    if hora is None or not str(hora).strip():
+        return None
+    try:
+        return datetime.strptime(str(hora).strip()[:5], "%H:%M").strftime("%H:%M")
+    except ValueError as exc:
+        raise ErroAgenda("Hora inválida, use HH:MM (ex.: 12:00).") from exc
+
+
+def bloquear(data_txt, barbeiro=None, motivo=None, hora_inicio=None, hora_fim=None):
+    """Bloqueia dia inteiro OU uma faixa (ausência / fora da barbearia).
+
+    hora_inicio/hora_fim vazios = dia inteiro (folga/feriado).
+    Com faixa: só aqueles horários ficam indisponíveis; o resto do dia segue.
+    """
     d = ler_data(data_txt)
     barbeiro = achar_barbeiro(barbeiro)
+    hi = _norm_hm(hora_inicio)
+    hf = _norm_hm(hora_fim)
+    if (hi and not hf) or (hf and not hi):
+        raise ErroAgenda("Para bloquear um pedaço do dia, informe início e fim (HH:MM).")
+    if hi and hf and hi >= hf:
+        raise ErroAgenda("O início do bloqueio precisa ser antes do fim.")
     sid = _sid()
     with db.conexao() as con:
-        con.execute("INSERT INTO bloqueios (salao_id, data, barbeiro, motivo) VALUES (?, ?, ?, ?)",
-                    (sid, d.isoformat(), barbeiro, motivo))
-        afetados = con.execute(
-            """SELECT id, telefone, nome_cliente, barbeiro, servico, inicio FROM agendamentos
+        con.execute(
+            """INSERT INTO bloqueios (salao_id, data, barbeiro, motivo, hora_inicio, hora_fim)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (sid, d.isoformat(), barbeiro, motivo, hi, hf),
+        )
+        rows = con.execute(
+            """SELECT id, telefone, nome_cliente, barbeiro, servico, inicio, fim FROM agendamentos
                WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?
                  AND (? IS NULL OR barbeiro = ?)""",
             (sid, d.isoformat() + "%", barbeiro, barbeiro),
         ).fetchall()
-    return [dict(r) for r in afetados]  # o dono precisa remarcar esses clientes
+    afetados = []
+    for r in rows:
+        if hi and hf:
+            a_ini = datetime.strptime(r["inicio"], FMT)
+            a_fim = datetime.strptime(r["fim"], FMT)
+            if not _sobrepoe(a_ini, a_fim, _hm(d, hi), _hm(d, hf)):
+                continue
+        afetados.append(dict(r))
+    return afetados  # o dono/barbeiro precisa remarcar esses clientes
 
 
-def desbloquear(data_txt, barbeiro=None):
-    d = ler_data(data_txt)
-    barbeiro = achar_barbeiro(barbeiro)
+def desbloquear(data_txt, barbeiro=None, hora_inicio=None, hora_fim=None, bloqueio_id=None):
+    """Remove bloqueio. Preferir bloqueio_id; senão data+(barbeiro)+(faixa opcional)."""
+    sid = _sid()
     with db.conexao() as con:
+        if bloqueio_id is not None:
+            n = con.execute(
+                "DELETE FROM bloqueios WHERE salao_id = ? AND id = ?",
+                (sid, int(bloqueio_id)),
+            ).rowcount
+            return n
+        d = ler_data(data_txt)
+        barbeiro = achar_barbeiro(barbeiro)
+        hi = _norm_hm(hora_inicio)
+        hf = _norm_hm(hora_fim)
         if barbeiro:
-            n = con.execute("DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro = ?",
-                            (_sid(), d.isoformat(), barbeiro)).rowcount
+            if hi and hf:
+                n = con.execute(
+                    """DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro = ?
+                       AND hora_inicio = ? AND hora_fim = ?""",
+                    (sid, d.isoformat(), barbeiro, hi, hf),
+                ).rowcount
+            else:
+                n = con.execute(
+                    """DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro = ?
+                       AND (hora_inicio IS NULL OR hora_inicio = '')""",
+                    (sid, d.isoformat(), barbeiro),
+                ).rowcount
         else:
-            n = con.execute("DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro IS NULL",
-                            (_sid(), d.isoformat())).rowcount
+            if hi and hf:
+                n = con.execute(
+                    """DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro IS NULL
+                       AND hora_inicio = ? AND hora_fim = ?""",
+                    (sid, d.isoformat(), hi, hf),
+                ).rowcount
+            else:
+                n = con.execute(
+                    """DELETE FROM bloqueios WHERE salao_id = ? AND data = ? AND barbeiro IS NULL
+                       AND (hora_inicio IS NULL OR hora_inicio = '')""",
+                    (sid, d.isoformat()),
+                ).rowcount
     return n
+
+
+def listar_bloqueios_futuros() -> list[dict]:
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT id, data, barbeiro, motivo, hora_inicio, hora_fim
+               FROM bloqueios WHERE salao_id = ? AND data >= ?
+               ORDER BY data, COALESCE(hora_inicio, ''), id""",
+            (_sid(), agora().date().isoformat()),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ---------- avaliação pós-atendimento ----------

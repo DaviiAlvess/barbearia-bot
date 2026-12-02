@@ -204,8 +204,12 @@ def _texto_funcionamento() -> str:
             linhas.append(f"- {nome}: fechado")
         else:
             linhas.append(f"- {nome}: {slot[0]} às {slot[1]}")
-    almoco = getattr(config, "ALMOCO", None)
-    extra = f"\nAlmoço: {almoco[0]}–{almoco[1]}." if almoco else ""
+    try:
+        from barbearia import persona as _persona
+        extra = f"\nAlmoço: {_persona._texto_almoco()}."
+    except Exception:  # noqa: BLE001
+        almoco = getattr(config, "ALMOCO", None)
+        extra = f"\nAlmoço: {almoco[0]}–{almoco[1]}." if almoco else ""
     return "Funcionamento:\n" + "\n".join(linhas) + extra
 
 

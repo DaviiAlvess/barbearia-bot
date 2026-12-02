@@ -27,13 +27,15 @@ DECLARACOES = [
     {
         "name": "ver_horarios_livres",
         "description": "Consulta a agenda REAL de um dia para um serviço: desconta o que já "
-                       "está marcado e só devolve horários em que a DURAÇÃO do serviço cabe "
-                       "inteira (sem bater em outro cliente, almoço ou fechamento). "
+                       "está marcado, almoço e ausências bloqueadas; só devolve horários em "
+                       "que a DURAÇÃO do serviço cabe inteira. "
                        "Use SEMPRE antes de oferecer/confirmar horário ou quando o cliente "
                        "pedir 'todos os horários', 'o que tem vago', 'quais livres'. "
                        "Precisa do serviço (a duração muda o que cabe). "
-                       "Data AAAA-MM-DD via resolver_data. Fale só com livres_por_barbeiro — "
-                       "nunca invente. ocupados_por_barbeiro mostra o que já foi preenchido.",
+                       "Data AAAA-MM-DD via resolver_data. Fale SOMENTE livres_por_barbeiro — "
+                       "nunca invente. Se total_livres=0, diga que não tem vaga. "
+                       "Se pedirem um horário fora da lista: está marcado ou indisponível "
+                       "(ocupados_por_barbeiro / bloqueios_por_barbeiro).",
         "parameters": {
             "type": "object",
             "properties": {

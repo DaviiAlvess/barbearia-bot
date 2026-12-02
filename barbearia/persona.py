@@ -27,6 +27,32 @@ def _horarios():
     return "; ".join(out)
 
 
+def _texto_almoco() -> str:
+    """Resumo do almoço configurado no painel (não inventar fora disso)."""
+    try:
+        info = db.almoco_salao()
+    except Exception:  # noqa: BLE001
+        info = {}
+    if info.get("modo") == "por_dia" and info.get("por_dia"):
+        partes = []
+        for i, nome in enumerate(agenda.DIAS_SEMANA):
+            bloco = (info.get("por_dia") or {}).get(str(i))
+            if str(i) not in (info.get("por_dia") or {}):
+                continue
+            if bloco is None:
+                partes.append(f"{nome}: sem almoço")
+            else:
+                partes.append(f"{nome}: {bloco['inicio']}–{bloco['fim']}")
+        if partes:
+            return "por dia — " + "; ".join(partes)
+    fixo = (info or {}).get("fixo")
+    if fixo:
+        return f"{fixo['inicio']}–{fixo['fim']}"
+    if getattr(config, "ALMOCO", None):
+        return f"{config.ALMOCO[0]}–{config.ALMOCO[1]}"
+    return "não configurado"
+
+
 def _periodo(h):
     return "bom dia" if h < 12 else "boa tarde" if h < 18 else "boa noite"
 
@@ -165,12 +191,15 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
 1) Nome → lembrar_cliente (se ainda não tiver)
 2) Serviço exato da lista ({nomes_serv}) — SEM serviço não dá para saber o tempo e os vagos mudam
 3) Data do cliente → resolver_data → use dia_semana/data devolvidos
-4) ver_horarios_livres (obrigatório) — a ferramenta já olhou o que está PREENCHIDO e o que CABE
-   com a duração do serviço. Só fale horários que vierem em livres_por_barbeiro.
+4) ver_horarios_livres (obrigatório) — a ferramenta já olhou o que está PREENCHIDO, almoço,
+   ausência e o que CABE com a duração do serviço. Só fale horários de livres_por_barbeiro.
    - Pediu "tem vaga?" / "sugere um horário" → ofereça 2 ou 3 livres, em linguagem natural.
    - Pediu "todos os horários", "quais tem", "lista completa", "o que está vago" → liste TODOS
      os livres da resposta (pode agrupar manhã/tarde). Pode citar de leve o que já está
-     ocupado (ocupados_por_barbeiro) se ajudar ("o 10:00 já foi"). Nunca invente vaga.
+     ocupado (ocupados_por_barbeiro) se ajudar ("o 10:00 já foi").
+   - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
+   - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
+     está marcado ou indisponível (almoço/ausência). Nunca invente vaga.
 5) Confirme numa frase humana: nome + serviço + dia_semana/data + hora (+ barbeiro). Espere "sim"
 6) Só depois do "sim": chame agendar. NUNCA diga que está marcado sem o retorno ok da ferramenta.
 7) agendar → confirme com o que a ferramenta devolveu + endereço, sem textão.
@@ -194,7 +223,7 @@ Calendário oficial (única fonte de dia da semana; use resolver_data para conve
 
 A BARBEARIA:
 - Endereço: {db.endereco()}
-- Funcionamento: {_horarios()}. Almoço: {config.ALMOCO[0]}-{config.ALMOCO[1]} se houver.
+- Funcionamento: {_horarios()}. Almoço: {_texto_almoco()}.
 - Pagamento: {config.FORMAS_PAGAMENTO}
 Serviços (única lista válida):
 {servicos}
@@ -243,7 +272,7 @@ Serviços válidos: {nomes_serv}
 {servicos}
 Equipe:
 {equipe}
-Funcionamento: {_horarios()}. Almoço: {config.ALMOCO[0]}-{config.ALMOCO[1]}.
+Funcionamento: {_horarios()}. Almoço: {_texto_almoco()}.
 Endereço: {endereco}
 
 {treino_conversa.bloco_dono(periodo)}
