@@ -351,9 +351,119 @@ def test_ia_fora_do_ar_responde_humano():
             raise ErroIA("503")
     bot = Atendente(Quebrada())
     r = bot.responder(TEL, "oi")[0]
-    assert r in humanizar.SEM_IA
     assert "sistema" not in r.lower() and "internet" not in r.lower() and "trav" not in r.lower()
-    assert db.carregar_conversa(TEL)[0] == []
+    # saudação: resposta pronta humanizada (não genérica seca)
+    assert "leo" in r.lower() or "léo" in r.lower() or "marcar" in r.lower() or "preço" in r.lower() or "preco" in r.lower()
+    hist, _, _ = db.carregar_conversa(TEL)
+    assert hist and hist[-1]["role"] == "model"
+
+
+def test_fallback_pronto_por_situacao():
+    """Sem Gemini: preço manda tabela; endereço manda local; marcar pede o que falta."""
+    from barbearia import respostas_prontas
+    from barbearia.contexto_conversa import preparar_turno
+
+    class Quebrada:
+        def gerar(self, *a):
+            from barbearia.ia import ErroIA
+            raise ErroIA("503")
+
+    bot = Atendente(Quebrada())
+    preco = "\n".join(bot.responder(TEL, "manda a tabela de preços"))
+    assert "R$" in preco and "Corte" in preco
+    assert "sistema" not in preco.lower()
+
+    db.salvar_conversa(TEL, [], 0)
+    end = "\n".join(bot.responder(TEL, "qual o endereço?"))
+    assert db.endereco().split(",")[0] in end or "Rua" in end or "fica" in end.lower()
+
+    pac = preparar_turno("quero corte sábado", hist=[], cliente={})
+    txt = respostas_prontas.montar("quero corte sábado", pacote=pac)
+    assert "Corte" in txt or "corte" in txt.lower()
+    assert "sábado" in txt.lower() or "sabado" in txt.lower() or "dia" in txt.lower()
+    assert humanizar.em_baloes(txt)
+
+
+def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
+    """Mensagem que falhou vai pra fila; reenvio marca enviado; igual não duplica."""
+    import time as _time
+
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    eid = db.enfileirar_envio(TEL, "Oi Guilherme, seguindo a marcação.", instance="barbearia", erro="closed")
+    assert eid > 0
+    eid2 = db.enfileirar_envio(TEL, "Oi Guilherme, seguindo a marcação.", instance="barbearia", erro="closed")
+    assert eid2 == eid
+    assert db.contar_fila_envio() == 1
+
+    # força pronto pra agora
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE id = ?", (eid,))
+
+    def fake_enviar(numero, texto, instance=None):
+        assert numero == TEL
+        assert "Guilherme" in texto
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", fake_enviar)
+    monkeypatch.setattr(operacao, "garantir_conexao", lambda instance: "open")
+    n = operacao.drenar_fila(1, "barbearia")
+    assert n == 1
+    assert db.contar_fila_envio() == 0
+
+    # falha → volta pra fila com tentativa
+    db.enfileirar_envio(TEL, "segunda tentativa", instance="barbearia", erro="x", delay_seg=0)
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
+
+    def falha(*a, **k):
+        raise ErroEnvio("Connection Closed")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    assert db.contar_fila_envio() == 1
+    pend = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend and pend[0]["tentativas"] >= 1
+
+
+def test_gemini_preserva_thought_signature():
+    """Gemini 3.x exige thoughtSignature de volta no functionCall."""
+    from barbearia.ia import _limpar_part, _sanitizar_historico
+
+    part = _limpar_part({
+        "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+        "thoughtSignature": "abc123",
+        "thought": "lixo interno",
+    })
+    assert part["thoughtSignature"] == "abc123"
+    assert "thought" not in part
+
+    quebrado = _sanitizar_historico([
+        {"role": "user", "parts": [{"text": "sou o Gui"}]},
+        {"role": "model", "parts": [{
+            "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+        }]},
+        {"role": "user", "parts": [{
+            "functionResponse": {"name": "lembrar_cliente", "response": {"ok": True}},
+        }]},
+        {"role": "user", "parts": [{"text": "quero corte"}]},
+    ])
+    assert not any("functionCall" in p for h in quebrado for p in h["parts"])
+    assert not any("functionResponse" in p for h in quebrado for p in h["parts"])
+    assert quebrado[-1]["parts"][0]["text"] == "quero corte"
+
+    ok = _sanitizar_historico([
+        {"role": "user", "parts": [{"text": "sou o Gui"}]},
+        {"role": "model", "parts": [{
+            "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+            "thoughtSignature": "sig",
+        }]},
+        {"role": "user", "parts": [{
+            "functionResponse": {"name": "lembrar_cliente", "response": {"ok": True}},
+        }]},
+    ])
+    assert any("functionCall" in p for h in ok for p in h["parts"])
+    assert any("functionResponse" in p for h in ok for p in h["parts"])
 
 
 def test_guardrails_bloqueia_sistema_e_servico_fantasma():
@@ -383,10 +493,12 @@ def test_dica_sim_nao_curto():
     assert "recusou" in _dica_resposta_curta("não").lower()
     assert "recusou" in _dica_resposta_curta("vou pensar").lower()
     assert _dica_resposta_curta("quero marcar sábado") is None
+    amb = _dica_resposta_curta("sim", bloquear_sim=True).lower()
+    assert "ambíguo" in amb or "opção" in amb or "opcao" in amb
 
 
 def test_contexto_conversa_extrai_slots_e_intencao():
-    from barbearia import contexto_conversa
+    from barbearia import contexto_conversa, guardrails
     dica = contexto_conversa.dica_turno(
         "kero corte sabado 15h com o Rafael, sou o João",
         hist=[],
@@ -400,14 +512,58 @@ def test_contexto_conversa_extrai_slots_e_intencao():
     assert "Não peça de novo" in dica
 
     hist = [{"role": "model", "parts": [{"text": "Prefere 14:00 ou 15:00?"}]}]
-    amb = contexto_conversa.dica_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
-    assert amb and "mais de um horário" in amb.lower()
+    amb = contexto_conversa.preparar_turno("pode", hist=hist, cliente={"nome": "João"}, pendentes=[])
+    assert amb["coach"] and "mais de um horário" in amb["coach"].lower()
+    assert amb["bloquear_sim_curto"] is True
+
+    # "Preço" na fork tabela x marcar → força mostrar tabela, não pular pra marcar
+    hist_fork = [{"role": "model", "parts": [{
+        "text": "Beleza, José Raimundo. Quer ver a tabela de preços ou já quer marcar?",
+    }]}]
+    preco = contexto_conversa.preparar_turno(
+        "Preço", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert preco["intencao"] == "preco"
+    assert any(i["tipo"] == "tabela" for i in preco["injecoes"])
+    assert preco["coach"] and ("PROIBIDO" in preco["coach"] or "OBRIGATÓRIO" in preco["coach"])
+    assert "PREÇOS/TABELA" in preco["coach"]
+
+    marcar = contexto_conversa.preparar_turno(
+        "já quero marcar", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert marcar["intencao"] == "marcar"
+    assert "não force a tabela" in marcar["coach"].lower()
+
+    sim_amb = contexto_conversa.preparar_turno(
+        "sim", hist=hist_fork, cliente={"nome": "José Raimundo"}, pendentes=[],
+    )
+    assert sim_amb["intencao"] == "fork_ambiguo" and sim_amb["bloquear_sim_curto"]
+
+    vazia = contexto_conversa.preparar_turno(
+        "Quais ?",
+        hist=[{"role": "model", "parts": [{"text": "Quer marcar algum desses?"}]}],
+        cliente={"nome": "José Raimundo"},
+        pendentes=[],
+    )
+    assert vazia["intencao"] == "preco" and any(i["tipo"] == "tabela" for i in vazia["injecoes"])
+
+    end = contexto_conversa.preparar_turno("onde fica?", hist=[], cliente=None, pendentes=[])
+    assert end["intencao"] == "endereco" and any(i["tipo"] == "endereco" for i in end["injecoes"])
+
+    func = contexto_conversa.preparar_turno("que horas abre?", hist=[], cliente=None, pendentes=[])
+    assert func["intencao"] == "funcionamento" and any(
+        i["tipo"] == "funcionamento" for i in func["injecoes"]
+    )
+
+    # guardrail: oferta vazia sem lista → completa com tabela
+    corrigido = guardrails.sanitizar_resposta("Quer marcar algum desses?")
+    assert "R$" in corrigido and "Quer marcar algum" in corrigido
 
 
 def test_baloes():
     assert humanizar.em_baloes("**Oi!**\n\nTudo bem?") == ["Oi!", "Tudo bem?"]
     assert len(humanizar.em_baloes("a\n\nb\n\nc\n\nd")) == 3
-    assert 0.5 < humanizar.tempo_digitando("oi") < 7
+    assert 0.2 < humanizar.tempo_digitando("oi") < 5
     assert humanizar.suavizar_tom("Claro! Beleza, Marcos.") == "Beleza, Marcos."
     assert "Perfeito" not in humanizar.em_baloes("Perfeito! Fechou às 14h.")[0]
     baloes_pin = humanizar.em_baloes("Fechado, Marcos! Sábado às 14:00.\n📍 Rua Exemplo, 123")
@@ -526,9 +682,9 @@ def test_followup_conversa_esquecida(monkeypatch):
     ])
     bot = Atendente(ia)
     bot.responder(TEL, "tem horário sábado com o rafael?")
-    # simula silêncio de 3h
+    # simula silêncio além do follow-up de papo aberto (~12 min)
     hist, _, _ = db.carregar_conversa(TEL)
-    parado = _time.time() - 3 * 3600
+    parado = _time.time() - 20 * 60
     db.salvar_conversa(TEL, hist, parado)
 
     msgs = bot.mensagens_programadas()
@@ -538,11 +694,26 @@ def test_followup_conversa_esquecida(monkeypatch):
 
     # se já agendou, não manda follow-up de conversa (só lembretes de agenda, se houver)
     agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
-    db.salvar_conversa(TEL, hist, _time.time() - 3 * 3600)
+    db.salvar_conversa(TEL, hist, _time.time() - 20 * 60)
     db.marcar_followup(TEL, 0)  # libera de novo
     msgs2 = Atendente(FakeIA([])).mensagens_programadas()
     assert not any("ainda quer marcar" in m[1].lower() or "conseguiu decidir" in m[1].lower()
                    for m in msgs2)
+
+
+def test_followup_cliente_sem_resposta_do_bot():
+    """Se o cliente falou e o bot não devolveu texto, retoma em ~90s."""
+    import time as _time
+
+    from barbearia.atendente import _cliente_aguardando_resposta
+
+    hist = [{"role": "user", "parts": [{"text": "quero marcar corte"}]}]
+    assert _cliente_aguardando_resposta(hist) is True
+    db.salvar_conversa(TEL, hist, _time.time() - 120)
+    db.marcar_followup(TEL, 0)
+    msgs = Atendente(FakeIA([])).mensagens_programadas()
+    assert len(msgs) == 1 and msgs[0][0] == TEL
+    assert "tô aqui" in msgs[0][1].lower() or "demora" in msgs[0][1].lower() or "voltei" in msgs[0][1].lower()
 
 
 def test_persona_sempre_ve_agendamentos_pendentes():
@@ -639,7 +810,19 @@ def test_painel(monkeypatch):
     # sem login: redireciona para página HTML (não JSON)
     r = c.get("/", follow_redirects=False)
     assert r.status_code == 303 and "/login" in r.headers["location"]
-    assert "Entrar" in c.get("/login").text and "Senha" in c.get("/login").text
+    login_html = c.get("/login").text
+    assert "Entrar" in login_html and "Senha" in login_html
+    assert 'class="auth-stage"' in login_html and 'class="auth-brand"' in login_html
+    assert 'src="/static/logo-agendbarber-claro.png"' in login_html
+    assert c.get("/static/logo-agendbarber-claro.png").status_code == 200
+    assert c.get("/static/logo-agendbarber.png").status_code == 200
+    assert c.get("/static/favicon.ico").status_code == 200
+    assert c.get("/static/capa-agendbarber.png").status_code == 200
+    assert c.get("/static/icons/icon-512-maskable.png").status_code == 200
+    assert 'href="/cadastro"' not in login_html
+    assert "admin" in login_html.lower() and "usuário" in login_html.lower()
+    assert c.get("/cadastro", follow_redirects=False).status_code == 303
+    assert "/login" in c.get("/cadastro", follow_redirects=False).headers["location"]
     assert c.post("/login", data={"senha": "errada", "next": "/"}).status_code == 200
     assert "Senha incorreta" in c.post("/login", data={"senha": "errada", "next": "/"}).text
     _login_painel(c)
@@ -1016,26 +1199,21 @@ def test_painel_admin_e_donos_separados(monkeypatch):
                    follow_redirects=False)
     assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
+    assert "Acesso:" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
 
-    # admin troca senha e usuário
+    # admin troca usuário e senha num passo
     r = admin.post(
-        "/admin/usuarios/dono2/senha",
-        data={"senha": "senha99"},
+        "/admin/usuarios/dono2/salvar",
+        data={"novo_username": "dono-centro", "senha": "ab12"},
         follow_redirects=False,
     )
-    assert r.status_code == 303 and "ok=senha" in r.headers["location"]
-    r = admin.post(
-        "/admin/usuarios/dono2/renomear",
-        data={"novo_username": "dono-centro"},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303 and "dono-centro" in r.headers["location"]
+    assert r.status_code == 303 and "dono-centro" in r.headers["location"] and "ok=salvo" in r.headers["location"]
     assert contas.instance_evolution(2).startswith("salao-2-")
 
     dono2 = TestClient(painel.app)
     r = dono2.post(
         "/login",
-        data={"username": "dono-centro", "senha": "senha99", "next": "/"},
+        data={"username": "dono-centro", "senha": "ab12", "next": "/"},
         follow_redirects=False,
     )
     assert r.status_code == 303 and r.headers["location"] == "/"
@@ -1079,10 +1257,84 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     )
     assert "ok=desativado" in r.headers["location"]
     assert "/login" in dono2.get("/", follow_redirects=False).headers["location"]
-    assert dono2.post("/login", data={"username": "dono-centro", "senha": "senha99"}).status_code == 200
+    assert dono2.post("/login", data={"username": "dono-centro", "senha": "ab12"}).status_code == 200
 
     # cookie adulterado (troca de salão) não vale
     token = dono1.cookies.get(painel.COOKIE_SESSAO)
     falso = token.replace("|dono|1|", "|dono|2|")
     intruso = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: falso})
     assert "/login" in intruso.get("/", follow_redirects=False).headers["location"]
+
+
+def test_barbeiro_marca_no_painel(monkeypatch):
+    """Dono cria acesso; barbeiro entra e marca no próprio nome (mesmo se mandar outro)."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    assert "Marcar horário" in dono.get("/").text
+    assert "Acesso ao painel (barbeiro)" in dono.get("/profissionais").text
+
+    r = dono.post(
+        "/profissionais/acesso",
+        data={"barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=acesso" in r.headers["location"]
+    assert contas.autenticar("rafael", "rafa12")["papel"] == "barbeiro"
+    assert contas.acesso_barbeiro(1, "Rafael")["username"] == "rafael"
+
+    barb = TestClient(painel.app)
+    r = barb.post(
+        "/login",
+        data={"username": "rafael", "senha": "rafa12", "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    home = barb.get(f"/?data={SABADO}")
+    assert home.status_code == 200
+    assert "Marcar horário" in home.text
+    assert "Rafael" in home.text
+    assert 'aria-label="Menu do barbeiro"' in home.text
+    assert 'href="/estoque"' not in home.text
+    assert barb.get("/estoque", follow_redirects=False).status_code == 403
+    assert barb.get("/profissionais", follow_redirects=False).status_code == 403
+
+    # tenta marcar como Diego, mas o servidor força Rafael
+    r = barb.post(
+        "/agendar",
+        data={
+            "data": SABADO,
+            "hora": "14:00",
+            "servico": "Corte",
+            "barbeiro": "Diego",
+            "nome_cliente": "Cliente do Rafael",
+            "telefone": "5575999888777",
+            "voltar_data": SABADO,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=marcado" in r.headers["location"]
+    itens = agenda.agenda_do_dia(agenda.ler_data(SABADO))
+    marcado = [i for i in itens if i["nome_cliente"] == "Cliente do Rafael"]
+    assert len(marcado) == 1 and marcado[0]["barbeiro"] == "Rafael"
+
+    # folga só no próprio nome
+    folgas = barb.get("/bloqueios")
+    assert folgas.status_code == 200 and "Minha folga" in folgas.text
+    r = barb.post(
+        "/bloquear",
+        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
+            (QUARTA,),
+        ).fetchone()
+    assert row and row["barbeiro"] == "Rafael"

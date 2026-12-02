@@ -2,6 +2,7 @@
 Funciona com qualquer canal (terminal, WhatsApp...)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import random
@@ -11,7 +12,16 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from datetime import timedelta
 
-from barbearia import agenda, contexto_conversa, db, ferramentas, guardrails, humanizar, persona
+from barbearia import (
+    agenda,
+    contexto_conversa,
+    db,
+    ferramentas,
+    guardrails,
+    humanizar,
+    persona,
+    respostas_prontas,
+)
 from barbearia.ia import ErroIA, _limpar_part
 
 log = logging.getLogger(__name__)
@@ -23,8 +33,13 @@ MAX_CARACTERES = 1500           # textos maiores são cortados (evita abuso e ga
 LIMITE_MENSAGENS = 12           # máximo de mensagens por cliente...
 JANELA_SEGUNDOS = 60            # ...dentro desta janela
 HORARIO_SILENCIO = (21, 8)      # não manda lembrete/avaliação entre 21h e 8h
-FOLLOWUP_MIN_HORAS = 2          # silêncio mínimo antes de retomar conversa esquecida
+# Cliente falou e o bot não devolveu texto: retoma em ~1,5 min
+FOLLOWUP_SEM_RESPOSTA_SEG = 90
+# Papo aberto (bot perguntou e o cliente sumiu): retoma em ~12 min
+FOLLOWUP_ABERTO_SEG = 12 * 60
 FOLLOWUP_MAX_HORAS = 18         # depois disso, deixa quieto (próximo "oi" reabre)
+# Compatível com testes/docs antigos
+FOLLOWUP_MIN_HORAS = FOLLOWUP_ABERTO_SEG / 3600
 
 Enviar = Callable[[str, str], None]
 
@@ -95,11 +110,17 @@ def _eh_dono(telefone: str) -> bool:
     return (telefone or "").strip() == dono
 
 
-def _dica_resposta_curta(texto: str) -> str | None:
+def _dica_resposta_curta(texto: str, *, bloquear_sim: bool = False) -> str | None:
     """Ajuda a IA a interpretar 'sim'/'não' curtos no WhatsApp."""
     t = (texto or "").strip().lower()
     t = t.replace("!", "").replace(".", "").replace(",", "").strip()
     if t in _CONFIRMACOES:
+        if bloquear_sim:
+            return (
+                "[Dica: a última pergunta tinha mais de uma opção. "
+                "Esse 'sim' é ambíguo — pergunte qual opção o cliente quer. "
+                "Não avance sozinho.]"
+            )
         return ("[Dica: o cliente confirmou com uma resposta curta. "
                 "Trate como SIM à sua última pergunta e avance (agendar/cancelar/etc.).]")
     if t in _NEGACOES:
@@ -139,6 +160,28 @@ def _parece_atendimento_aberto(hist: list[dict]) -> bool:
     return False
 
 
+def _cliente_aguardando_resposta(hist: list[dict]) -> bool:
+    """True se a última fala útil é do cliente (ou o bot travou no meio de uma ferramenta)."""
+    for h in reversed(hist or []):
+        parts = h.get("parts") or []
+        if not parts:
+            continue
+        so_ferramenta = all(
+            ("functionResponse" in p or "functionCall" in p) and "text" not in p
+            for p in parts
+        )
+        if so_ferramenta:
+            # functionCall do model sem texto = turno incompleto
+            if h.get("role") == "model" and any("functionCall" in p for p in parts):
+                return True
+            continue
+        if h.get("role") == "user" and any((p.get("text") or "").strip() for p in parts):
+            return True
+        if h.get("role") == "model" and any((p.get("text") or "").strip() for p in parts):
+            return False
+    return False
+
+
 class Atendente:
     def __init__(self, ia, enviar: Enviar | None = None):
         """ia: objeto com .gerar(instrucoes, historico, ferramentas)
@@ -152,9 +195,12 @@ class Atendente:
         """Manda mensagem por iniciativa do bot e guarda para dar contexto à próxima resposta."""
         if not self._enviar_canal:
             return
+        resultado = self._enviar_canal(telefone, texto)
+        # False = foi só pra fila (outbox); o aviso entra quando realmente sair
+        if resultado is False:
+            return
         if not _eh_dono(telefone):
             db.guardar_aviso(telefone, texto)
-        self._enviar_canal(telefone, texto)
 
     def responder(self, telefone: str, texto: str) -> list[str]:
         """Recebe a mensagem do cliente e devolve a lista de balões de resposta."""
@@ -190,21 +236,64 @@ class Atendente:
                 texto_ia = (f"[Contexto: antes desta mensagem, você mandou para o cliente: "
                             f"\"{' | '.join(avisos)}\". Ele está respondendo a isso.]\n{texto}")
                 conversa_nova = False  # ele está respondendo a nós; não cumprimenta do zero
-            dica = _dica_resposta_curta(texto)
+            pendentes = agenda.agendamentos_futuros(telefone)
+            cliente = db.obter_cliente(telefone)
+            pacote = contexto_conversa.preparar_turno(
+                texto, hist=hist, cliente=cliente, pendentes=pendentes,
+            )
+            dica = _dica_resposta_curta(
+                texto, bloquear_sim=bool(pacote.get("bloquear_sim_curto")),
+            )
             if dica:
                 texto_ia = f"{dica}\n{texto_ia}"
                 conversa_nova = False
 
-            pendentes = agenda.agendamentos_futuros(telefone)
-            cliente = db.obter_cliente(telefone)
-            coach = contexto_conversa.dica_turno(
-                texto, hist=hist, cliente=cliente, pendentes=pendentes,
-            )
+            coach = pacote.get("coach")
             if coach:
                 texto_ia = f"{coach}\n{texto_ia}"
                 # conversa já rolando + pedido concreto → não reabre recepção
-                if hist and any(x in coach for x in ("serviço=", "quando=", "hora=", "marcar")):
+                if hist and any(
+                    x in coach for x in (
+                        "serviço=", "quando=", "hora=", "marcar", "preço", "preco",
+                        "TABELA", "OBRIGATÓRIO", "Endereço", "Funcionamento",
+                    )
+                ):
                     conversa_nova = False
+
+            # Injeções reais (tabela, endereço, etc.) — não dependem da IA chamar ferramenta
+            for inj in pacote.get("injecoes") or []:
+                tipo = inj.get("tipo")
+                corpo = (inj.get("texto") or "").strip()
+                if tipo == "tabela":
+                    tabela = ferramentas.executar("ver_tabela_servicos", {}, telefone)
+                    corpo = (tabela or {}).get("texto") or corpo
+                    if not corpo:
+                        continue
+                    texto_ia = (
+                        "[Tabela real já carregada — mostre estes serviços e preços AO CLIENTE "
+                        "neste turno, com os valores. Só depois pergunte se quer marcar. "
+                        "Não diga \"algum desses\" sem listar.]\n"
+                        f"{corpo}\n{texto_ia}"
+                    )
+                    conversa_nova = False
+                    continue
+                if tipo == "fidelidade":
+                    try:
+                        fid = agenda.fidelidade(telefone)
+                        if isinstance(fid, dict):
+                            corpo = (
+                                f"{inj.get('texto', '')}\n"
+                                f"Situação deste cliente: {fid}"
+                            ).strip()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if not corpo:
+                    continue
+                rotulo = inj.get("rotulo") or tipo or "Dado real"
+                texto_ia = (
+                    f"[{rotulo} — use só isto, sem inventar]\n{corpo}\n{texto_ia}"
+                )
+                conversa_nova = False
 
             modo_dono = _eh_dono(telefone)
             instrucoes = persona.montar(
@@ -224,26 +313,51 @@ class Atendente:
                 for aviso in avisos:  # devolve os avisos para não perder o contexto
                     db.guardar_aviso(telefone, aviso)
                 err = str(e).lower()
-                if "429" in err or "quota" in err or "resource_exhausted" in err:
-                    return [(
-                        "Tô com bastante movimento agora. Me manda de novo em alguns minutos "
-                        "que eu te atendo na hora, beleza?"
-                    )]
-                return [random.choice(humanizar.SEM_IA)]
+                cota = "429" in err or "quota" in err or "resource_exhausted" in err
+                if pacote.get("intencao") == "humano" and not cota:
+                    with contextlib.suppress(Exception):
+                        ferramentas.executar("chamar_atendente_humano", {}, telefone, self.enviar)
+                baloes = respostas_prontas.baloes_fallback(
+                    texto,
+                    pacote=pacote,
+                    cliente=cliente,
+                    pendentes=pendentes,
+                    telefone=telefone,
+                    cota=cota,
+                )
+                # Guarda turno do cliente + resposta pronta (continua o papo depois)
+                so_cliente = _cortar_historico(hist[: inicio_turno + 1])
+                hist_fb = so_cliente + [{"role": "model", "parts": [{"text": "\n\n".join(baloes)}]}]
+                db.salvar_conversa(telefone, hist_fb, agora)
+                db.marcar_followup(telefone, 0)
+                return baloes
 
             apagou = any(p.get("functionCall", {}).get("name") == "apagar_meus_dados"
                          for h in hist[inicio_turno:] for p in h["parts"])
             if not apagou:  # se o cliente pediu para apagar os dados, não guarda nem a conversa
                 db.salvar_conversa(telefone, _cortar_historico(hist), agora)
             limpa = humanizar.suavizar_tom(guardrails.sanitizar_resposta(resposta))
-            return humanizar.em_baloes(limpa) or ["Desculpa, não entendi bem. Pode me explicar de novo?"]
+            baloes = humanizar.em_baloes(limpa)
+            if not baloes:
+                # modelo devolveu vazio: resposta pronta da situação
+                baloes = respostas_prontas.baloes_fallback(
+                    texto, pacote=pacote, cliente=cliente, pendentes=pendentes, telefone=telefone,
+                )
+                db.marcar_followup(telefone, 0)
+                if not apagou:
+                    hist_fb = _cortar_historico(hist) + [
+                        {"role": "model", "parts": [{"text": "\n\n".join(baloes)}]},
+                    ]
+                    db.salvar_conversa(telefone, hist_fb, agora)
+                return baloes
+            return baloes
         finally:
             trava.release()
 
     def _rodar_ia(self, instrucoes: str, hist: list[dict], telefone: str) -> str:
         for _ in range(MAX_RODADAS_FERRAMENTA):
             conteudo = self.ia.gerar(instrucoes, hist, ferramentas.DECLARACOES)
-            # Guarda só campos aceitos pela API (sem thoughtSignature)
+            # Guarda campos aceitos pela API (inclui thoughtSignature do functionCall)
             parts = [lp for p in conteudo.get("parts") or [] if (lp := _limpar_part(p))]
             hist.append({"role": "model", "parts": parts})
             chamadas = [p["functionCall"] for p in parts if "functionCall" in p]
@@ -411,8 +525,9 @@ class Atendente:
     # ------------------------------------------------------------------
     def mensagens_programadas(self) -> list[tuple[str, str]]:
         """Lembretes, avaliações e retomada de conversas esquecidas: [(telefone, texto)]."""
+        # De noite: ainda retoma marcação no meio / cliente sem resposta (não deixa no vácuo).
         if em_horario_de_silencio():
-            return []
+            return self._followups_esquecidos(somente_urgente=True, incluir_marcacao_aberta=True)
         saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
@@ -426,13 +541,16 @@ class Atendente:
         saida.extend(self._followups_esquecidos())
         return saida
 
-    def _followups_esquecidos(self) -> list[tuple[str, str]]:
-        """Retoma conversas que pararam no meio do atendimento (sem insistir demais)."""
+    def _followups_esquecidos(
+        self, *, somente_urgente: bool = False, incluir_marcacao_aberta: bool = False,
+    ) -> list[tuple[str, str]]:
+        """Retoma conversas paradas: sem resposta do bot (urgente) ou papo aberto (mais cedo)."""
         agora = time.time()
         saida = []
+        # Janela larga; o filtro fino usa FOLLOWUP_SEM_RESPOSTA / FOLLOWUP_ABERTO
         for row in db.conversas_esquecidas(
             agora,
-            min_silencio=FOLLOWUP_MIN_HORAS * 3600,
+            min_silencio=FOLLOWUP_SEM_RESPOSTA_SEG,
             max_idade=FOLLOWUP_MAX_HORAS * 3600,
         ):
             telefone = row["telefone"]
@@ -442,27 +560,68 @@ class Atendente:
                 hist = json.loads(row["historico"]) if isinstance(row["historico"], str) else row["historico"]
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-            if not _parece_atendimento_aberto(hist or []):
+            hist = hist or []
+            silencio = agora - float(row["atualizado_em"] or 0)
+            aguardando = _cliente_aguardando_resposta(hist)
+            aberto = _parece_atendimento_aberto(hist)
+            ultima_bot = ""
+            for h in reversed(hist):
+                if h.get("role") != "model":
+                    continue
+                for p in reversed(h.get("parts") or []):
+                    if (p.get("text") or "").strip():
+                        ultima_bot = p["text"].strip()
+                        break
+                if ultima_bot:
+                    break
+            marcacao_meio = bool(
+                aberto and ultima_bot.endswith("?") and any(
+                    x in ultima_bot.lower()
+                    for x in ("horário", "horario", "barbeiro", "serviço", "servico", "dia", "prefere")
+                )
+            )
+            if somente_urgente and not aguardando and not (incluir_marcacao_aberta and marcacao_meio):
+                continue
+            if not aguardando and not aberto:
                 continue
             # já tem horário marcado: não fica cobrando; o lembrete de agenda cobre
             if agenda.agendamentos_futuros(telefone):
                 db.marcar_followup(telefone, agora)
                 continue
+            # Cliente sem resposta do bot: retoma rápido. Papo aberto / marcação: ~12 min (ou 5 se pergunta de agenda).
+            if aguardando and silencio < FOLLOWUP_SEM_RESPOSTA_SEG:
+                continue
+            limiar_aberto = 5 * 60 if marcacao_meio else FOLLOWUP_ABERTO_SEG
+            if not aguardando and silencio < limiar_aberto:
+                continue
             cliente = db.obter_cliente(telefone) or {}
-            nome = (cliente.get("nome") or "").split(" ")[0]
+            partes_nome = (cliente.get("nome") or "").split()
+            nome = partes_nome[0] if partes_nome else ""
             saud = f", {nome}" if nome else ""
-            texto = random.choice([
-                f"Oi{saud}! Vi que a gente ficou no meio do papo. Ainda quer marcar o horário?",
-                f"E aí{saud}, conseguiu decidir? Se quiser, eu fecho o horário pra você por aqui.",
-                f"Oi{saud}, passando de novo: ainda posso te ajudar a marcar? Se mudou de ideia, "
-                f"é só falar 👍",
-            ])
+            if aguardando:
+                texto = random.choice([
+                    f"Oi{saud}! Ainda tô aqui — me fala de novo o que você precisa que eu te ajudo agora.",
+                    f"E aí{saud}, me perde a demora. Quer marcar, ver preço ou horário? É só dizer.",
+                    f"Oi{saud}, voltei. Em que eu te ajudo: marcar horário, preço ou outra dúvida?",
+                ])
+            elif marcacao_meio:
+                texto = random.choice([
+                    f"Oi{saud}, a gente parou no meio da marcação. {ultima_bot.splitlines()[-1]}",
+                    f"E aí{saud}? Continua valendo — {ultima_bot.splitlines()[-1]}",
+                ])
+            else:
+                texto = random.choice([
+                    f"Oi{saud}! Vi que a gente ficou no meio do papo. Ainda quer marcar o horário?",
+                    f"E aí{saud}, conseguiu decidir? Se quiser, eu fecho o horário pra você por aqui.",
+                    f"Oi{saud}, passando de novo: ainda posso te ajudar a marcar? Se mudou de ideia, "
+                    f"é só falar 👍",
+                ])
             db.marcar_followup(telefone, agora)
             saida.append((telefone, texto))
         return saida
 
     def enviar_programadas(self) -> int:
-        """Manda lembretes, avaliações e follow-ups. Chame de tempos em tempos (ex.: a cada 5 min)."""
+        """Manda lembretes, avaliações e follow-ups. Chame com frequência (ex.: a cada 1 min)."""
         mensagens = self.mensagens_programadas()
         for telefone, texto in mensagens:
             self.enviar(telefone, texto)

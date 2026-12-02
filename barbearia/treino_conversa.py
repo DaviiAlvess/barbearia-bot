@@ -24,10 +24,11 @@ Cliente: Pedro
 Você: [lembrar_cliente nome=Pedro]
 Fechado, Pedro. Te mando os serviços ou você já sabe o que quer?
 
-B2) Pediu a tabela
-Cliente: manda os preços / quero ver os serviços
+B2) Pediu a tabela (ou respondeu "Preço" / "tabela" na escolha)
+Cliente: Preço / manda os preços / quero ver os serviços
 Você: [ver_tabela_servicos]
-Aqui está a tabela: (só o retorno da ferramenta). Quer marcar algum?
+Aqui está a tabela: (liste serviço + preço do retorno). Quer marcar algum?
+ERRADO: pular a tabela e só perguntar "Quer marcar algum desses?"
 
 B3) Já conhece → marcar
 Cliente: já conheço, quero marcar / pode marcar

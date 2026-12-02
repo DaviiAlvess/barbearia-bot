@@ -85,8 +85,8 @@ def _agrupar_frases(frases: list[str], max_chars: int = 200) -> list[str]:
 
 
 def tempo_digitando(balao: str) -> float:
-    """Segundos de 'digitando...' proporcionais ao tamanho (como alguém digitando no celular)."""
-    return round(min(6.0, 0.8 + len(balao) / 28) * random.uniform(0.85, 1.15), 1)
+    """Segundos de 'digitando...' proporcionais ao tamanho (curto — prioriza velocidade)."""
+    return round(min(3.2, 0.35 + len(balao) / 55) * random.uniform(0.85, 1.1), 1)
 
 
 # Fallback se a IA falhar — NUNCA falar de sistema/internet/travamento

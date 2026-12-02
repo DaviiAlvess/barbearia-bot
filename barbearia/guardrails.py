@@ -82,6 +82,16 @@ def sanitizar_resposta(texto: str) -> str:
             return f"Sobre serviços, a gente tem estes:\n{lista}\nQual desses te interessa?"
         return ("No momento a tabela de serviços está vazia no painel. "
                 "Posso chamar alguém da equipe pra te atender?")
+
+    # "Quer marcar algum desses?" sem ter listado serviço/preço → completa com a tabela real
+    texto_n = _sem_acento(texto)
+    if re.search(r"\b(algum desses|alguma dessas|qual desses)\b", texto_n):
+        tem_preco = "r$" in texto_n or "rs " in texto_n
+        tem_servico = any(_sem_acento(s) in texto_n for s in permitidos)
+        if not tem_preco and not tem_servico:
+            lista = db.tabela_servicos_texto()
+            if lista:
+                return f"Temos estes serviços:\n{lista}\nQuer marcar algum?"
     return texto
 
 

@@ -1,9 +1,16 @@
 /* Service worker do painel Agendbarber — cache leve do shell para uso como app. */
-const CACHE = "agendbarber-shell-v1";
+const CACHE = "agendbarber-shell-v4";
 const SHELL = [
   "/static/manifest.webmanifest",
+  "/static/logo-agendbarber.png",
+  "/static/logo-agendbarber-claro.png",
+  "/static/capa-agendbarber.png",
+  "/static/favicon.ico",
+  "/static/icons/favicon-32.png",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
+  "/static/icons/icon-192-maskable.png",
+  "/static/icons/icon-512-maskable.png",
   "/static/icons/apple-touch-icon.png",
 ];
 

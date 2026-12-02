@@ -60,8 +60,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
-    papel TEXT NOT NULL,              -- admin | dono
+    papel TEXT NOT NULL,              -- admin | dono | barbeiro
     salao_id INTEGER,                 -- NULL = admin global
+    barbeiro_nome TEXT,               -- nome do profissional (papel barbeiro)
     ativo INTEGER NOT NULL DEFAULT 1,
     FOREIGN KEY (salao_id) REFERENCES saloes(id)
 );
@@ -134,6 +135,22 @@ CREATE TABLE IF NOT EXISTS estoque (
 );
 CREATE INDEX IF NOT EXISTS idx_estoque_salao_nome ON estoque (salao_id, nome);
 
+-- Outbox: mensagens que falharam no WhatsApp e precisam ser reenviadas
+CREATE TABLE IF NOT EXISTS fila_envio (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    instance TEXT NOT NULL DEFAULT '',
+    tentativas INTEGER NOT NULL DEFAULT 0,
+    proximo_em REAL NOT NULL DEFAULT 0,
+    ultimo_erro TEXT NOT NULL DEFAULT '',
+    criado_em REAL NOT NULL,
+    enviado_em REAL
+);
+CREATE INDEX IF NOT EXISTS idx_fila_envio_pendente
+    ON fila_envio (salao_id, enviado_em, proximo_em);
+
 {_DDL_CONFIGURACOES};
 """
 
@@ -152,6 +169,9 @@ MIGRACOES = {
     "saloes": {
         "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
         "evolution_instance": "TEXT NOT NULL DEFAULT ''",
+    },
+    "usuarios": {
+        "barbeiro_nome": "TEXT",
     },
 }
 
@@ -381,6 +401,98 @@ def conversas_esquecidas(agora: float, min_silencio: float = 2 * 3600,
             (_sid(), limiar_min, limiar_max, agora),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- fila de envio (outbox WhatsApp) ----------
+def enfileirar_envio(
+    telefone: str,
+    texto: str,
+    *,
+    instance: str = "",
+    erro: str = "",
+    salao_id: int | None = None,
+    delay_seg: float = 8.0,
+) -> int:
+    """Guarda mensagem para reenvio. Idempotente o bastante: não duplica o mesmo texto pendente."""
+    import time as _time
+    sid = int(salao_id if salao_id is not None else _sid())
+    tel = "".join(c for c in str(telefone) if c.isdigit())
+    txt = (texto or "").strip()
+    if not tel or not txt:
+        return 0
+    agora = _time.time()
+    with conexao() as con:
+        igual = con.execute(
+            """SELECT id FROM fila_envio
+               WHERE salao_id = ? AND telefone = ? AND texto = ? AND enviado_em IS NULL
+               ORDER BY id DESC LIMIT 1""",
+            (sid, tel, txt),
+        ).fetchone()
+        if igual:
+            con.execute(
+                """UPDATE fila_envio SET ultimo_erro = ?, proximo_em = ?
+                   WHERE id = ?""",
+                ((erro or "")[:300], agora + max(2.0, delay_seg), igual["id"]),
+            )
+            return int(igual["id"])
+        cur = con.execute(
+            """INSERT INTO fila_envio
+               (salao_id, telefone, texto, instance, tentativas, proximo_em, ultimo_erro, criado_em)
+               VALUES (?, ?, ?, ?, 0, ?, ?, ?)""",
+            (sid, tel, txt, (instance or "")[:80], agora + max(2.0, delay_seg),
+             (erro or "")[:300], agora),
+        )
+        return int(cur.lastrowid)
+
+
+def pendentes_envio(agora: float | None = None, limite: int = 30,
+                    salao_id: int | None = None) -> list[dict[str, Any]]:
+    import time as _time
+    sid = int(salao_id if salao_id is not None else _sid())
+    agora = float(agora if agora is not None else _time.time())
+    with conexao() as con:
+        rows = con.execute(
+            """SELECT id, salao_id, telefone, texto, instance, tentativas, proximo_em, ultimo_erro, criado_em
+               FROM fila_envio
+               WHERE salao_id = ? AND enviado_em IS NULL AND proximo_em <= ? AND tentativas < 12
+               ORDER BY id ASC LIMIT ?""",
+            (sid, agora, int(limite)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def marcar_envio_ok(envio_id: int) -> None:
+    import time as _time
+    with conexao() as con:
+        con.execute(
+            "UPDATE fila_envio SET enviado_em = ?, ultimo_erro = '' WHERE id = ?",
+            (_time.time(), int(envio_id)),
+        )
+
+
+def marcar_envio_falha(envio_id: int, erro: str, *, delay_seg: float = 15.0) -> None:
+    import time as _time
+    agora = _time.time()
+    with conexao() as con:
+        row = con.execute("SELECT tentativas FROM fila_envio WHERE id = ?", (int(envio_id),)).fetchone()
+        n = int(row["tentativas"] if row else 0) + 1
+        # backoff: 8, 16, 32… até ~3 min
+        espera = min(180.0, max(8.0, delay_seg) * (1.6 ** min(n, 6)))
+        con.execute(
+            """UPDATE fila_envio SET tentativas = ?, proximo_em = ?, ultimo_erro = ?
+               WHERE id = ?""",
+            (n, agora + espera, (erro or "")[:300], int(envio_id)),
+        )
+
+
+def contar_fila_envio(salao_id: int | None = None) -> int:
+    sid = int(salao_id if salao_id is not None else _sid())
+    with conexao() as con:
+        row = con.execute(
+            "SELECT COUNT(*) AS n FROM fila_envio WHERE salao_id = ? AND enviado_em IS NULL",
+            (sid,),
+        ).fetchone()
+    return int(row["n"] if row else 0)
 
 
 def apagar_dados_cliente(telefone: str) -> None:
