@@ -185,7 +185,7 @@ tr.estoque-baixo td{background:#f8e8e8}
 .stack-form{display:grid;gap:12px}
 .stack-form label{display:grid;gap:6px}
 .alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
-/* —— Auth (login / cadastro): composição full-bleed, marca em primeiro plano —— */
+/* —— Auth (login): composição full-bleed, marca em primeiro plano —— */
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
 body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
