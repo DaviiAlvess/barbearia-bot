@@ -6,6 +6,7 @@ Autenticação: header `apikey`.
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import os
 import time
@@ -25,6 +26,18 @@ WEBHOOK_EVENTS = [
     "CONNECTION_UPDATE",
     "QRCODE_UPDATED",
 ]
+
+# Pareamento: o painel mantém o MESMO QR na tela por até 5 minutos.
+# Sem isso, cada refresh (status + png) chama /connect de novo e o QR
+# muda/invalida antes do celular conseguir escanear.
+QR_SESSAO_SEGUNDOS = 300
+
+_qr_cache: dict[str, Any] = {
+    "base64": "",
+    "code": "",
+    "em": 0.0,
+    "sessao_em": 0.0,
+}
 
 
 def _headers() -> dict[str, str]:
@@ -183,26 +196,104 @@ def conectar() -> dict:
     return r.json() if r.content else {}
 
 
+def limpar_cache_qr() -> None:
+    _qr_cache.update(base64="", code="", em=0.0, sessao_em=0.0)
+
+
+def _idade_qr() -> int | None:
+    if not _qr_cache["base64"] or not _qr_cache["em"]:
+        return None
+    return max(0, int(time.time() - float(_qr_cache["em"])))
+
+
+def _sessao_qr() -> int | None:
+    if not _qr_cache["base64"] or not _qr_cache["sessao_em"]:
+        return None
+    return max(0, int(time.time() - float(_qr_cache["sessao_em"])))
+
+
+def _resposta_cache_qr() -> dict:
+    if not _qr_cache["base64"]:
+        return {}
+    return {
+        "base64": _qr_cache["base64"],
+        "code": _qr_cache.get("code") or "",
+        "idadeQrSegundos": _idade_qr(),
+        "sessaoQrSegundos": _sessao_qr(),
+        "restanteQrSegundos": max(0, QR_SESSAO_SEGUNDOS - (_sessao_qr() or 0)),
+    }
+
+
+def _sessao_qr_ativa() -> bool:
+    return bool(_qr_cache["base64"] and _qr_cache["sessao_em"] and (_sessao_qr() or 0) < QR_SESSAO_SEGUNDOS)
+
+
+def _guardar_qr(data: dict | None) -> dict:
+    """Atualiza o cache se a Evolution trouxe base64; senão devolve o cache."""
+    data = data or {}
+    b64 = data.get("base64") or ""
+    code = data.get("code") or ""
+    agora = time.time()
+    if b64:
+        _qr_cache["base64"] = b64
+        _qr_cache["code"] = code
+        _qr_cache["em"] = agora
+        if not _qr_cache["sessao_em"]:
+            _qr_cache["sessao_em"] = agora
+        return _resposta_cache_qr()
+    if _sessao_qr_ativa():
+        return _resposta_cache_qr()
+    return {}
+
+
+def obter_qr(*, forcar: bool = False) -> dict:
+    """QR estável para o painel: reutiliza o mesmo QR por até 5 minutos."""
+    if forcar:
+        limpar_cache_qr()
+    elif _sessao_qr_ativa():
+        # Não chama /connect: evita reinício da sessão e QR piscando na tela
+        return _resposta_cache_qr()
+
+    # Sessão de 5 min esgotada (ou primeiro acesso): pede QR novo
+    if _qr_cache["sessao_em"] and not _sessao_qr_ativa():
+        limpar_cache_qr()
+
+    return _guardar_qr(conectar())
+
+
 def logout() -> None:
-    with_context = True
+    limpar_cache_qr()
     try:
         r = _req("DELETE", f"/instance/logout/{INSTANCE}", timeout=30)
         if r.status_code >= 300:
             log.warning("logout %s: %s", r.status_code, r.text[:200])
     except requests.RequestException as exc:
         log.warning("logout: %s", exc)
-        with_context = False
-    if with_context:
-        time.sleep(1)
+    time.sleep(1)
+
+
+def apagar_instancia() -> None:
+    """Remove a instância (reset duro — evita bug de logout no Evolution 2.3.7)."""
+    limpar_cache_qr()
+    try:
+        r = _req("DELETE", f"/instance/delete/{INSTANCE}", timeout=45)
+        if r.status_code >= 300:
+            log.warning("delete instance %s: %s", r.status_code, r.text[:200])
+    except requests.RequestException as exc:
+        log.warning("delete instance: %s", exc)
+    time.sleep(1)
 
 
 def reiniciar_qr() -> dict:
-    """Desconecta e pede QR novo."""
-    if estado_conexao() == "missing":
-        garantir_instancia()
-        return conectar()
-    logout()
-    return conectar()
+    """Desconecta de verdade e pede QR novo (delete+create é mais confiável que só logout)."""
+    st = estado_conexao()
+    if st != "missing":
+        with contextlib.suppress(Exception):
+            logout()
+        with contextlib.suppress(Exception):
+            apagar_instancia()
+    garantir_instancia()
+    return obter_qr(forcar=True)
 
 
 def status_para_painel() -> dict:
@@ -220,6 +311,7 @@ def status_para_painel() -> dict:
             return {"conectado": False, "temQr": False, "erro": str(exc)}
 
     if st == "open":
+        limpar_cache_qr()
         return {
             "conectado": True,
             "temQr": False,
@@ -230,19 +322,22 @@ def status_para_painel() -> dict:
     if st == "unknown":
         return {"conectado": False, "temQr": False, "erro": f"Evolution sem resposta em {URL}"}
 
-    # connecting / close → tenta obter QR
-    data = conectar()
+    # connecting / close / refused → QR estável (cache 5 min)
+    data = obter_qr(forcar=False)
     b64 = (data or {}).get("base64") or ""
     return {
         "conectado": False,
         "temQr": bool(b64),
         "estado": st,
-        "idadeQrSegundos": 0 if b64 else None,
+        "idadeQrSegundos": (data or {}).get("idadeQrSegundos"),
+        "sessaoQrSegundos": (data or {}).get("sessaoQrSegundos"),
+        "restanteQrSegundos": (data or {}).get("restanteQrSegundos"),
+        "qrCode": (data or {}).get("code") or "",
     }
 
 
 def qr_png_bytes() -> bytes | None:
-    data = conectar()
+    data = obter_qr(forcar=False)
     b64 = (data or {}).get("base64") or ""
     if not b64:
         return None

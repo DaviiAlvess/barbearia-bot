@@ -47,7 +47,8 @@ services:
       - LOG_LEVEL=ERROR,WARN,INFO
       - CONFIG_SESSION_PHONE_CLIENT=Agendbarber
       - CONFIG_SESSION_PHONE_NAME=Chrome
-      - QRCODE_LIMIT=30
+      # ~5+ min de pareamento (Baileys renova o QR internamente ~20s)
+      - QRCODE_LIMIT=60
       - DEL_INSTANCE=false
       - WEBHOOK_GLOBAL_ENABLED=false
     volumes:

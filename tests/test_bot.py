@@ -644,6 +644,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     r = c.get("/whatsapp")
     assert r.status_code == 200
     assert "Escaneie o QR" in r.text and 'src="/whatsapp/qr.png' in r.text
+    assert "5 minutos" in r.text
     assert "conversa" not in r.text.lower()
     png = c.get("/whatsapp/qr.png")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
@@ -661,12 +662,49 @@ def test_painel_whatsapp_qr(monkeypatch):
     assert "Desconectar celular" in r.text
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
-    chamado = {"logout": 0, "conectar": 0}
-    monkeypatch.setattr(evo, "logout", lambda: chamado.__setitem__("logout", chamado["logout"] + 1))
-    monkeypatch.setattr(evo, "conectar", lambda: chamado.__setitem__("conectar", chamado["conectar"] + 1) or {})
+    chamado = {"reiniciar": 0}
+    monkeypatch.setattr(
+        evo, "reiniciar_qr",
+        lambda: chamado.__setitem__("reiniciar", chamado["reiniciar"] + 1) or {},
+    )
     r = c.post("/whatsapp/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "/whatsapp" in r.headers["location"]
-    assert chamado["logout"] == 1 and chamado["conectar"] == 1
+    assert chamado["reiniciar"] == 1
+
+
+def test_evolution_qr_fica_5_minutos(monkeypatch):
+    """Painel não pode chamar /connect a cada refresh — senão o QR expira na hora."""
+    import base64
+
+    from barbearia import evolution as evo
+
+    evo.limpar_cache_qr()
+    chamadas = {"n": 0}
+
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+
+    def fake_conectar():
+        chamadas["n"] += 1
+        return {"base64": f"data:image/png;base64,{png_b64}", "code": f"qr-{chamadas['n']}"}
+
+    monkeypatch.setattr(evo, "conectar", fake_conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda: "connecting")
+
+    a = evo.obter_qr()
+    b = evo.obter_qr()
+    c = evo.qr_png_bytes()
+    st = evo.status_para_painel()
+
+    assert chamadas["n"] == 1  # um único /connect
+    assert a["base64"] == b["base64"] == f"data:image/png;base64,{png_b64}"
+    assert a.get("restanteQrSegundos", 0) > 290
+    assert c == b"\x89PNG\r\n\x1a\nfake"
+    assert st["temQr"] is True and st["idadeQrSegundos"] is not None
+
+    # Forçar novo QR (botão "Gerar QR novo")
+    evo.obter_qr(forcar=True)
+    assert chamadas["n"] == 2
+    evo.limpar_cache_qr()
 
 
 def test_evolution_extrair_mensagem():

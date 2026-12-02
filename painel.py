@@ -734,20 +734,31 @@ def ver_whatsapp(ok: str | None = None):
 
     if st.get("temQr"):
         idade = st.get("idadeQrSegundos")
-        idade_txt = f"QR gerado há {idade}s." if idade is not None else ""
-        ts = int(time.time())
+        restante = st.get("restanteQrSegundos")
+        if restante is not None:
+            min_rest = restante // 60
+            seg_rest = restante % 60
+            validade_txt = f"Válido por mais ~{min_rest}min {seg_rest:02d}s."
+        elif idade is not None:
+            validade_txt = f"QR na tela há {idade}s."
+        else:
+            validade_txt = ""
+        # fingerprint estável: a imagem só muda quando o QR da Evolution muda
+        qr_fp = e(str(st.get("qrCode") or st.get("idadeQrSegundos") or "1"))
         corpo = f"""<div class=card><h3>Escaneie o QR</h3>
         {aviso_ok}
         <ol class=passos>
           <li>No <b>mesmo celular</b> do WhatsApp: <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
-          <li>Escaneie <b>este</b> QR (ele muda a cada ~20s — use o mais novo)</li>
+          <li>Escaneie <b>este</b> QR — ele fica na tela por até <b>5 minutos</b></li>
         </ol>
-        <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp">
-        <p class=vazio>{e(idade_txt)} A página atualiza sozinha. Se não pegar,
+        <img class=qr src="/whatsapp/qr.png?v={qr_fp}" alt="QR Code do WhatsApp">
+        <p class=vazio>{e(validade_txt)} A página só confere se já conectou.
+        Se expirar ou não pegar,
         <form method=post action=/whatsapp/reiniciar style="display:inline">
         <button type=submit>Gerar QR novo</button></form></p>
         </div>"""
-        return pagina("WhatsApp", corpo, refresh=4)
+        # refresh lento: evita invalidar o QR; status usa cache de 5 min
+        return pagina("WhatsApp", corpo, refresh=20)
 
     corpo = f"""<div class=card><h3>WhatsApp</h3>
     {aviso_ok}
@@ -778,9 +789,7 @@ def whatsapp_reiniciar():
 
 @app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar)])
 def whatsapp_desconectar():
-    """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo."""
+    """Desconecta o celular e libera QR novo (reset duro da instância)."""
     with contextlib.suppress(Exception):
-        evo.logout()
-    with contextlib.suppress(Exception):
-        evo.conectar()  # gera QR novo para o próximo aparelho
+        evo.reiniciar_qr()
     return RedirectResponse("/whatsapp?ok=desconectado", status_code=303)
