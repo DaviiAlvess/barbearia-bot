@@ -185,7 +185,7 @@ tr.estoque-baixo td{background:#f8e8e8}
 .stack-form{display:grid;gap:12px}
 .stack-form label{display:grid;gap:6px}
 .alert-panel{background:var(--warn-soft);border-color:#ead3bb;color:var(--warn)}
-/* —— Auth (login): composição full-bleed, marca em primeiro plano —— */
+/* Auth (login) */
 body.login-body{margin:0;min-height:100vh;background:#071536;color:#fff}
 body.login-body .shell,body.login-body .topline,body.login-body .nav-bar,
 body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
@@ -583,18 +583,18 @@ def _status_whatsapp(instance: str | None = None) -> dict:
 
 def _auth_shell(*, kicker: str, titulo_form: str, lead: str, form_html: str,
                 switch_html: str, tag: str | None = None) -> str:
-    tag = tag or "Agenda, WhatsApp e equipe do salão num só painel."
+    tag = tag or "Agenda, WhatsApp e equipe do salão no mesmo painel."
     return f"""
 <section class="auth-stage" aria-label="{e(config.NOME_APP)}">
   <div class="auth-hero">
     <div>
       <p class="auth-kicker">{e(kicker)}</p>
       <h1 class="auth-brand">{e(config.NOME_APP)}
-        <span>o painel do seu salão</span>
+        <span>painel do salão</span>
       </h1>
       <p class="auth-tag">{e(tag)}</p>
     </div>
-    <p class="auth-foot">Atendimento no WhatsApp, horários na agenda e Google Agenda — sem planilha.</p>
+    <p class="auth-foot">WhatsApp, agenda e Google Agenda no mesmo lugar.</p>
   </div>
   <div class="auth-panel">
     <div class="auth-form">
@@ -616,20 +616,20 @@ def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
   <input type=hidden name=next value="{e(next)}">
   <div class="field">
     <label for=username>Usuário</label>
-    <input id=username name=username value="{e(username)}" placeholder="seu usuário"
+    <input id=username name=username value="{e(username)}" placeholder="usuário do salão"
       maxlength=40 autocomplete=username autocapitalize=none spellcheck=false autofocus>
   </div>
   <div class="field">
     <label for=senha>Senha</label>
     <div class="pass-wrap">
       <input id=senha type=password name=senha required autocomplete=current-password
-        placeholder="••••••••" minlength=1>
+        placeholder="senha" minlength=1>
       <button type=button class="pass-toggle" data-pass-toggle="senha"
         aria-pressed="false">Mostrar</button>
     </div>
   </div>
   <div class="auth-actions">
-    <button class="largo primary" type=submit>Entrar no painel</button>
+    <button class="largo primary" type=submit>Entrar</button>
   </div>
 </form>"""
     switch = """
@@ -638,10 +638,10 @@ Novos salões e donos são criados pelo admin.</p>"""
     return _auth_shell(
         kicker="Acesso",
         titulo_form="Entrar",
-        lead="Use o usuário do salão para abrir a agenda, o estoque e o WhatsApp.",
+        lead="Usuário e senha do salão para abrir agenda, estoque e WhatsApp.",
         form_html=form,
         switch_html=switch,
-        tag="De volta ao ritmo do salão — um login e você está na agenda.",
+        tag="Entre com o usuário do seu salão.",
     )
 
 
