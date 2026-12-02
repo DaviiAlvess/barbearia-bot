@@ -86,9 +86,8 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .shell{max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px))}
 .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
-.brand-mark{display:inline-grid;place-items:center;width:40px;height:40px;
-  border-radius:11px;background:#fff;border:1px solid var(--line);
-  overflow:hidden;flex-shrink:0;padding:2px}
+.brand-mark{display:inline-grid;place-items:center;width:44px;height:44px;
+  border-radius:12px;background:transparent;overflow:hidden;flex-shrink:0}
 .brand-mark img{width:100%;height:100%;object-fit:contain;display:block}
 .brand-name{font:700 22px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.04em;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -204,9 +203,12 @@ body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
 .auth-hero > *{position:relative;z-index:1}
 .auth-kicker{font-size:11px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;
   color:#9db0d0}
-.auth-brand{margin:18px 0 16px;max-width:min(420px,100%)}
-.auth-logo{display:block;width:min(420px,100%);height:auto;
-  background:#fff;border-radius:18px;padding:12px 14px}
+.auth-brand{margin:22px 0 18px;max-width:min(460px,100%);position:relative}
+.auth-brand::before{content:"";position:absolute;left:8%;right:8%;top:18%;bottom:8%;
+  background:radial-gradient(ellipse at center,rgba(120,160,220,.22),transparent 68%);
+  pointer-events:none;z-index:0}
+.auth-logo{position:relative;z-index:1;display:block;width:min(460px,100%);height:auto;
+  background:transparent;padding:0}
 .auth-tag{font-size:clamp(15px,2vw,18px);line-height:1.45;color:#c5d0e6;max-width:28ch}
 .auth-foot{font-size:13px;color:#8fa3c4;line-height:1.45;max-width:32ch}
 .auth-panel{background:#eef1f5;color:var(--ink);display:flex;align-items:center;
@@ -244,8 +246,8 @@ body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
 @media(max-width:860px){
   .auth-stage{grid-template-columns:1fr}
   .auth-hero{min-height:34vh;padding:24px 20px 28px;justify-content:flex-end}
-  .auth-brand{margin:10px 0}
-  .auth-logo{width:min(280px,86vw);padding:10px 12px;border-radius:16px}
+  .auth-brand{margin:12px 0 10px}
+  .auth-logo{width:min(300px,88vw)}
   .auth-foot{display:none}
   .auth-panel{padding:24px 18px calc(28px + env(safe-area-inset-bottom,0px))}
   .field-row{grid-template-columns:1fr}
@@ -601,8 +603,8 @@ def _auth_shell(*, kicker: str, titulo_form: str, lead: str, form_html: str,
     <div>
       <p class="auth-kicker">{e(kicker)}</p>
       <h1 class="auth-brand">
-        <img class="auth-logo" src="/static/logo-agendbarber.png"
-          width="720" height="720" alt="{e(config.NOME_APP)}">
+        <img class="auth-logo" src="/static/logo-agendbarber-claro.png"
+          width="880" height="382" alt="{e(config.NOME_APP)}">
       </h1>
       <p class="auth-tag">{e(tag)}</p>
     </div>

@@ -642,7 +642,8 @@ def test_painel(monkeypatch):
     login_html = c.get("/login").text
     assert "Entrar" in login_html and "Senha" in login_html
     assert 'class="auth-stage"' in login_html and 'class="auth-brand"' in login_html
-    assert 'src="/static/logo-agendbarber.png"' in login_html
+    assert 'src="/static/logo-agendbarber-claro.png"' in login_html
+    assert c.get("/static/logo-agendbarber-claro.png").status_code == 200
     assert c.get("/static/logo-agendbarber.png").status_code == 200
     assert c.get("/static/favicon.ico").status_code == 200
     assert c.get("/static/capa-agendbarber.png").status_code == 200
