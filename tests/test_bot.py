@@ -1686,6 +1686,33 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert "Cliente do Diego" in home2  # vê a agenda
     assert f"name=id value={outro['id']}" not in home2  # sem botões no card alheio
     assert f"name=id value={marcado[0]['id']}" in home2  # age no próprio
+    assert "Meu resultado" in home2
+    assert TEL not in home2  # telefone do Diego mascarado
+    assert "••••" in home2
+
+
+def test_whatsapp_connecting_sem_qr_orienta_gerar(monkeypatch):
+    """Connecting sem cache não pode mentir 'Evolution gerando' em loop."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import evolution as evo
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    evo._qr_cache.clear()
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "conectar", lambda instance=None: (_ for _ in ()).throw(AssertionError("não connect")))
+    monkeypatch.setattr(
+        evo, "status_para_painel",
+        lambda instance=None: {"conectado": False, "temQr": False, "estado": "connecting"},
+    )
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = c.get("/whatsapp")
+    assert r.status_code == 200
+    assert "Gerar QR novo" in r.text
+    assert "connecting" in r.text.lower()
+    assert "Aguardando o QR… a Evolution ainda está gerando." not in r.text
 
 
 def test_painel_senha_env_nao_sobrescreve_hash(monkeypatch):

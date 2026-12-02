@@ -118,6 +118,15 @@ class PrecisaLogin(Exception):
 
 e = html.escape  # nunca colocar texto do cliente no HTML sem escapar
 
+
+def _mascarar_tel(tel: str) -> str:
+    """Esconde dígitos do meio — barbeiro vê agenda alheia sem o WhatsApp completo."""
+    d = "".join(c for c in (tel or "") if c.isdigit())
+    if len(d) < 8:
+        return "••••"
+    return f"{d[:4]}••••{d[-2:]}"
+
+
 # Layout: azul-marinho royal + cinza (Gestor).
 ESTILO = """
 :root{
@@ -1233,11 +1242,16 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     hoje = agenda.agora().date()
     d = agenda.ler_data(data) if data else hoje
     itens = agenda.agenda_do_dia(d)
-    # barbeiro vê a agenda toda do salão, mas marca/age no próprio nome
+    # barbeiro vê a agenda toda do salão, mas métricas/ações só no próprio nome
     nome_fix = (user.get("barbeiro_nome") or "").strip()
-    confirmados = [i for i in itens if i.get("status") == "confirmado"]
+    base_metricas = (
+        [i for i in itens if (i.get("barbeiro") or "").strip() == nome_fix]
+        if user.get("papel") == "barbeiro" and nome_fix else itens
+    )
+    confirmados = [i for i in base_metricas if i.get("status") == "confirmado"]
     total = sum(i["preco"] or 0 for i in confirmados)
     media = (total / len(confirmados)) if confirmados else 0.0
+    n_agenda = len(base_metricas)
     pos_modo = (autonomia.pos().get("modo") or "automatico")
     agora_agenda = agenda.agora()
     # Lista em cartões (mobile-first) + ações manuais de autonomia.
@@ -1324,7 +1338,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             f'<span class="barbeiro">{e(i["barbeiro"])}</span></div>'
             f'<div><div class="servico">{selos_html}{e(i["servico"])}</div>'
             f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
-            f'<small>{e(tel)}</small></span></div>'
+            f'<small>{e(tel if pode_agir else _mascarar_tel(tel))}</small></span></div>'
             f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
             f'<div class="agenda-acoes-card">{acoes}</div></div></li>'
         )
@@ -1416,14 +1430,14 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {ir_hoje}
     <section class="metrics" aria-label="Resumo do dia">
       <article class="metric hero">
-        <div class="label"><span>Resultado do dia</span></div>
+        <div class="label"><span>{"Meu resultado" if user.get("papel") == "barbeiro" else "Resultado do dia"}</span></div>
         <strong>R$ {total:.2f}</strong>
         <p>{len(confirmados)} atendimento(s) confirmado(s)</p>
         <span class="hero-ring" aria-hidden="true"></span>
       </article>
       <article class="metric">
         <div class="label"><span>Atendimentos</span><span class="chip" aria-hidden="true">·</span></div>
-        <strong>{len(itens)}</strong>
+        <strong>{n_agenda}</strong>
         <p>horários na agenda</p>
       </article>
       <article class="metric">
@@ -3623,17 +3637,33 @@ def ver_whatsapp(ok: str | None = None):
         </div>"""
         return pagina("WhatsApp", corpo, refresh=12)
 
+    estado = (st.get("estado") or "").lower()
+    if estado == "connecting":
+        aviso_qr = (
+            '<p class=aviso>WhatsApp pedindo leitura do QR (connecting), mas este painel '
+            'ainda não tem a imagem em cache.</p>'
+            '<p class=vazio>Toque em <b>Gerar QR novo</b> para exibir o código sem invalidar '
+            'a sessão no meio do caminho — ou espere e atualize se outro aparelho já estiver '
+            'pareando.</p>'
+        )
+        refresh = 8
+    else:
+        aviso_qr = (
+            '<p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>'
+            '<p class=vazio>Se demorar, use <b>Gerar QR novo</b>.</p>'
+        )
+        refresh = 5
     corpo = f"""<div class=card><h3>WhatsApp</h3>
     {aviso_gemini}{aviso_ok}
-    <p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>
-    <p class=vazio>Instância: <code>{e(instance)}</code></p>
+    {aviso_qr}
+    <p class=vazio>Instância: <code>{e(instance)}</code> · estado: <code>{e(estado or "—")}</code></p>
     <div class=toolbar style="justify-content:flex-start;gap:12px">
       <a href="/whatsapp">Atualizar</a>
       <form method=post action=/whatsapp/reiniciar>
         <button type=submit>Gerar QR novo</button>
       </form>
     </div></div>"""
-    return pagina("WhatsApp", corpo, refresh=5)
+    return pagina("WhatsApp", corpo, refresh=refresh)
 
 
 @app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar_dono)])
