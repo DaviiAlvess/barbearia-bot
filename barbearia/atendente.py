@@ -195,8 +195,10 @@ class Atendente:
         """Manda mensagem por iniciativa do bot e guarda para dar contexto à próxima resposta."""
         if not self._enviar_canal:
             return
-        self._enviar_canal(telefone, texto)
-        # só registra aviso se o WhatsApp aceitou o envio
+        resultado = self._enviar_canal(telefone, texto)
+        # False = foi só pra fila (outbox); o aviso entra quando realmente sair
+        if resultado is False:
+            return
         if not _eh_dono(telefone):
             db.guardar_aviso(telefone, texto)
 

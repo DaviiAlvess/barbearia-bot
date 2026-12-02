@@ -384,6 +384,48 @@ def test_fallback_pronto_por_situacao():
     assert humanizar.em_baloes(txt)
 
 
+def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
+    """Mensagem que falhou vai pra fila; reenvio marca enviado; igual não duplica."""
+    import time as _time
+
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    eid = db.enfileirar_envio(TEL, "Oi Guilherme, seguindo a marcação.", instance="barbearia", erro="closed")
+    assert eid > 0
+    eid2 = db.enfileirar_envio(TEL, "Oi Guilherme, seguindo a marcação.", instance="barbearia", erro="closed")
+    assert eid2 == eid
+    assert db.contar_fila_envio() == 1
+
+    # força pronto pra agora
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE id = ?", (eid,))
+
+    def fake_enviar(numero, texto, instance=None):
+        assert numero == TEL
+        assert "Guilherme" in texto
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", fake_enviar)
+    monkeypatch.setattr(operacao, "garantir_conexao", lambda instance: "open")
+    n = operacao.drenar_fila(1, "barbearia")
+    assert n == 1
+    assert db.contar_fila_envio() == 0
+
+    # falha → volta pra fila com tentativa
+    db.enfileirar_envio(TEL, "segunda tentativa", instance="barbearia", erro="x", delay_seg=0)
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
+
+    def falha(*a, **k):
+        raise ErroEnvio("Connection Closed")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    assert db.contar_fila_envio() == 1
+    pend = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend and pend[0]["tentativas"] >= 1
+
+
 def test_gemini_preserva_thought_signature():
     """Gemini 3.x exige thoughtSignature de volta no functionCall."""
     from barbearia.ia import _limpar_part, _sanitizar_historico

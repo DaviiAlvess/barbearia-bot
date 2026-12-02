@@ -33,11 +33,11 @@ from barbearia import (  # noqa: E402
     contas,
     db,
     humanizar,  # noqa: E402
+    operacao,  # noqa: E402
     tenancy,
 )
 from barbearia import evolution as evo  # noqa: E402
 from barbearia.atendente import Atendente, _eh_dono, telefone_dono  # noqa: E402
-from barbearia.evolution import ErroEnvio  # noqa: E402
 from barbearia.humanizar import tempo_digitando  # noqa: E402
 from barbearia.ia import ErroIA, Gemini  # noqa: E402
 
@@ -94,7 +94,12 @@ def _atendente(salao_id: int, instance: str) -> Atendente:
         raise ErroIA(
             f"Salão {salao_id} sem chave Gemini. Cadastre em Salão / Admin.",
         )
-    enviar = partial(evo.enviar_texto, instance=instance)
+
+    def enviar(numero: str, texto: str) -> bool:
+        return operacao.enviar_ou_enfileirar(
+            numero, texto, instance=instance, salao_id=salao_id,
+        )
+
     return Atendente(Gemini(api_key=key), enviar=enviar)
 
 
@@ -117,27 +122,47 @@ def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
             digitando(numero)
             # Resposta rápida: digitar enxuto, teto baixo
             time.sleep(min(1.1, max(0.12, tempo_digitando(balao) * 0.28)))
-            try:
-                evo.enviar_texto(numero, balao, instance=instance)
-            except ErroEnvio:
-                log.exception("Envio falhou para %s — religando e tentando de novo", numero)
-                try:
-                    if evo.estado_conexao(instance) != "open":
-                        evo.conectar(instance)
-                        time.sleep(2)
-                    evo.enviar_texto(numero, balao, instance=instance)
-                except Exception:  # noqa: BLE001
-                    log.exception("Reenvio impossível para %s", numero)
-                    raise
-            log.info("Enviado para %s (%s/%s): %s", numero, i + 1, len(baloes), balao[:60])
+            ok = operacao.enviar_ou_enfileirar(
+                numero, balao, instance=instance, salao_id=salao_id,
+            )
+            if ok:
+                log.info("Enviado para %s (%s/%s): %s", numero, i + 1, len(baloes), balao[:60])
+            else:
+                log.warning(
+                    "Não saiu agora para %s (%s/%s) — na fila de reenvio: %s",
+                    numero, i + 1, len(baloes), balao[:60],
+                )
     except Exception:  # noqa: BLE001
         log.exception("Falha ao processar mensagem de %s (salão %s)", numero, salao_id)
         try:
-            evo.enviar_texto(numero, random.choice(humanizar.SEM_IA), instance=instance)
+            operacao.enviar_ou_enfileirar(
+                numero, random.choice(humanizar.SEM_IA),
+                instance=instance, salao_id=salao_id,
+            )
         except Exception:  # noqa: BLE001
             log.exception("Nem o fallback saiu para %s", numero)
     finally:
         tenancy.limpar_salao(token)
+
+
+def loop_operacao() -> None:
+    """Watchdog: religa WhatsApp e drena fila de envio (~20s)."""
+    while True:
+        try:
+            for salao in contas.listar_saloes(apenas_ativos=True):
+                try:
+                    info = operacao.ciclo_salao(salao)
+                    if info.get("enviados") or (info.get("estado") != "open" and info.get("pendentes")):
+                        log.info(
+                            "Operação salão %s: estado=%s enviados=%s pendentes=%s",
+                            info.get("salao_id"), info.get("estado"),
+                            info.get("enviados"), info.get("pendentes"),
+                        )
+                except Exception:  # noqa: BLE001
+                    log.exception("Erro operação salão %s", salao.get("id"))
+        except Exception:  # noqa: BLE001
+            log.exception("Erro no loop de operação")
+        time.sleep(20)
 
 
 def loop_programadas() -> None:
@@ -183,11 +208,24 @@ def _payload_mensagem(payload: dict) -> dict | None:
 def tratar_mensagem(payload: dict) -> None:
     try:
         ev = _evento_nome(payload)
+        instance = evo.instancia_do_payload(payload) or evo.INSTANCE
+        salao_id = contas.salao_da_instance(instance)
+
+        # Sessão oscilou: religa e tenta destravar a fila na hora
+        if ev in ("CONNECTION_UPDATE", "CONNECTIONUPDATE", "CONNECTION_UPDATE"):
+            if not salao_id:
+                return
+            log.warning("CONNECTION_UPDATE salão %s instance=%s", salao_id, instance)
+            try:
+                info = operacao.ciclo_salao({"id": salao_id})
+                log.info("Pós-conexão salão %s: %s", salao_id, info)
+            except Exception:  # noqa: BLE001
+                log.exception("Falha ao recuperar conexão salão %s", salao_id)
+            return
+
         if ev and ev not in ("MESSAGES_UPSERT", "MESSAGESUPSERT"):
             return
 
-        instance = evo.instancia_do_payload(payload) or evo.INSTANCE
-        salao_id = contas.salao_da_instance(instance)
         if not salao_id:
             log.warning("Webhook de instância desconhecida: %s", instance)
             return
@@ -265,9 +303,14 @@ async def lifespan(_app: FastAPI):
                 log.exception("Falha ao preparar instância do salão %s (%s)", sid, instance)
     except Exception:  # noqa: BLE001
         log.exception("Falha geral ao preparar Evolution")
-    # Retoma na hora conversas que ficaram no meio (sem esperar o 1º ciclo)
+    # Religar + drenar fila + retomar conversas no boot
     try:
         for salao in contas.listar_saloes(apenas_ativos=True):
+            try:
+                info = operacao.ciclo_salao(salao)
+                log.info("Boot operação salão %s: %s", salao.get("id"), info)
+            except Exception:  # noqa: BLE001
+                log.exception("Boot operação salão %s", salao.get("id"))
             sid = int(salao["id"])
             if not contas.gemini_api_key(sid):
                 continue
@@ -282,8 +325,9 @@ async def lifespan(_app: FastAPI):
             finally:
                 tenancy.limpar_salao(token)
     except Exception:  # noqa: BLE001
-        log.exception("Boot: falha ao retomar conversas")
-    threading.Thread(target=loop_programadas, daemon=True).start()
+        log.exception("Boot: falha ao retomar conversas/fila")
+    threading.Thread(target=loop_operacao, daemon=True, name="wa-operacao").start()
+    threading.Thread(target=loop_programadas, daemon=True, name="wa-programadas").start()
     yield
     _pool.shutdown(wait=False, cancel_futures=True)
 
@@ -294,15 +338,22 @@ app = FastAPI(title="Agendbarber — Evolution webhook", docs_url=None, redoc_ur
 @app.get("/health")
 def health():
     saloes = []
+    ok = True
     for s in contas.listar_saloes(apenas_ativos=True):
-        inst = contas.instance_evolution(int(s["id"]))
+        sid = int(s["id"])
+        inst = contas.instance_evolution(sid)
+        estado = evo.estado_conexao(inst)
+        pend = db.contar_fila_envio(sid)
+        if estado != "open" or pend > 20:
+            ok = False
         saloes.append({
-            "salao_id": s["id"],
+            "salao_id": sid,
             "instance": inst,
-            "estado": evo.estado_conexao(inst),
-            "tem_gemini": bool(contas.gemini_api_key(int(s["id"]))),
+            "estado": estado,
+            "fila_envio": pend,
+            "tem_gemini": bool(contas.gemini_api_key(sid)),
         })
-    return {"ok": True, "saloes": saloes}
+    return {"ok": ok, "saloes": saloes}
 
 
 @app.post("/webhook")
