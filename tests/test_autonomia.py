@@ -94,8 +94,20 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     autonomia.salvar_ia({"confirmacao": "manual"})
     r = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
     assert r["status"] == "pendente" and r["aguarda_aprovacao"] is True
-    agenda.confirmar_pendente(r["id"])
-    ag = agenda.obter_agendamento(r["id"])
+    # pendente ocupa slot e aparece para o cliente
+    livres = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert livres["dia_todo_vago"] is False
+    assert livres["total_ocupados"] >= 1
+    assert "16:00" not in livres["livres_por_barbeiro"]["Rafael"]
+    fut = agenda.agendamentos_futuros(TEL)
+    assert any(x["id"] == r["id"] and x.get("aguarda_aprovacao") for x in fut)
+    agenda.cancelar(TEL, r["id"])
+    assert agenda.obter_agendamento(r["id"])["status"] == "cancelado"
+
+    r2 = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
+    assert r2["status"] == "pendente"
+    agenda.confirmar_pendente(r2["id"])
+    ag = agenda.obter_agendamento(r2["id"])
     assert ag and ag["status"] == "confirmado"
     autonomia.salvar_ia({"confirmacao": "automatica"})
 
@@ -294,6 +306,8 @@ def test_estilo_fixo_e_ia_no_aviso():
         hora="10:00",
     )
     assert fixo == "Oi Gui, horário às 10:00."
+    # placeholders {{nome}} da UI também funcionam
+    assert autonomia.render_modelo("Oi {{nome}}", nome="Gui") == "Oi Gui"
 
     class Fake:
         def gerar(self, instrucoes, historico, ferramentas):

@@ -441,6 +441,9 @@ def marcar_cobranca_enviada(membro_id: int) -> None:
 
 def render_modelo(modelo: str, **campos: Any) -> str:
     txt = modelo or ""
+    # UI às vezes mostra {{nome}}; format usa {nome}
+    if "{{" in txt:
+        txt = txt.replace("{{", "{").replace("}}", "}")
     dados = {
         "nome": "cliente",
         "salao": db.nome_salao(),

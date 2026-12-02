@@ -25,7 +25,14 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -43,6 +50,39 @@ from barbearia import google_calendar as gcal  # noqa: E402
 
 app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
 db.criar_tabelas()
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_html(request: Request, exc: HTTPException):
+    """403/404 do painel em HTML (não JSON cru) quando o cliente espera página."""
+    accept = (request.headers.get("accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    if exc.status_code == 403:
+        corpo = (
+            '<div class=card><p class=erro>Sem permissão para esta ação.</p>'
+            f'<p class=vazio>{e(str(exc.detail or ""))}</p>'
+            '<p><a class=text-link href=/>Voltar à Agenda</a></p></div>'
+        )
+        resp = pagina("Sem permissão", corpo, logado=True)
+        resp.status_code = 403
+        return resp
+    if exc.status_code == 404:
+        corpo = (
+            '<div class=card><p class=erro>Página não encontrada.</p>'
+            '<p><a class=text-link href=/>Agenda</a></p></div>'
+        )
+        resp = pagina("Não encontrado", corpo, logado=False)
+        resp.status_code = 404
+        return resp
+    resp = pagina(
+        "Erro",
+        f'<div class=card><p class=erro>{e(str(exc.detail or "Erro"))}</p>'
+        '<p><a class=text-link href=/>Voltar</a></p></div>',
+        logado=False,
+    )
+    resp.status_code = exc.status_code
+    return resp
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 if _STATIC_DIR.is_dir():
@@ -562,11 +602,14 @@ async def _guardar_caminho(request: Request, call_next):
     try:
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _csrf_isento(request.url.path):
             if not _csrf_origem_ok(request):
-                return HTMLResponse(
-                    "<div class=card><p>Requisição bloqueada (origem).</p>"
-                    "<a href=/>Voltar</a></div>",
-                    status_code=403,
+                resp = pagina(
+                    "Bloqueado",
+                    '<div class=card><p class=erro>Requisição bloqueada (origem).</p>'
+                    '<p><a class=text-link href=/>Voltar à Agenda</a></p></div>',
+                    logado=False,
                 )
+                resp.status_code = 403
+                return resp
             # Lê o body uma vez e devolve o mesmo bytes ao FastAPI (Form(...) quebra
             # se o middleware só chama request.form() sem repor o receive).
             body = await request.body()
@@ -581,12 +624,16 @@ async def _guardar_caminho(request: Request, call_next):
                     enviado = (form.get("csrf_token") or "").strip()
             cookie = (request.cookies.get(COOKIE_CSRF) or "").strip()
             if not cookie or not enviado or not secrets.compare_digest(cookie, enviado):
-                return HTMLResponse(
-                    "<div class=card><p>Sessão expirou ou formulário inválido. "
-                    "Atualize a página e tente de novo.</p>"
-                    "<a href=/>Voltar</a></div>",
-                    status_code=403,
+                resp = pagina(
+                    "Sessão",
+                    '<div class=card><p class=erro>Sessão expirou ou formulário inválido. '
+                    'Atualize a página e tente de novo.</p>'
+                    '<p><a class=text-link href=/>Atualizar Agenda</a> · '
+                    '<a class=text-link href=/login>Entrar de novo</a></p></div>',
+                    logado=False,
                 )
+                resp.status_code = 403
+                return resp
 
             async def receive():
                 return {"type": "http.request", "body": body, "more_body": False}
@@ -1297,11 +1344,16 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
      "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
     {form_marcar}"""
-    if len(itens) >= 2:
+    itens_troca = [
+        i for i in itens
+        if user.get("papel") != "barbeiro"
+        or (i.get("barbeiro") or "").strip() == (nome_fix or "").strip()
+    ]
+    if user.get("papel") != "barbeiro" and len(itens_troca) >= 2:
         ops = "".join(
             f'<option value="{i["id"]}">{e(str(i["inicio"])[11:16])} · '
             f'{e(i.get("nome_cliente") or i["telefone"])}</option>'
-            for i in itens
+            for i in itens_troca
         )
         corpo += f"""
         <div class=card>
@@ -3368,9 +3420,12 @@ def ver_whatsapp(ok: str | None = None):
           <li>Escaneie <b>este</b> QR (vale cerca de 1 minuto — se expirar, use <b>Gerar QR novo</b>)</li>
         </ol>
         <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp">
-        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~55s. Se não pegar,
-        <form method=post action=/whatsapp/reiniciar style="display:inline">
-        <button type=submit>Gerar QR novo</button></form></p>
+        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~55s.</p>
+        <div class=toolbar style="justify-content:flex-start">
+          <form method=post action=/whatsapp/reiniciar>
+            <button type=submit>Gerar QR novo</button>
+          </form>
+        </div>
         </div>"""
         return pagina("WhatsApp", corpo, refresh=12)
 
@@ -3378,9 +3433,12 @@ def ver_whatsapp(ok: str | None = None):
     {aviso_gemini}{aviso_ok}
     <p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>
     <p class=vazio>Instância: <code>{e(instance)}</code></p>
-    <p><a href="/whatsapp">Atualizar</a> ·
-    <form method=post action=/whatsapp/reiniciar style="display:inline">
-    <button type=submit>Gerar QR novo</button></form></p></div>"""
+    <div class=toolbar style="justify-content:flex-start;gap:12px">
+      <a href="/whatsapp">Atualizar</a>
+      <form method=post action=/whatsapp/reiniciar>
+        <button type=submit>Gerar QR novo</button>
+      </form>
+    </div></div>"""
     return pagina("WhatsApp", corpo, refresh=5)
 
 

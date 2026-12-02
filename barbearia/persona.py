@@ -160,12 +160,21 @@ def montar(cliente=None, ultimo=None, conversa_nova=True, pendentes=None, modo_d
                  "cedo e, assim que ele disser, guarde com lembrar_cliente. Depois trate pelo nome.")
 
     if pendentes:
-        linhas = [
-            f"- #{a['id']} {a['dia_semana']} {a['data']} às {a['hora']}: {a['servico']} com {a['barbeiro']}"
-            for a in pendentes
-        ]
-        sobre += (" Horários já marcados (não pergunte de novo se ele só confirmar; "
-                  "use se for remarcar/cancelar):\n" + "\n".join(linhas))
+        linhas = []
+        for a in pendentes:
+            st = a.get("status") or "confirmado"
+            tag = " (aguardando aprovação do salão)" if (
+                a.get("aguarda_aprovacao") or st == "pendente"
+            ) else ""
+            linhas.append(
+                f"- #{a['id']} {a['dia_semana']} {a['data']} às {a['hora']}: "
+                f"{a['servico']} com {a['barbeiro']}{tag}"
+            )
+        sobre += (
+            " Horários já marcados — confirmados e pendentes "
+            "(não pergunte de novo se ele só confirmar; use se for remarcar/cancelar):\n"
+            + "\n".join(linhas)
+        )
     else:
         sobre += (" Sem horário futuro marcado. Se a conversa anterior ficou no meio, "
                   "retome de onde parou em vez de recomeçar do zero.")

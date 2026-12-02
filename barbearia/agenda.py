@@ -326,9 +326,11 @@ def por_que_nao_cabe(inicio, fim, d, ocupados, barbeiro: str | None = None) -> s
 
 
 def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
+    """Confirmados + pendentes (ocupam o slot e aparecem no detalhe humano)."""
     rows = con.execute(
-        """SELECT id, inicio, fim, servico, nome_cliente, telefone FROM agendamentos
-           WHERE salao_id = ? AND barbeiro = ? AND status = 'confirmado' AND inicio LIKE ?
+        """SELECT id, inicio, fim, servico, nome_cliente, telefone, status FROM agendamentos
+           WHERE salao_id = ? AND barbeiro = ?
+             AND status IN ('confirmado', 'pendente') AND inicio LIKE ?
            ORDER BY inicio""",
         (_sid(), barbeiro, d.isoformat() + "%"),
     ).fetchall()
@@ -340,6 +342,7 @@ def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
             "servico": r["servico"],
             "nome_cliente": r["nome_cliente"] or "",
             "telefone": r["telefone"] or "",
+            "status": r["status"] or "confirmado",
         }
         for r in rows
     ]
@@ -674,19 +677,26 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
 
 
 def agendamentos_futuros(telefone):
+    """Confirmados e pendentes (cliente precisa ver o que aguarda aprovação)."""
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT id, barbeiro, servico, preco, inicio FROM agendamentos
-               WHERE salao_id = ? AND telefone = ? AND status = 'confirmado' AND inicio >= ?
+            """SELECT id, barbeiro, servico, preco, inicio, status FROM agendamentos
+               WHERE salao_id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente') AND inicio >= ?
                ORDER BY inicio""",
             (_sid(), telefone, agora().strftime(FMT)),
         ).fetchall()
     saida = []
     for r in rows:
         ini = datetime.strptime(r["inicio"], FMT)
-        saida.append({"id": r["id"], "barbeiro": r["barbeiro"], "servico": r["servico"],
-                      "preco": r["preco"], "data": ini.date().isoformat(),
-                      "dia_semana": DIAS_SEMANA[ini.weekday()], "hora": ini.strftime("%H:%M")})
+        st = r["status"] or "confirmado"
+        saida.append({
+            "id": r["id"], "barbeiro": r["barbeiro"], "servico": r["servico"],
+            "preco": r["preco"], "data": ini.date().isoformat(),
+            "dia_semana": DIAS_SEMANA[ini.weekday()], "hora": ini.strftime("%H:%M"),
+            "status": st,
+            "aguarda_aprovacao": st == "pendente",
+        })
     return saida
 
 
@@ -695,7 +705,8 @@ def cancelar(telefone, agendamento_id):
     with db.conexao(imediata=True) as con:
         row = con.execute(
             """SELECT * FROM agendamentos
-               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+               WHERE salao_id = ? AND id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente')""",
             (sid, agendamento_id, telefone),
         ).fetchone()
         if not row:
@@ -708,7 +719,8 @@ def cancelar(telefone, agendamento_id):
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "cancelado": {"id": row["id"], "servico": row["servico"],
-                                      "barbeiro": row["barbeiro"], "inicio": row["inicio"]}}
+                                      "barbeiro": row["barbeiro"], "inicio": row["inicio"],
+                                      "status_anterior": row["status"]}}
 
 
 def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
@@ -716,7 +728,8 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
     with db.conexao() as con:
         row = con.execute(
             """SELECT * FROM agendamentos
-               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+               WHERE salao_id = ? AND id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente')""",
             (_sid(), agendamento_id, telefone),
         ).fetchone()
     if not row:
@@ -1122,6 +1135,19 @@ def confirmar_pendente(agendamento_id: int) -> dict:
         ).fetchone()
         if not row:
             raise ErroAgenda("Agendamento pendente não encontrado.")
+        ini = datetime.strptime(row["inicio"], FMT)
+        fim = datetime.strptime(row["fim"], FMT)
+        d = ini.date()
+        ocup = [
+            (a, b) for a, b in _ocupados(con, row["barbeiro"], d)
+            if not (a == ini and b == fim)
+        ]
+        motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"])
+        if motivo:
+            raise ErroAgenda(
+                f"Não dá para confirmar: {motivo}. "
+                "Remarque ou cancele este pendente."
+            )
         con.execute(
             "UPDATE agendamentos SET status = 'confirmado' WHERE salao_id = ? AND id = ?",
             (_sid(), agendamento_id),

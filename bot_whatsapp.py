@@ -69,13 +69,17 @@ _FROME_CURTO = re.compile(
 
 
 def _fromme_marcacao_dono(texto: str, destino: str) -> bool:
+    """Só comandos explícitos de marcação (# ou frases tipo 'marca fulano…').
+
+    Respostas curtas (sim/14h/corte) no chat do *cliente* não vão para o
+    thread do dono — só pausam a IA nesse número.
+    """
     t = (texto or "").strip()
     if not t:
         return False
-    if _FROME_MARCACAO.search(t):
+    if t.startswith("#"):
         return True
-    hist, _, _ = db.carregar_conversa(destino)
-    return bool(hist and _FROME_CURTO.match(t))
+    return bool(_FROME_MARCACAO.search(t))
 
 
 def _lembrar(mid: str, instance: str = "") -> bool:
@@ -91,11 +95,13 @@ def _lembrar(mid: str, instance: str = "") -> bool:
 
 
 def _webhook_autorizado(request: Request) -> bool:
-    """Exige apikey/token quando EVOLUTION_WEBHOOK_SECRET ou EVOLUTION_API_KEY está setado."""
+    """Exige apikey/token. Sem segredo configurado → recusa (fail-closed)."""
     esperado = (evo.WEBHOOK_SECRET or "").strip()
     if not esperado:
-        log.warning("Webhook sem segredo configurado — aceitando (defina EVOLUTION_API_KEY)")
-        return True
+        log.error(
+            "Webhook recusado: defina EVOLUTION_WEBHOOK_SECRET ou EVOLUTION_API_KEY"
+        )
+        return False
     q = (request.query_params.get("apikey") or request.query_params.get("token") or "").strip()
     h = (
         request.headers.get("apikey")
@@ -384,23 +390,23 @@ app = FastAPI(title="Agendbarber — Evolution webhook", docs_url=None, redoc_ur
 
 @app.get("/health")
 def health():
-    saloes = []
-    ok = True
+    """Resposta mínima — sem listar salões/instances (evita enumeração)."""
+    n = 0
+    problemas = 0
     for s in contas.listar_saloes(apenas_ativos=True):
+        n += 1
         sid = int(s["id"])
         inst = contas.instance_evolution(sid)
         estado = evo.estado_conexao(inst)
         pend = db.contar_fila_envio(sid)
         if estado != "open" or pend > 20:
-            ok = False
-        saloes.append({
-            "salao_id": sid,
-            "instance": inst,
-            "estado": estado,
-            "fila_envio": pend,
-            "tem_gemini": bool(contas.gemini_api_key(sid)),
-        })
-    return {"ok": ok, "saloes": saloes}
+            problemas += 1
+    return {
+        "ok": problemas == 0,
+        "saloes_ativos": n,
+        "com_alerta": problemas,
+        "webhook_protegido": bool((evo.WEBHOOK_SECRET or "").strip()),
+    }
 
 
 @app.post("/webhook")

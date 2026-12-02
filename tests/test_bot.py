@@ -1728,6 +1728,13 @@ def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
         _req(headers=[(b"apikey", b"chave-teste-webhook")]),
     ) is True
 
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "")
+    assert bot_whatsapp._webhook_autorizado(_req("apikey=qualquer")) is False
+
+    assert bot_whatsapp._fromme_marcacao_dono("sim", "dono") is False
+    assert bot_whatsapp._fromme_marcacao_dono("14h", "dono") is False
+    assert bot_whatsapp._fromme_marcacao_dono("#agenda", "dono") is True
+
     evo.registrar_envio(TEL, "Oi! Quer marcar um horário?")
     assert evo.eh_eco_envio(TEL, "Oi! Quer marcar um horário?")
     assert not evo.eh_eco_envio(TEL, "mensagem do dono diferente")
