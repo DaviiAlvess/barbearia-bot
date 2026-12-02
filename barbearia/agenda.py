@@ -326,9 +326,11 @@ def por_que_nao_cabe(inicio, fim, d, ocupados, barbeiro: str | None = None) -> s
 
 
 def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
+    """Confirmados + pendentes (ocupam o slot e aparecem no detalhe humano)."""
     rows = con.execute(
-        """SELECT id, inicio, fim, servico, nome_cliente, telefone FROM agendamentos
-           WHERE salao_id = ? AND barbeiro = ? AND status = 'confirmado' AND inicio LIKE ?
+        """SELECT id, inicio, fim, servico, nome_cliente, telefone, status FROM agendamentos
+           WHERE salao_id = ? AND barbeiro = ?
+             AND status IN ('confirmado', 'pendente') AND inicio LIKE ?
            ORDER BY inicio""",
         (_sid(), barbeiro, d.isoformat() + "%"),
     ).fetchall()
@@ -340,6 +342,7 @@ def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
             "servico": r["servico"],
             "nome_cliente": r["nome_cliente"] or "",
             "telefone": r["telefone"] or "",
+            "status": r["status"] or "confirmado",
         }
         for r in rows
     ]
@@ -404,18 +407,59 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             livres_por[b] = livres
 
     total_livres = sum(len(v) for v in livres_por.values())
+    total_ocupados = sum(len(v) for v in ocupados_por.values())
+    # Faixa aberta do dia (primeiro–último livre), útil quando o dia está todo vago
+    primeiro = ultimo = None
+    for livres in livres_por.values():
+        if not livres:
+            continue
+        if primeiro is None or livres[0] < primeiro:
+            primeiro = livres[0]
+        if ultimo is None or livres[-1] > ultimo:
+            ultimo = livres[-1]
+    dia_todo_vago = total_livres > 0 and total_ocupados == 0
     if total_livres == 0:
         mensagem = (
             f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
             f"para {servico}. Diga isso ao cliente — não invente horário. "
             "Ofereça outro dia ou entrar_lista_espera."
         )
+        como_falar = (
+            "Dia lotado: avise sem enrolação e pergunte se quer outro dia "
+            "ou entrar na lista de espera."
+        )
+    elif dia_todo_vago:
+        faixa = f" de {primeiro} às {ultimo}" if primeiro and ultimo else ""
+        mensagem = (
+            f"Dia todo livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
+            f"para {servico}{faixa} ({total_livres} slots). "
+            "NÃO despeje a lista inteira. Informe que o dia está livre "
+            "(pode citar a faixa) e PERGUNTE qual horário o cliente quer. "
+            "Só fale horários que estejam em livres_por_barbeiro."
+        )
+        como_falar = (
+            "Dia todo vago: diga que tem horário o dia todo (faixa) e pergunte "
+            "qual horário ele prefere — uma pergunta, sem listar tudo."
+        )
+    elif total_livres == 1:
+        unico = next((h for livres in livres_por.values() for h in livres), None)
+        mensagem = (
+            f"Só 1 horário livre: {unico}. Informe esse horário e pergunte se serve "
+            "(ou se prefere outro dia). Nunca invente outra vaga."
+        )
+        como_falar = (
+            "Só um vago: diga o horário e pergunte se quer esse."
+        )
     else:
         mensagem = (
-            f"{total_livres} horário(s) livre(s) reais. "
-            "Fale SOMENTE os de livres_por_barbeiro. Se o cliente pedir um horário que não "
-            "está na lista, diga que está marcado/indisponível (veja ocupados_por_barbeiro "
-            "e bloqueios_por_barbeiro) — nunca invente vaga."
+            f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
+            "Ofereça 2 ou 3 opções naturais de livres_por_barbeiro e PERGUNTE qual o cliente "
+            "prefere. Se pedir a lista completa, aí sim liste todos (manhã/tarde). "
+            "Horário fora da lista = marcado/indisponível — nunca invente vaga."
+        )
+        como_falar = (
+            "Tem alguns vagos: cite 2–3 e pergunte qual ele quer; "
+            "lista completa só se pedir."
         )
     return {
         "data": d.isoformat(),
@@ -428,11 +472,16 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         "ocupados_por_barbeiro": ocupados_por,
         "bloqueios_por_barbeiro": bloqueios_por,
         "total_livres": total_livres,
+        "total_ocupados": total_ocupados,
+        "dia_todo_vago": dia_todo_vago,
+        "faixa_livre": {"inicio": primeiro, "fim": ultimo} if primeiro else None,
         "mensagem": mensagem,
+        "como_falar": como_falar,
         "regra": (
             f"ÚNICA fonte de verdade: livres_por_barbeiro. "
             f"Só entram horários em que '{servico}' ({mins} min) cabe inteiro, "
             "sem bater em atendimento marcado, almoço ou ausência bloqueada. "
+            "Sempre informe a situação e pergunte o horário que o cliente quer. "
             "Se total_livres=0, diga que não tem vaga. NUNCA invente horário."
         ),
     }
@@ -562,6 +611,19 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
 
+    # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
+    # ao abrir segunda conexão dentro da transação (autonomia/faltas/reservas).
+    from barbearia import autonomia
+    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+    try:
+        lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
+        if lim > 0 and db.faltas_cliente(telefone) >= lim:
+            status = "pendente"
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
+        )
+
     motivos: list[str] = []
     with db.conexao(imediata=True) as con:
         for b in candidatos:
@@ -569,11 +631,6 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                 continue
             ocup = _ocupados(con, b, d)
             if _cabe(inicio, fim, d, ocup, b):
-                try:
-                    from barbearia import autonomia
-                    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
-                except Exception:  # noqa: BLE001
-                    status = "confirmado"
                 cur = con.execute(
                     """INSERT INTO agendamentos
                        (salao_id, telefone, nome_cliente, barbeiro, servico, preco,
@@ -583,21 +640,23 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                      inicio.strftime(FMT), fim.strftime(FMT), status),
                 )
                 novo_id = cur.lastrowid
-                with contextlib.suppress(Exception):
-                    db.liberar_reservas_telefone(telefone)
+                con.execute(
+                    "DELETE FROM reservas_temp WHERE salao_id = ? AND telefone = ?",
+                    (_sid(), telefone),
+                )
                 resultado = {
                     "ok": True,
                     "id": novo_id,
                     "barbeiro": b,
                     "servico": servico,
                     "data": d.isoformat(),
-                    "dia_semana": DIAS_SEMANA[d.weekday()],
                     "hora": hora,
                     "preco": preco,
                     "duracao_min": minutos,
                     "salvo_no_app": True,
                     "status": status,
                     "aguarda_aprovacao": status == "pendente",
+                    "dia_semana": DIAS_SEMANA[d.weekday()],
                 }
                 break
             motivo = por_que_nao_cabe(inicio, fim, d, ocup, b)
@@ -624,19 +683,26 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
 
 
 def agendamentos_futuros(telefone):
+    """Confirmados e pendentes (cliente precisa ver o que aguarda aprovação)."""
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT id, barbeiro, servico, preco, inicio FROM agendamentos
-               WHERE salao_id = ? AND telefone = ? AND status = 'confirmado' AND inicio >= ?
+            """SELECT id, barbeiro, servico, preco, inicio, status FROM agendamentos
+               WHERE salao_id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente') AND inicio >= ?
                ORDER BY inicio""",
             (_sid(), telefone, agora().strftime(FMT)),
         ).fetchall()
     saida = []
     for r in rows:
         ini = datetime.strptime(r["inicio"], FMT)
-        saida.append({"id": r["id"], "barbeiro": r["barbeiro"], "servico": r["servico"],
-                      "preco": r["preco"], "data": ini.date().isoformat(),
-                      "dia_semana": DIAS_SEMANA[ini.weekday()], "hora": ini.strftime("%H:%M")})
+        st = r["status"] or "confirmado"
+        saida.append({
+            "id": r["id"], "barbeiro": r["barbeiro"], "servico": r["servico"],
+            "preco": r["preco"], "data": ini.date().isoformat(),
+            "dia_semana": DIAS_SEMANA[ini.weekday()], "hora": ini.strftime("%H:%M"),
+            "status": st,
+            "aguarda_aprovacao": st == "pendente",
+        })
     return saida
 
 
@@ -645,7 +711,8 @@ def cancelar(telefone, agendamento_id):
     with db.conexao(imediata=True) as con:
         row = con.execute(
             """SELECT * FROM agendamentos
-               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+               WHERE salao_id = ? AND id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente')""",
             (sid, agendamento_id, telefone),
         ).fetchone()
         if not row:
@@ -658,7 +725,8 @@ def cancelar(telefone, agendamento_id):
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "cancelado": {"id": row["id"], "servico": row["servico"],
-                                      "barbeiro": row["barbeiro"], "inicio": row["inicio"]}}
+                                      "barbeiro": row["barbeiro"], "inicio": row["inicio"],
+                                      "status_anterior": row["status"]}}
 
 
 def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
@@ -666,7 +734,8 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
     with db.conexao() as con:
         row = con.execute(
             """SELECT * FROM agendamentos
-               WHERE salao_id = ? AND id = ? AND telefone = ? AND status = 'confirmado'""",
+               WHERE salao_id = ? AND id = ? AND telefone = ?
+                 AND status IN ('confirmado', 'pendente')""",
             (_sid(), agendamento_id, telefone),
         ).fetchone()
     if not row:
@@ -785,12 +854,72 @@ def marcar_lembrete_enviado(agendamento_id: int) -> None:
         )
 
 
+def reabrir_lembrete(agendamento_id: int, tipo: str | None = None) -> None:
+    """Se o envio falhar após o claim, devolve a chance de reenviar."""
+    with db.conexao() as con:
+        if tipo == "vespera":
+            con.execute(
+                """UPDATE agendamentos SET lembrete_vespera = 0
+                   WHERE salao_id = ? AND id = ? AND lembrete_proximo = 0""",
+                (_sid(), agendamento_id),
+            )
+        else:
+            # "proximo" também marca vespera=1 no claim
+            con.execute(
+                """UPDATE agendamentos
+                   SET lembrete_proximo = 0, lembrete_vespera = 0
+                   WHERE salao_id = ? AND id = ?""",
+                (_sid(), agendamento_id),
+            )
+
+
+def reabrir_avaliacao(agendamento_id: int) -> None:
+    with db.conexao() as con:
+        con.execute(
+            """UPDATE agendamentos SET pedido_avaliacao = 0
+               WHERE salao_id = ? AND id = ?""",
+            (_sid(), agendamento_id),
+        )
+
+
+def marcar_pedido_avaliacao(agendamento_id: int) -> None:
+    with db.conexao() as con:
+        con.execute(
+            """UPDATE agendamentos SET pedido_avaliacao = 1
+               WHERE salao_id = ? AND id = ?""",
+            (_sid(), agendamento_id),
+        )
+
+
+def obter_para_avaliacao(agendamento_id: int) -> dict | None:
+    """Agendamento elegível a pedir avaliação (manual ou automático)."""
+    with db.conexao() as con:
+        row = con.execute(
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND status = 'confirmado'""",
+            (_sid(), agendamento_id),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        from barbearia import autonomia
+        item["link_google"] = (autonomia.pos().get("link_google") or "").strip()
+        item["modelo_pos"] = autonomia.pos().get("modelo") or ""
+        item["estilo_pos"] = autonomia.pos().get("estilo") or "ia"
+    except Exception:  # noqa: BLE001
+        item["link_google"] = ""
+        item["modelo_pos"] = ""
+        item["estilo_pos"] = "ia"
+    return item
+
+
 # ---------- visão do dono ----------
 def agenda_do_dia(d: date):
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, inicio, fim, barbeiro, servico, nome_cliente, telefone, preco,
-                      status, observacoes
+                      status, observacoes, pedido_avaliacao
                FROM agendamentos
                WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
                  AND inicio LIKE ?
@@ -953,7 +1082,7 @@ def avaliacoes_pendentes():
         for r in rows:
             con.execute("UPDATE agendamentos SET pedido_avaliacao = 1 WHERE salao_id = ? AND id = ?",
                         (sid, r["id"]))
-            if db.aceita_mensagens(r["telefone"]):
+            if db.aceita_mensagens(r["telefone"]) and not db.eh_sem_bot(r["telefone"]):
                 item = {
                     "id": r["id"], "telefone": r["telefone"], "nome": r["nome_cliente"],
                     "barbeiro": r["barbeiro"], "servico": r["servico"],
@@ -1012,6 +1141,19 @@ def confirmar_pendente(agendamento_id: int) -> dict:
         ).fetchone()
         if not row:
             raise ErroAgenda("Agendamento pendente não encontrado.")
+        ini = datetime.strptime(row["inicio"], FMT)
+        fim = datetime.strptime(row["fim"], FMT)
+        d = ini.date()
+        ocup = [
+            (a, b) for a, b in _ocupados(con, row["barbeiro"], d)
+            if not (a == ini and b == fim)
+        ]
+        motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"])
+        if motivo:
+            raise ErroAgenda(
+                f"Não dá para confirmar: {motivo}. "
+                "Remarque ou cancele este pendente."
+            )
         con.execute(
             "UPDATE agendamentos SET status = 'confirmado' WHERE salao_id = ? AND id = ?",
             (_sid(), agendamento_id),
@@ -1043,8 +1185,43 @@ def marcar_falta(agendamento_id: int) -> dict:
             "barbeiro": row["barbeiro"]}
 
 
+def _minutos_do_servico(nome_servico: str) -> int:
+    servico = achar_servico(nome_servico)
+    return int(servicos()[servico][1])
+
+
+def _ocupados_exceto(con, barbeiro: str, d: date, exceto_ids: set[int]):
+    """Como `_ocupados`, mas ignora os IDs da troca (e pré-reservas)."""
+    rows = con.execute(
+        """SELECT id, inicio, fim FROM agendamentos
+           WHERE salao_id = ? AND barbeiro = ?
+             AND status IN ('confirmado', 'pendente') AND inicio LIKE ?""",
+        (_sid(), barbeiro, d.isoformat() + "%"),
+    ).fetchall()
+    faixa = [
+        (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT))
+        for r in rows
+        if int(r["id"]) not in exceto_ids
+    ]
+    try:
+        import time as _time
+        temps = con.execute(
+            """SELECT inicio, fim FROM reservas_temp
+               WHERE salao_id = ? AND barbeiro = ? AND expira_em >= ?
+                 AND inicio LIKE ?""",
+            (_sid(), barbeiro, _time.time(), d.isoformat() + "%"),
+        ).fetchall()
+        for r in temps:
+            faixa.append(
+                (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return faixa
+
+
 def trocar_horarios(id_a: int, id_b: int) -> dict:
-    """Troca início/fim/barbeiro entre dois agendamentos ativos."""
+    """Troca o horário de início (e barbeiro) entre dois ativos; recalcula o fim pela duração do serviço."""
     with db.conexao(imediata=True) as con:
         a = con.execute(
             "SELECT * FROM agendamentos WHERE salao_id = ? AND id = ?",
@@ -1058,17 +1235,43 @@ def trocar_horarios(id_a: int, id_b: int) -> dict:
             raise ErroAgenda("Um dos horários não foi encontrado.")
         if a["status"] not in ("confirmado", "pendente") or b["status"] not in ("confirmado", "pendente"):
             raise ErroAgenda("Só dá para trocar horários ativos.")
+        mins_a = _minutos_do_servico(a["servico"])
+        mins_b = _minutos_do_servico(b["servico"])
+        ini_a = datetime.strptime(a["inicio"], FMT)
+        ini_b = datetime.strptime(b["inicio"], FMT)
+        # A vai para o começo (e barbeiro) de B, mantendo a duração do serviço de A
+        novo_a_ini, novo_a_barb = ini_b, b["barbeiro"]
+        novo_a_fim = novo_a_ini + timedelta(minutes=mins_a)
+        novo_b_ini, novo_b_barb = ini_a, a["barbeiro"]
+        novo_b_fim = novo_b_ini + timedelta(minutes=mins_b)
+        # os dois novos slots não podem se cruzar
+        if novo_a_barb == novo_b_barb and _sobrepoe(novo_a_ini, novo_a_fim, novo_b_ini, novo_b_fim):
+            raise ErroAgenda(
+                "Essa troca não cabe: as durações dos serviços se cruzam no novo horário."
+            )
+        exceto = {int(id_a), int(id_b)}
+        for inicio, fim, barb in (
+            (novo_a_ini, novo_a_fim, novo_a_barb),
+            (novo_b_ini, novo_b_fim, novo_b_barb),
+        ):
+            d = inicio.date()
+            ocup = _ocupados_exceto(con, barb, d, exceto)
+            if not _cabe(inicio, fim, d, ocup, barb):
+                raise ErroAgenda(
+                    f"Não dá para colocar {barb} em {inicio.strftime('%H:%M')}—"
+                    f"{fim.strftime('%H:%M')} (almoço, bloqueio ou outro horário)."
+                )
         con.execute(
             """UPDATE agendamentos
                SET inicio = ?, fim = ?, barbeiro = ?
                WHERE salao_id = ? AND id = ?""",
-            (b["inicio"], b["fim"], b["barbeiro"], _sid(), id_a),
+            (novo_a_ini.strftime(FMT), novo_a_fim.strftime(FMT), novo_a_barb, _sid(), id_a),
         )
         con.execute(
             """UPDATE agendamentos
                SET inicio = ?, fim = ?, barbeiro = ?
                WHERE salao_id = ? AND id = ?""",
-            (a["inicio"], a["fim"], a["barbeiro"], _sid(), id_b),
+            (novo_b_ini.strftime(FMT), novo_b_fim.strftime(FMT), novo_b_barb, _sid(), id_b),
         )
     for i in (id_a, id_b):
         try:

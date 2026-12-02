@@ -64,6 +64,21 @@ def test_almoco_e_folga():
     assert livres["Rafael"][0] == "08:00" and livres["Rafael"][-1] == "16:30"
 
 
+def test_dia_todo_vago_pede_horario_do_cliente():
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r["dia_todo_vago"] is True and r["total_ocupados"] == 0
+    assert r["total_livres"] > 1
+    assert r["faixa_livre"]["inicio"] == "08:00"
+    assert "todo livre" in r["mensagem"].lower() or "dia todo" in r["mensagem"].lower()
+    assert "pergunte" in r["mensagem"].lower()
+    assert "qual horário" in (r.get("como_falar") or "").lower()
+
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    r2 = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r2["dia_todo_vago"] is False and r2["total_ocupados"] >= 1
+    assert "2 ou 3" in r2["mensagem"] or "pergunte" in r2["mensagem"].lower()
+
+
 def test_hoje_nao_oferece_horario_passado():
     r = agenda.horarios_livres("2026-11-19", "Corte", "Rafael")
     assert r["livres_por_barbeiro"]["Rafael"][0] == "10:30"
@@ -695,7 +710,11 @@ def test_feriado_e_folga_pelo_dono(monkeypatch):
 
 
 def test_avaliacao_pos_atendimento(monkeypatch):
+    from barbearia import autonomia
+
     monkeypatch.setenv("TELEFONE_DONO", "dono")
+    # texto fixo: montar_aviso não consome o FakeIA (estilo ia chamaria Gemini antes)
+    autonomia.salvar_pos({"estilo": "fixo"})
     agenda.agendar(TEL, "Marcos Lima", SABADO, "09:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
     enviados = []
@@ -706,10 +725,26 @@ def test_avaliacao_pos_atendimento(monkeypatch):
     assert enviados[0][0] == TEL and "1 a 5" in enviados[0][1] and "Marcos" in enviados[0][1]
     bot.responder(TEL, "2, demorou muito")
     # a IA sabia que estava respondendo ao pedido de avaliação
-    assert "1 a 5" in ia.chamadas[0][1][-1]["parts"][0]["text"]
-    assert "NÃO cumprimente" in ia.chamadas[0][0]
+    turno = next(c for c in ia.chamadas if "NÃO cumprimente" in c[0])
+    assert "1 a 5" in turno[1][-1]["parts"][0]["text"]
     assert enviados[-1][0] == "dono" and "2/5" in enviados[-1][1]  # nota baixa avisa o dono
     assert "demorou muito" in bot.responder("dono", "#avaliacoes")[0]
+
+
+def test_pos_avaliacao_respeita_sem_bot(monkeypatch):
+    from barbearia import autonomia
+
+    autonomia.salvar_pos({"estilo": "fixo", "modo": "automatico"})
+    agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
+    db.adicionar_sem_bot(TEL, "particular")
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
+    assert Atendente(FakeIA([])).mensagens_programadas() == []
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT pedido_avaliacao FROM agendamentos WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        ).fetchone()
+    assert row and row["pedido_avaliacao"] == 1  # marca p/ não insistir, mas não envia
 
 
 def test_cliente_que_pede_para_parar_nao_recebe_mais(monkeypatch):
@@ -813,10 +848,68 @@ def test_banco_antigo_e_migrado(tmp_path, monkeypatch):
     assert db.aceita_mensagens("qualquer")
 
 
+def _csrf(client) -> str:
+    import painel
+    tok = client.cookies.get(painel.COOKIE_CSRF) or ""
+    if not tok:
+        client.get("/login")
+        tok = client.cookies.get(painel.COOKIE_CSRF) or ""
+    return tok
+
+
+def _post(client, url, data=None, **kwargs):
+    """POST com CSRF (TestClient não roda o JS que injeta o token)."""
+    payload = dict(data or {})
+    payload["csrf_token"] = _csrf(client)
+    return client.post(url, data=payload, **kwargs)
+
+
 def _login_painel(client, senha="s3nha"):
+    client.get("/login")  # grava cookie CSRF
     r = client.post("/login", data={"senha": senha, "next": "/"}, follow_redirects=False)
     assert r.status_code == 303
+    client.get("/")  # página logada + CSRF fresco
     return client
+
+
+def test_login_usuario_ignora_maiuscula(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    assert contas.autenticar("DONO", "s3nha")["username"] == "dono"
+    c = TestClient(painel.app)
+    r = c.post("/login", data={"username": "DoNo", "senha": "s3nha", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert "Maiúscula ou minúscula" in c.get("/login").text
+
+
+def test_csrf_bloqueia_post_sem_token(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    assert 'name="csrf-token"' in c.get("/salao").text
+    r = c.post(
+        "/salao",
+        data={"nome": "Hack", "endereco": "x", "telefone_dono": "5575999990000"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 403
+    assert "formulário inválido" in r.text.lower() or "expirou" in r.text.lower()
+    # com token bate e redireciona
+    r = _post(
+        c, "/salao",
+        data={"nome": "Ok CSRF", "endereco": "Rua B, 2", "telefone_dono": "5575999990000"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.nome_salao() == "Ok CSRF"
 
 
 def test_tabela_servicos_banco_e_ferramenta():
@@ -902,7 +995,7 @@ def test_painel(monkeypatch):
     # nome + endereço + WhatsApp do dono pelo painel
     assert c.get("/salao").status_code == 200 and "Nome do salão" in c.get("/salao").text
     assert "WhatsApp do dono" in c.get("/salao").text
-    r = c.post(
+    r = _post(c,
         "/salao",
         data={"nome": "Navalha & Cia", "endereco": "Rua A, 1", "telefone_dono": "557581829675"},
         follow_redirects=False,
@@ -914,16 +1007,16 @@ def test_painel(monkeypatch):
     # profissionais: listar, adicionar, remover
     assert c.get("/profissionais").status_code == 200 and "Adicionar profissional" in c.get("/profissionais").text
     assert "Remover" in c.get("/profissionais").text
-    r = c.post("/profissionais/adicionar", data={"nome": "Ana", "especialidade": "sobrancelha"},
+    r = _post(c, "/profissionais/adicionar", data={"nome": "Ana", "especialidade": "sobrancelha"},
                follow_redirects=False)
     assert r.status_code == 303 and "ok=add" in r.headers["location"]
     assert "Ana" in db.listar_barbeiros()
-    r = c.post("/profissionais/remover", data={"nome": "Thiago"}, follow_redirects=False)
+    r = _post(c, "/profissionais/remover", data={"nome": "Thiago"}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert "Thiago" not in db.listar_barbeiros()
     # salvar alterações (folgas)
     nomes = list(db.listar_barbeiros())
-    r = c.post(
+    r = _post(c,
         "/profissionais",
         data={
             "nome": nomes,
@@ -936,10 +1029,10 @@ def test_painel(monkeypatch):
     assert 1 in db.listar_barbeiros()[nomes[0]]["folgas"]
     # sem chat (números particulares)
     assert c.get("/sem-chat").status_code == 200 and "Sem chat" in c.get("/sem-chat").text
-    r = c.post("/sem-chat/adicionar", data={"telefone": "75988887777", "nome": "Amiga"},
+    r = _post(c, "/sem-chat/adicionar", data={"telefone": "75988887777", "nome": "Amiga"},
                follow_redirects=False)
     assert r.status_code == 303 and db.eh_sem_bot("75988887777")
-    r = c.post("/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
+    r = _post(c, "/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
     assert r.status_code == 303 and not db.eh_sem_bot("75988887777")
     # tabela de valores: adicionar / salvar / remover com botões
     servicos_html = c.get("/servicos")
@@ -947,14 +1040,14 @@ def test_painel(monkeypatch):
     assert "Tabela de valores" in servicos_html.text
     assert "Adicionar serviço" in servicos_html.text
     assert "Remover" in servicos_html.text
-    r = c.post(
+    r = _post(c,
         "/servicos/adicionar",
         data={"nome": "Corte kids", "preco": "40", "minutos": "30"},
         follow_redirects=False,
     )
     assert r.status_code == 303 and "ok=add" in r.headers["location"]
     assert "Corte kids" in db.listar_servicos()
-    r = c.post(
+    r = _post(c,
         "/servicos",
         data={
             "nome": ["Corte", "Barba", "Corte kids"],
@@ -966,14 +1059,14 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
     assert db.listar_servicos()["Corte"] == (42.0, 30)
     assert db.listar_servicos()["Barba"] == (22.5, 30)
-    r = c.post("/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
+    r = _post(c, "/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert "Corte kids" not in db.listar_servicos()
     # estoque: itens físicos da barbearia
     est_html = c.get("/estoque")
     assert est_html.status_code == 200 and "Estoque" in est_html.text
     assert "Adicionar item" in est_html.text
-    r = c.post(
+    r = _post(c,
         "/estoque/adicionar",
         data={
             "nome": "Pomada matte",
@@ -988,7 +1081,7 @@ def test_painel(monkeypatch):
     itens = db.listar_estoque()
     assert len(itens) == 1 and itens[0]["nome"] == "Pomada matte"
     item_id = itens[0]["id"]
-    r = c.post(
+    r = _post(c,
         "/estoque/salvar",
         data={
             "id": str(item_id),
@@ -1003,12 +1096,12 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
     assert db.listar_estoque()[0]["quantidade"] == 1
     assert len(db.estoque_baixo()) == 1
-    r = c.post("/estoque/apagar", data={"id": str(item_id)}, follow_redirects=False)
+    r = _post(c, "/estoque/apagar", data={"id": str(item_id)}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert db.listar_estoque() == []
     # despesas + agenda Google (ICS)
     assert c.get("/despesas").status_code == 200 and "Despesas" in c.get("/despesas").text
-    r = c.post(
+    r = _post(c,
         "/despesas/adicionar",
         data={"data": SABADO, "descricao": "Aluguel", "valor": "100", "categoria": "fixo"},
         follow_redirects=False,
@@ -1071,14 +1164,19 @@ def test_painel(monkeypatch):
         chamado["n"] += 1
 
     monkeypatch.setattr(gcal, "desconectar", _fake_desconectar)
-    r = c.post("/integracoes/google/desconectar", follow_redirects=False)
+    r = _post(c, "/integracoes/google/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "ok=desconectado" in r.headers["location"]
     assert chamado["n"] == 1
 
-    ics = c.get("/calendario/1/tokensecreto123.ics")
+    tok1 = painel._token_calendario_salao(1)
+    assert tok1 and len(tok1) == 32
+    ics = c.get(f"/calendario/1/{tok1}.ics")
     assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
     assert c.get("/calendario/1/errado.ics").status_code == 404
-    r = c.post("/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
+    # token do salão 1 não abre salão 2 (mesmo segredo no .env)
+    assert c.get(f"/calendario/2/{tok1}.ics").status_code == 404
+    assert painel._token_calendario_salao(2) != tok1
+    r = _post(c, "/bloquear", data={"data": QUARTA, "barbeiro": "", "motivo": "Feriado"},
                follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]
     assert "Data inválida" in c.get("/?data=xx").text
@@ -1162,7 +1260,7 @@ def test_painel_whatsapp_qr(monkeypatch):
 
     monkeypatch.setattr(evo, "logout", _logout)
     monkeypatch.setattr(evo, "conectar", _conectar)
-    r = c.post("/whatsapp/desconectar", follow_redirects=False)
+    r = _post(c, "/whatsapp/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "/whatsapp" in r.headers["location"]
     assert chamado["logout"] == 1 and chamado["conectar"] == 1
 
@@ -1319,20 +1417,21 @@ def test_painel_admin_e_donos_separados(monkeypatch):
                    follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/admin"
     assert admin.get("/", follow_redirects=False).headers["location"] == "/admin"  # admin não vê agenda de dono
-    assert "Salões" in admin.get("/admin").text
-    r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Barbearia Centro"},
-                   follow_redirects=False)
+    admin_html = admin.get("/admin").text
+    assert "Salões" in admin_html and "Trocar usuário / senha" in admin_html
+    r = _post(admin, "/admin/saloes/criar", data={
+        "slug": "centro", "nome": "Barbearia Centro",
+        "dono_username": "dono2", "dono_senha": "senha22",
+    }, follow_redirects=False)
     assert r.status_code == 303 and "ok=criado" in r.headers["location"]
-    r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Repetido"}, follow_redirects=False)
+    r = _post(admin, "/admin/saloes/criar", data={"slug": "centro", "nome": "Repetido"}, follow_redirects=False)
     assert "erro=" in r.headers["location"]
-    r = admin.post("/admin/usuarios/criar", data={"username": "dono2", "senha": "senha22", "salao_id": "2"},
-                   follow_redirects=False)
-    assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
-    assert "Acesso:" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
+    assert "Trocar usuário / senha" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
+    assert contas.autenticar("dono2", "senha22")["salao_id"] == 2
 
     # admin troca usuário e senha num passo
-    r = admin.post(
+    r = _post(admin,
         "/admin/usuarios/dono2/salvar",
         data={"novo_username": "dono-centro", "senha": "ab12"},
         follow_redirects=False,
@@ -1341,7 +1440,7 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     assert contas.instance_evolution(2).startswith("salao-2-")
 
     dono2 = TestClient(painel.app)
-    r = dono2.post(
+    r = _post(dono2,
         "/login",
         data={"username": "dono-centro", "senha": "ab12", "next": "/"},
         follow_redirects=False,
@@ -1353,7 +1452,7 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     # chave Gemini só no Perfil do dono
     perfil = dono2.get("/salao")
     assert perfil.status_code == 200 and "Perfil" in perfil.text and "Chave Gemini" in perfil.text
-    r = dono2.post(
+    r = _post(dono2,
         "/salao",
         data={
             "nome": "Barbearia Centro",
@@ -1371,7 +1470,7 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     assert contas.instance_evolution(2) in wa2.text
     assert "Perfil" in wa2.text  # aviso aponta para o perfil
     assert dono2.get("/whatsapp/qr.png").status_code == 200
-    assert dono2.post("/whatsapp/desconectar", follow_redirects=False).status_code == 303
+    assert _post(dono2, "/whatsapp/desconectar", follow_redirects=False).status_code == 303
 
     dono1 = TestClient(painel.app)
     r = dono1.post("/login", data={"username": "", "senha": "s3nha", "next": "/"}, follow_redirects=False)
@@ -1380,7 +1479,7 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     assert "Escaneie o QR" in dono1.get("/whatsapp").text
 
     # desativar o dono derruba a sessão dele na hora
-    r = admin.post(
+    r = _post(admin,
         "/admin/usuarios/desativar",
         data={"username": "dono-centro"},
         follow_redirects=False,
@@ -1409,7 +1508,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert "Marcar horário" in dono.get("/").text
     assert "Acesso ao painel (barbeiro)" in dono.get("/profissionais").text
 
-    r = dono.post(
+    r = _post(dono,
         "/profissionais/acesso",
         data={"barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12"},
         follow_redirects=False,
@@ -1419,7 +1518,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert contas.acesso_barbeiro(1, "Rafael")["username"] == "rafael"
 
     barb = TestClient(painel.app)
-    r = barb.post(
+    r = _post(barb,
         "/login",
         data={"username": "rafael", "senha": "rafa12", "next": "/"},
         follow_redirects=False,
@@ -1435,7 +1534,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert barb.get("/profissionais", follow_redirects=False).status_code == 403
 
     # tenta marcar como Diego, mas o servidor força Rafael
-    r = barb.post(
+    r = _post(barb,
         "/agendar",
         data={
             "data": SABADO,
@@ -1458,7 +1557,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert folgas.status_code == 200 and "Bloquear ou liberar" in folgas.text
     assert "Almoço do profissional" in folgas.text
     assert "Dia inteiro" in folgas.text and "Só um horário" in folgas.text
-    r = barb.post(
+    r = _post(barb,
         "/bloquear",
         data={"data": QUARTA, "barbeiro": "", "motivo": "passeio", "tipo": "dia"},
         follow_redirects=False,
@@ -1471,7 +1570,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
         ).fetchone()
     assert row and row["barbeiro"] == "Rafael"
     # ausência só por horário
-    r = barb.post(
+    r = _post(barb,
         "/bloquear",
         data={
             "data": SABADO, "barbeiro": "Rafael", "motivo": "dentista",
@@ -1482,7 +1581,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert r.status_code == 303
     assert "15:00" not in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
     # tirar o bloqueio do dia (folga)
-    r = barb.post(
+    r = _post(barb,
         "/desbloquear",
         data={"bloqueio_id": str(row["id"]), "data": QUARTA, "barbeiro": "Rafael"},
         follow_redirects=False,
@@ -1493,6 +1592,40 @@ def test_barbeiro_marca_no_painel(monkeypatch):
             "SELECT id FROM bloqueios WHERE salao_id = 1 AND id = ?", (row["id"],),
         ).fetchone()
     assert ainda is None
+
+    # não cancela horário de outro profissional (POST + UI sem ações)
+    outro = agenda.agendar(TEL, "Cliente do Diego", SABADO, "16:00", "Corte", "Diego")
+    r = _post(barb, "/cancelar", data={"id": str(outro["id"]), "data": SABADO},
+              follow_redirects=False)
+    assert r.status_code == 403
+    assert agenda.obter_agendamento(outro["id"])["status"] == "confirmado"
+    home2 = barb.get(f"/?data={SABADO}").text
+    assert "Cliente do Diego" in home2  # vê a agenda
+    assert f"name=id value={outro['id']}" not in home2  # sem botões no card alheio
+    assert f"name=id value={marcado[0]['id']}" in home2  # age no próprio
+
+
+def test_painel_senha_env_nao_sobrescreve_hash(monkeypatch):
+    """Depois que o admin troca a senha do dono, PAINEL_SENHA do .env deixa de abrir."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    contas.garantir_plataforma()
+    contas.alterar_senha("dono", "nova99")
+    assert contas.autenticar("dono", "nova99")
+    assert contas.autenticar("dono", "s3nha") is None
+    c = TestClient(painel.app)
+    c.get("/login")
+    r = c.post("/login", data={"username": "dono", "senha": "s3nha", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 200 and "Senha incorreta" in r.text
+    r = c.post("/login", data={"username": "dono", "senha": "nova99", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 303
 
 
 def test_almoco_personalizado_e_bloqueio_faixa():
@@ -1562,3 +1695,53 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
 
     b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
+
+
+def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
+    """Webhook do bot exige apikey; eco fromMe do sendText não pausa a IA."""
+    from starlette.requests import Request
+
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "chave-teste-webhook")
+
+    def _req(query: str = "", headers: list | None = None) -> Request:
+        return Request({
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "path": "/webhook",
+            "raw_path": b"/webhook",
+            "root_path": "",
+            "scheme": "http",
+            "query_string": query.encode(),
+            "headers": headers or [],
+            "client": ("127.0.0.1", 123),
+            "server": ("test", 80),
+        })
+
+    assert bot_whatsapp._webhook_autorizado(_req()) is False
+    assert bot_whatsapp._webhook_autorizado(_req("apikey=chave-teste-webhook")) is True
+    assert bot_whatsapp._webhook_autorizado(
+        _req(headers=[(b"apikey", b"chave-teste-webhook")]),
+    ) is True
+
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "")
+    assert bot_whatsapp._webhook_autorizado(_req("apikey=qualquer")) is False
+
+    assert bot_whatsapp._fromme_marcacao_dono("sim", "dono") is False
+    assert bot_whatsapp._fromme_marcacao_dono("14h", "dono") is False
+    assert bot_whatsapp._fromme_marcacao_dono("#agenda", "dono") is True
+
+    evo.registrar_envio(TEL, "Oi! Quer marcar um horário?")
+    assert evo.eh_eco_envio(TEL, "Oi! Quer marcar um horário?")
+    assert not evo.eh_eco_envio(TEL, "mensagem do dono diferente")
+
+
+def test_instance_evolution_nao_pode_colidir():
+    from barbearia import contas
+    sid2 = contas.criar_salao("loja-inst", "Loja Inst", "Rua Y", "5575990002222")
+    with pytest.raises(ValueError, match="já está"):
+        contas._assert_instance_livre(contas.instance_evolution(1), sid2)

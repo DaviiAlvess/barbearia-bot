@@ -2,6 +2,7 @@
 bloqueios, configurações, salões e usuários. Tudo de negócio é filtrado por salao_id."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -338,6 +339,14 @@ def criar_tabelas() -> None:
             for nome, tipo in colunas.items():
                 if nome not in existentes:
                     con.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+        # uma Evolution instance por salão (ignora string vazia)
+        with contextlib.suppress(Exception):
+            con.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS uq_saloes_evolution_instance
+                   ON saloes (lower(evolution_instance))
+                   WHERE evolution_instance IS NOT NULL
+                     AND trim(evolution_instance) != ''"""
+            )
     from barbearia import contas
     contas.garantir_plataforma()
 
@@ -1358,7 +1367,7 @@ def salvar_clube_plano(
 def listar_clube_membros(*, so_ativos: bool = True) -> list[dict[str, Any]]:
     q = """SELECT m.*, p.nome AS plano_nome
            FROM clube_membros m
-           JOIN clube_planos p ON p.id = m.plano_id
+           JOIN clube_planos p ON p.id = m.plano_id AND p.salao_id = m.salao_id
            WHERE m.salao_id = ?"""
     if so_ativos:
         q += " AND m.ativo = 1"
@@ -1372,7 +1381,7 @@ def membro_clube_por_telefone(telefone: str) -> dict[str, Any] | None:
         row = con.execute(
             """SELECT m.*, p.nome AS plano_nome
                FROM clube_membros m
-               JOIN clube_planos p ON p.id = m.plano_id
+               JOIN clube_planos p ON p.id = m.plano_id AND p.salao_id = m.salao_id
                WHERE m.salao_id = ? AND m.telefone = ? AND m.ativo = 1
                LIMIT 1""",
             (_sid(), telefone),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from barbearia import agenda, atendente, autonomia, db, tenancy  # noqa: E402
-from tests.test_bot import AGORA, SABADO, TEL, _login_painel  # noqa: E402
+from tests.test_bot import AGORA, SABADO, TEL, FakeIA, _login_painel, _post  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,7 @@ def test_clube_desligado_por_padrao():
 def test_ia_e_lembrete_defaults_e_persistencia():
     autonomia.salvar_ia({
         "modo": "manual",
+        "personalidade": "custom",
         "tom": "direto",
         "conhecimento": "Tem café e estacionamento.",
         "confirmacao": "manual",
@@ -37,6 +39,7 @@ def test_ia_e_lembrete_defaults_e_persistencia():
     ia = autonomia.ia()
     assert ia["modo"] == "manual" and ia["confirmacao"] == "manual"
     assert "café" in ia["conhecimento"]
+    assert ia["personalidade"] == "custom" and ia["tom"] == "direto"
     autonomia.salvar_ia({"modo": "automatico", "confirmacao": "automatica"})
     autonomia.salvar_lembrete({"modo": "manual", "antecedencia_min": 15})
     assert autonomia.lembrete()["modo"] == "manual"
@@ -44,22 +47,130 @@ def test_ia_e_lembrete_defaults_e_persistencia():
     autonomia.salvar_lembrete({"modo": "automatico", "antecedencia_min": 120})
 
 
+def test_personalidade_preset_aplica_tom_e_flags():
+    autonomia.salvar_ia({"personalidade": "vip"})
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "vip"
+    assert "VIP" in ia["tom"] or "vip" in ia["tom"].lower() or "refinada" in ia["tom"]
+    assert ia["formalidade"] == "respeitoso"
+    assert ia["usar_emoji"] is False
+    assert ia["tamanho_resposta"] == "completa"
+
+    autonomia.salvar_ia({
+        "personalidade": "parceiro",
+        "formalidade": "equilibrado",
+        "usar_emoji": True,
+        "tamanho_resposta": "media",
+        "nome_assistente": "Rafa",
+    })
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "parceiro"
+    assert ia["formalidade"] == "equilibrado"
+    assert ia["usar_emoji"] is True
+    assert ia["tamanho_resposta"] == "media"
+    assert ia["nome_assistente"] == "Rafa"
+    assert "parceiro" in ia["tom"].lower() or "barbearia" in ia["tom"].lower()
+
+
+def test_persona_inclui_formalidade_e_emoji():
+    from barbearia import persona
+
+    autonomia.salvar_ia({
+        "personalidade": "profissional",
+        "formalidade": "respeitoso",
+        "usar_emoji": False,
+        "tamanho_resposta": "media",
+        "nome_assistente": "Lucas",
+        "conhecimento": "Tem Pix na hora.",
+    })
+    txt = persona.montar()
+    assert "Formalidade" in txt or "formalidade" in txt.lower() or "sem gíria" in txt.lower()
+    assert "não use emoji" in txt.lower() or "Emoji: não" in txt
+    assert "Lucas" in txt
+    assert "Pix" in txt
+
+
 def test_agendar_pode_ficar_pendente(monkeypatch):
     autonomia.salvar_ia({"confirmacao": "manual"})
     r = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
     assert r["status"] == "pendente" and r["aguarda_aprovacao"] is True
-    agenda.confirmar_pendente(r["id"])
-    ag = agenda.obter_agendamento(r["id"])
+    # pendente ocupa slot e aparece para o cliente
+    livres = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert livres["dia_todo_vago"] is False
+    assert livres["total_ocupados"] >= 1
+    assert "16:00" not in livres["livres_por_barbeiro"]["Rafael"]
+    fut = agenda.agendamentos_futuros(TEL)
+    assert any(x["id"] == r["id"] and x.get("aguarda_aprovacao") for x in fut)
+    agenda.cancelar(TEL, r["id"])
+    assert agenda.obter_agendamento(r["id"])["status"] == "cancelado"
+
+    r2 = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
+    assert r2["status"] == "pendente"
+    agenda.confirmar_pendente(r2["id"])
+    ag = agenda.obter_agendamento(r2["id"])
     assert ag and ag["status"] == "confirmado"
     autonomia.salvar_ia({"confirmacao": "automatica"})
 
 
+def test_faltas_exigem_aprovacao_mesmo_com_confirmacao_automatica():
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+    autonomia.salvar_falta({"exigir_confirmacao_apos": 2})
+    db.salvar_cliente(TEL, nome="Guilherme")
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clientes SET faltas = 1 WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        )
+    r1 = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
+    assert r1["status"] == "confirmado"
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clientes SET faltas = 2 WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        )
+    r = agenda.agendar(TEL, "Guilherme", SABADO, "16:30", "Corte", "Rafael")
+    assert r["status"] == "pendente" and r["aguarda_aprovacao"] is True
+    autonomia.salvar_falta({"exigir_confirmacao_apos": 2})
+
+
+def test_agendar_sem_deadlock_sqlite():
+    """Leituras de autonomia/faltas não podem abrir 2ª conexão dentro do IMMEDIATE."""
+    import time
+
+    t0 = time.perf_counter()
+    for i, hora in enumerate(("09:00", "09:30", "10:00")):
+        agenda.agendar(f"557599999{i:04d}", f"C{i}", SABADO, hora, "Corte", "Rafael")
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.0, f"agendar lento ({elapsed:.2f}s) — possível deadlock SQLite"
+
+
 def test_trocar_horarios_entre_clientes():
+    from datetime import datetime, timedelta
+
     a = agenda.agendar(TEL, "A", SABADO, "09:30", "Corte", "Rafael")
     b = agenda.agendar("5575999990001", "B", SABADO, "10:00", "Barba", "Rafael")
+    mins_corte = agenda._minutos_do_servico("Corte")
+    mins_barba = agenda._minutos_do_servico("Barba")
     agenda.trocar_horarios(a["id"], b["id"])
     aa, bb = agenda.obter_agendamento(a["id"]), agenda.obter_agendamento(b["id"])
     assert aa["inicio"].endswith("10:00") and bb["inicio"].endswith("09:30")
+    # fim recalculado pela duração do serviço (não herda o fim do outro)
+    assert datetime.strptime(aa["fim"], agenda.FMT) == (
+        datetime.strptime(aa["inicio"], agenda.FMT) + timedelta(minutes=mins_corte)
+    )
+    assert datetime.strptime(bb["fim"], agenda.FMT) == (
+        datetime.strptime(bb["inicio"], agenda.FMT) + timedelta(minutes=mins_barba)
+    )
+
+
+def test_trocar_horarios_rejeita_cruzamento_de_duracao():
+    # Barba 30min @10:00 + Corte+Barba 60min @10:30. Trocar → longo em 10:00 cruza o curto.
+    barba = agenda.agendar(TEL, "B", SABADO, "10:00", "Barba", "Rafael")
+    longo = agenda.agendar("5575999990001", "C", SABADO, "10:30", "Corte + Barba", "Rafael")
+    with pytest.raises(agenda.ErroAgenda, match="cruzam|não cabe"):
+        agenda.trocar_horarios(barba["id"], longo["id"])
+    assert agenda.obter_agendamento(barba["id"])["inicio"].endswith("10:00")
+    assert agenda.obter_agendamento(longo["id"])["inicio"].endswith("10:30")
 
 
 def test_painel_configuracoes_e_clube(monkeypatch):
@@ -70,10 +181,183 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     _login_painel(c)
     r = c.get("/configuracoes")
     assert r.status_code == 200 and "Automações" in r.text and "Base de conhecimento" in r.text
+    assert "Personalidade" in r.text
+    assert "Parceiro da casa" in r.text and "Atendimento VIP" in r.text
+    assert "ia_personalidade" in r.text and "ia_formalidade" in r.text
+    assert "com quantos minutos de antecedência" in r.text
+    assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
+    assert "IA humaniza" in r.text and "Texto fixo" in r.text
+    assert "responde como pessoa" in r.text
+    # Salva personalidade + chips via POST
+    post = _post(
+        c,
+        "/configuracoes",
+        data={
+            "ia_modo": "automatico",
+            "ia_confirmacao": "automatica",
+            "ia_personalidade": "descontraido",
+            "ia_formalidade": "leve",
+            "ia_emoji": "1",
+            "ia_tamanho": "media",
+            "ia_nome_assistente": "João",
+            "ia_tom": "",
+            "ia_conhecimento": "Tem café.",
+            "ia_extras": "",
+            "ia_pausa_min": "30",
+            "lem_modo": "automatico",
+            "lem_estilo": "ia",
+            "lem_min": "120",
+            "lem_modelo": "Oi {nome}",
+            "fila_estilo": "ia",
+            "fila_proximo": "Vem {nome}",
+            "fila_atraso": "Atraso {atraso_min}",
+            "ret_modo": "manual",
+            "ret_estilo": "ia",
+            "ret_dias": "20",
+            "ret_modelo": "Volta {nome}",
+            "fal_estilo": "ia",
+            "fal_n": "2",
+            "fal_modelo": "Falta {nome}",
+            "pos_modo": "automatico",
+            "pos_estilo": "ia",
+            "pos_min": "30",
+            "pos_modelo": "Nota {nome}",
+            "clube_cob": "manual",
+            "clube_estilo": "ia",
+            "clube_dias": "2",
+        },
+        follow_redirects=False,
+    )
+    assert post.status_code == 303
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "descontraido"
+    assert ia["nome_assistente"] == "João"
+    assert ia["usar_emoji"] is True
+    assert ia["tamanho_resposta"] == "media"
+    assert "café" in ia["conhecimento"].lower() or "café" in ia["conhecimento"]
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
     try:
         r = c.get("/clube")
         assert r.status_code == 200 and "Clube" in r.text
     finally:
+        autonomia.salvar_clube({"ativo": False})
+
+
+def test_retencao_automatica_monta_convite():
+    autonomia.salvar_retencao({"modo": "automatico", "dias_sem_corte": 20, "modelo": "Oi {nome} volta"})
+    db.salvar_cliente(TEL, nome="Guilherme")
+    with db.conexao() as con:
+        con.execute(
+            """INSERT INTO agendamentos
+               (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim, status)
+               VALUES (1, ?, 'Guilherme', 'Rafael', 'Corte', 35,
+                       '2026-10-01 10:00', '2026-10-01 10:40', 'confirmado')""",
+            (TEL,),
+        )
+    msgs = autonomia.convites_retencao_pendentes()
+    assert len(msgs) == 1 and msgs[0][0] == TEL and "Guilherme" in msgs[0][1]
+    assert autonomia.convites_retencao_pendentes() == []  # mesmo dia não repete
+    autonomia.salvar_retencao({"modo": "manual"})
+
+
+def test_pausa_ao_responder_config_clamp():
+    autonomia.salvar_ia({"pausa_ao_responder_min": 999})
+    assert autonomia.ia()["pausa_ao_responder_min"] == 240
+    autonomia.salvar_ia({"pausa_ao_responder_min": 30})
+
+
+def test_reabre_lembrete_e_avaliacao_se_envio_falhar(monkeypatch):
+    from barbearia.atendente import Atendente
+
+    ag = agenda.agendar(TEL, "Carlos", "2026-11-20", "15:00", "Corte", "Rafael")
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 20, 13, 30))
+
+    def canal_quebra(telefone, texto):
+        raise RuntimeError("whatsapp down")
+
+    bot = Atendente(FakeIA([]), enviar=canal_quebra)
+    assert bot.enviar_programadas() == 0
+    row = agenda.obter_agendamento(ag["id"])
+    assert int(row["lembrete_proximo"] or 0) == 0
+
+    # Pós: claim + falha reabre pedido_avaliacao
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 20, 16, 0))
+    autonomia.salvar_pos({"modo": "automatico", "minutos_apos": 5, "estilo": "fixo"})
+    bot2 = Atendente(FakeIA([]), enviar=canal_quebra)
+    assert bot2.enviar_programadas() >= 0
+    row2 = agenda.obter_agendamento(ag["id"])
+    # se chegou a claimar avaliação e falhou, volta a 0
+    assert int(row2["pedido_avaliacao"] or 0) == 0
+
+
+def test_painel_pedir_avaliacao_manual(monkeypatch):
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_pos({"modo": "manual", "estilo": "fixo", "modelo": "Nota {nome}?"})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "09:00", "Corte", "Rafael")
+    # fim já passou
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 12, 0))
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/avaliacao",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert int(agenda.obter_agendamento(ag["id"])["pedido_avaliacao"] or 0) == 1
+
+
+def test_estilo_fixo_e_ia_no_aviso():
+    autonomia.salvar_lembrete({
+        "estilo": "fixo",
+        "modelo": "Oi {nome}, horário às {hora}.",
+    })
+    fixo = autonomia.montar_aviso(
+        estilo="fixo",
+        modelo="Oi {nome}, horário às {hora}.",
+        tarefa="lembrete",
+        nome="Gui",
+        hora="10:00",
+    )
+    assert fixo == "Oi Gui, horário às 10:00."
+    # placeholders {{nome}} da UI também funcionam
+    assert autonomia.render_modelo("Oi {{nome}}", nome="Gui") == "Oi Gui"
+
+    class Fake:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert "humanizado" in instrucoes.lower() or "pessoa real" in instrucoes.lower()
+            return {"role": "model", "parts": [{"text": "E aí Gui, te espero às 10h ✂️"}]}
+
+    ia_txt = autonomia.montar_aviso(
+        estilo="ia",
+        modelo="Oi {nome}, horário às {hora}.",
+        tarefa="lembrete",
+        cliente_ia=Fake(),
+        nome="Gui",
+        hora="10:00",
+    )
+    assert "Gui" in ia_txt and "10" in ia_txt
+    autonomia.salvar_lembrete({"estilo": "ia"})
+
+
+def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
+    from barbearia import contas
+
+    autonomia.salvar_ia({"conhecimento": "SO_PRINCIPAL"})
+    autonomia.salvar_clube({"ativo": True})
+    sid2 = contas.criar_salao("loja-audit", "Loja Audit", "Rua X", "5575990001111")
+    tenancy.definir_salao(sid2)
+    try:
+        assert autonomia.ia().get("conhecimento", "") == ""
+        assert autonomia.clube().get("ativo") is False
+        assert autonomia.lembrete().get("modo") == "automatico"
+        assert autonomia.ia().get("modo") == "automatico"
+        assert db.listar_servicos()  # defaults do config
+        assert db.listar_barbeiros()
+    finally:
+        tenancy.definir_salao(1)
         autonomia.salvar_clube({"ativo": False})

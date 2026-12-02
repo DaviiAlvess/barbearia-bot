@@ -11,7 +11,9 @@ import base64
 import logging
 import os
 import time
+from collections import deque
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import requests
 
@@ -21,6 +23,12 @@ URL = os.getenv("EVOLUTION_URL", "http://localhost:8080").rstrip("/")
 API_KEY = os.getenv("EVOLUTION_API_KEY", "")
 INSTANCE = os.getenv("EVOLUTION_INSTANCE", "barbearia")
 WEBHOOK_URL = os.getenv("EVOLUTION_WEBHOOK_URL", "").rstrip("/")
+# Segredo do webhook do bot (query/header). Sem valor próprio, reusa a API key.
+WEBHOOK_SECRET = (os.getenv("EVOLUTION_WEBHOOK_SECRET") or API_KEY or "").strip()
+
+# Ecos fromMe dos envios da API: (telefone, texto, ts)
+_ECO_TTL_SEG = 120
+_ecos_envio: deque[tuple[str, str, float]] = deque(maxlen=400)
 
 WEBHOOK_EVENTS = [
     "MESSAGES_UPSERT",
@@ -43,6 +51,52 @@ def _inst(instance: str | None = None) -> str:
 
 def _headers() -> dict[str, str]:
     return {"apikey": API_KEY, "Content-Type": "application/json"}
+
+
+def _tel_digitos(numero: str) -> str:
+    return "".join(c for c in str(numero or "") if c.isdigit())
+
+
+def url_webhook() -> str:
+    """URL do webhook com token (se houver segredo)."""
+    base = WEBHOOK_URL
+    if not base:
+        return ""
+    if not base.endswith("/webhook"):
+        base = f"{base}/webhook"
+    if not WEBHOOK_SECRET:
+        return base
+    partes = urlparse(base)
+    qs = dict(parse_qsl(partes.query, keep_blank_values=True))
+    qs["apikey"] = WEBHOOK_SECRET
+    return urlunparse(partes._replace(query=urlencode(qs)))
+
+
+def registrar_envio(numero: str, texto: str) -> None:
+    """Marca texto recém-enviado para ignorar eco fromMe da Evolution."""
+    tel = _tel_digitos(numero)
+    txt = (texto or "").strip()
+    if not tel or not txt:
+        return
+    _ecos_envio.append((tel, txt, time.time()))
+
+
+def eh_eco_envio(numero: str, texto: str) -> bool:
+    """True se este fromMe parece eco do que o bot acabou de mandar."""
+    tel = _tel_digitos(numero)
+    txt = (texto or "").strip()
+    if not tel or not txt:
+        return False
+    agora = time.time()
+    while _ecos_envio and agora - _ecos_envio[0][2] > _ECO_TTL_SEG:
+        _ecos_envio.popleft()
+    for t, mensagem, _ts in _ecos_envio:
+        if t == tel and mensagem == txt:
+            return True
+        # sufixo/prefixo comum em balões partidos
+        if t == tel and (txt in mensagem or mensagem in txt) and len(txt) >= 12:
+            return True
+    return False
 
 
 def _req(method: str, path: str, **kwargs) -> requests.Response:
@@ -96,8 +150,8 @@ def criar_instancia(instance: str | None = None) -> dict:
         "integration": "WHATSAPP-BAILEYS",
         "qrcode": True,
     }
-    if WEBHOOK_URL:
-        wh_url = WEBHOOK_URL if WEBHOOK_URL.endswith("/webhook") else f"{WEBHOOK_URL}/webhook"
+    wh_url = url_webhook()
+    if wh_url:
         corpo["webhook"] = {
             "enabled": True,
             "url": wh_url,
@@ -112,10 +166,10 @@ def criar_instancia(instance: str | None = None) -> dict:
 
 
 def configurar_webhook(instance: str | None = None) -> None:
-    if not WEBHOOK_URL:
+    url = url_webhook()
+    if not url:
         return
     nome = _inst(instance)
-    url = WEBHOOK_URL if WEBHOOK_URL.endswith("/webhook") else f"{WEBHOOK_URL}/webhook"
     webhook = {
         "enabled": True,
         "url": url,
@@ -337,6 +391,7 @@ def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
             time.sleep(1.2 + tentativa)
             continue
         if r.status_code < 300:
+            registrar_envio(numero, texto)
             return
         ultimo = f"{r.status_code}: {r.text[:300]}"
         log.error("sendText %s", ultimo)

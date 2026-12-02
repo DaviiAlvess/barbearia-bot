@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -68,24 +69,57 @@ _FROME_CURTO = re.compile(
 
 
 def _fromme_marcacao_dono(texto: str, destino: str) -> bool:
+    """Só comandos explícitos de marcação (# ou frases tipo 'marca fulano…').
+
+    Respostas curtas (sim/14h/corte) no chat do *cliente* não vão para o
+    thread do dono — só pausam a IA nesse número.
+    """
     t = (texto or "").strip()
     if not t:
         return False
-    if _FROME_MARCACAO.search(t):
+    if t.startswith("#"):
         return True
-    hist, _, _ = db.carregar_conversa(destino)
-    return bool(hist and _FROME_CURTO.match(t))
+    return bool(_FROME_MARCACAO.search(t))
 
 
-def _lembrar(mid: str) -> bool:
+def _lembrar(mid: str, instance: str = "") -> bool:
     if not mid:
         return False
-    if mid in _vistos:
+    chave = f"{(instance or '').strip().lower()}:{mid}" if instance else mid
+    if chave in _vistos:
         return True
-    _vistos[mid] = None
+    _vistos[chave] = None
     while len(_vistos) > _VISTOS_MAX:
         _vistos.popitem(last=False)
     return False
+
+
+def _webhook_autorizado(request: Request) -> bool:
+    """Exige apikey/token. Sem segredo configurado → recusa (fail-closed)."""
+    esperado = (evo.WEBHOOK_SECRET or "").strip()
+    if not esperado:
+        log.error(
+            "Webhook recusado: defina EVOLUTION_WEBHOOK_SECRET ou EVOLUTION_API_KEY"
+        )
+        return False
+    q = (request.query_params.get("apikey") or request.query_params.get("token") or "").strip()
+    h = (
+        request.headers.get("apikey")
+        or request.headers.get("x-api-key")
+        or request.headers.get("x-webhook-token")
+        or ""
+    ).strip()
+    got = q or h
+    return bool(got) and secrets.compare_digest(got, esperado)
+
+
+def _enviar_salao(salao_id: int, instance: str):
+    def enviar(numero: str, texto: str) -> bool:
+        return operacao.enviar_ou_enfileirar(
+            numero, texto, instance=instance, salao_id=salao_id,
+        )
+
+    return enviar
 
 
 def _atendente(salao_id: int, instance: str) -> Atendente:
@@ -94,13 +128,20 @@ def _atendente(salao_id: int, instance: str) -> Atendente:
         raise ErroIA(
             f"Salão {salao_id} sem chave Gemini. Cadastre em Salão / Admin.",
         )
+    return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
 
-    def enviar(numero: str, texto: str) -> bool:
-        return operacao.enviar_ou_enfileirar(
-            numero, texto, instance=instance, salao_id=salao_id,
-        )
 
-    return Atendente(Gemini(api_key=key), enviar=enviar)
+def _atendente_programadas(salao_id: int, instance: str) -> Atendente:
+    """Lembretes/retenção/clube não precisam de Gemini — só de WhatsApp."""
+    key = contas.gemini_api_key(salao_id)
+    if key:
+        return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
+
+    class _SemIA:
+        def responder(self, *_a, **_k):
+            raise ErroIA(f"Salão {salao_id} sem chave Gemini.")
+
+    return Atendente(_SemIA(), enviar=_enviar_salao(salao_id, instance))
 
 
 def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
@@ -171,13 +212,10 @@ def loop_programadas() -> None:
         try:
             for salao in contas.listar_saloes(apenas_ativos=True):
                 sid = int(salao["id"])
-                key = contas.gemini_api_key(sid)
-                if not key:
-                    continue
                 instance = contas.instance_evolution(sid)
                 token = tenancy.definir_salao(sid)
                 try:
-                    n = _atendente(sid, instance).enviar_programadas()
+                    n = _atendente_programadas(sid, instance).enviar_programadas()
                     if n:
                         log.info("Programadas salão %s: %s mensagem(ns)", sid, n)
                 except Exception:  # noqa: BLE001
@@ -244,7 +282,7 @@ def tratar_mensagem(payload: dict) -> None:
             numero = evo.extrair_telefone(str(alt))
 
         mid = key.get("id") or data.get("id") or ""
-        if _lembrar(str(mid)):
+        if _lembrar(str(mid), instance):
             return
 
         message = data.get("message") or {}
@@ -259,6 +297,23 @@ def tratar_mensagem(payload: dict) -> None:
         token = tenancy.definir_salao(salao_id)
         try:
             if from_me:
+                # Eco do sendText da API — não pausa nem trata como dono
+                if numero and evo.eh_eco_envio(numero, texto):
+                    log.debug("fromMe eco ignorado (%s): %s", numero, texto[:60])
+                    return
+                # Dono respondeu no chat do cliente → pausa a IA nesse número
+                if numero and not _eh_dono(numero):
+                    try:
+                        from barbearia import autonomia
+                        mins = int(autonomia.ia().get("pausa_ao_responder_min") or 0)
+                    except Exception:  # noqa: BLE001
+                        mins = 0
+                    if mins > 0:
+                        db.pausar_bot(numero, time.time() + mins * 60)
+                        log.info(
+                            "fromMe: pausa IA %s min em %s (salão %s)",
+                            mins, numero, salao_id,
+                        )
                 destino = telefone_dono() or numero
                 if not destino:
                     log.warning("fromMe ignorado: TELEFONE_DONO cadastrado vazio (salão %s)", salao_id)
@@ -312,12 +367,10 @@ async def lifespan(_app: FastAPI):
             except Exception:  # noqa: BLE001
                 log.exception("Boot operação salão %s", salao.get("id"))
             sid = int(salao["id"])
-            if not contas.gemini_api_key(sid):
-                continue
             instance = contas.instance_evolution(sid)
             token = tenancy.definir_salao(sid)
             try:
-                n = _atendente(sid, instance).enviar_programadas()
+                n = _atendente_programadas(sid, instance).enviar_programadas()
                 if n:
                     log.info("Boot: %s retomada(s) no salão %s", n, sid)
             except Exception:  # noqa: BLE001
@@ -337,27 +390,29 @@ app = FastAPI(title="Agendbarber — Evolution webhook", docs_url=None, redoc_ur
 
 @app.get("/health")
 def health():
-    saloes = []
-    ok = True
+    """Resposta mínima — sem listar salões/instances (evita enumeração)."""
+    n = 0
+    problemas = 0
     for s in contas.listar_saloes(apenas_ativos=True):
+        n += 1
         sid = int(s["id"])
         inst = contas.instance_evolution(sid)
         estado = evo.estado_conexao(inst)
         pend = db.contar_fila_envio(sid)
         if estado != "open" or pend > 20:
-            ok = False
-        saloes.append({
-            "salao_id": sid,
-            "instance": inst,
-            "estado": estado,
-            "fila_envio": pend,
-            "tem_gemini": bool(contas.gemini_api_key(sid)),
-        })
-    return {"ok": ok, "saloes": saloes}
+            problemas += 1
+    return {
+        "ok": problemas == 0,
+        "saloes_ativos": n,
+        "com_alerta": problemas,
+        "webhook_protegido": bool((evo.WEBHOOK_SECRET or "").strip()),
+    }
 
 
 @app.post("/webhook")
 async def webhook(request: Request, tarefas: BackgroundTasks):
+    if not _webhook_autorizado(request):
+        return Response(status_code=401)
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001

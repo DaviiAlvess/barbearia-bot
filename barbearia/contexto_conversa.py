@@ -197,9 +197,14 @@ def _intencao(texto_n: str) -> str:
 
 def _texto_funcionamento() -> str:
     dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+    try:
+        from barbearia import autonomia
+        mapa = autonomia.horarios_funcionamento()
+    except Exception:  # noqa: BLE001
+        mapa = config.HORARIO_FUNCIONAMENTO
     linhas = []
     for i, nome in enumerate(dias):
-        slot = config.HORARIO_FUNCIONAMENTO.get(i)
+        slot = mapa.get(i)
         if not slot:
             linhas.append(f"- {nome}: fechado")
         else:

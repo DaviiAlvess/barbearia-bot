@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import hmac
 import html
+import json
 import os
 import re
 import secrets
@@ -24,7 +25,14 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -43,14 +51,58 @@ from barbearia import google_calendar as gcal  # noqa: E402
 app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
 db.criar_tabelas()
 
+
+@app.exception_handler(HTTPException)
+async def _http_exception_html(request: Request, exc: HTTPException):
+    """403/404 do painel em HTML (não JSON cru) quando o cliente espera página."""
+    accept = (request.headers.get("accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    if exc.status_code == 403:
+        corpo = (
+            '<div class=card><p class=erro>Sem permissão para esta ação.</p>'
+            f'<p class=vazio>{e(str(exc.detail or ""))}</p>'
+            '<p><a class=text-link href=/>Voltar à Agenda</a></p></div>'
+        )
+        resp = pagina("Sem permissão", corpo, logado=True)
+        resp.status_code = 403
+        return resp
+    if exc.status_code == 404:
+        corpo = (
+            '<div class=card><p class=erro>Página não encontrada.</p>'
+            '<p><a class=text-link href=/>Agenda</a></p></div>'
+        )
+        resp = pagina("Não encontrado", corpo, logado=False)
+        resp.status_code = 404
+        return resp
+    resp = pagina(
+        "Erro",
+        f'<div class=card><p class=erro>{e(str(exc.detail or "Erro"))}</p>'
+        '<p><a class=text-link href=/>Voltar</a></p></div>',
+        logado=False,
+    )
+    resp.status_code = exc.status_code
+    return resp
+
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 if _STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 COOKIE_SESSAO = "painel_sessao"
+COOKIE_CSRF = "painel_csrf"
 SESSAO_DIAS = 7
 _caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
 _usuario_req: ContextVar[dict[str, Any] | None] = ContextVar("usuario_req", default=None)
+_csrf_req: ContextVar[str] = ContextVar("csrf_req", default="")
+
+# POST sem sessão / callbacks externos — não exigem CSRF
+_CSRF_ISENTO_PREFIXOS = ("/static", "/calendario/")
+_CSRF_ISENTO_EXATOS = {
+    "/login",
+    "/cadastro",
+    "/integracoes/google/callback",
+    "/webhook",
+}
 
 
 class PrecisaLogin(Exception):
@@ -212,6 +264,35 @@ td small{color:var(--muted)}
 .toggle-row label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;
   font-weight:650;color:var(--ink)}
 .toggle-row input[type=radio],.toggle-row input[type=checkbox]{width:auto;margin:0}
+.status-strip{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;
+  border:1px solid var(--line);background:var(--white);font-size:12px;font-weight:650;color:var(--muted)}
+.status-pill.on{border-color:#b9c7de;background:var(--navy-soft);color:var(--navy)}
+.status-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status-pill.on .dot{background:var(--ok)}
+.choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0 14px}
+.choice-card{position:relative;display:block;margin:0;padding:14px 12px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;cursor:pointer;min-height:100%;transition:border-color .15s,background .15s}
+.choice-card:hover{border-color:#b9c7de;background:var(--white)}
+.choice-card:has(input:checked){border-color:var(--navy);background:var(--navy-soft);
+  box-shadow:inset 0 0 0 1px var(--navy)}
+.choice-card input{position:absolute;opacity:0;pointer-events:none}
+.choice-card strong{display:block;font-size:14px;font-weight:700;color:var(--ink);margin-bottom:4px}
+.choice-card span{display:block;font-size:12px;line-height:1.4;color:var(--muted);font-weight:500}
+.chip-row{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.chip-row label{display:inline-flex;align-items:center;gap:6px;margin:0;padding:8px 12px;
+  border:1px solid var(--line);border-radius:999px;background:var(--white);font-size:13px;
+  font-weight:650;color:var(--ink);cursor:pointer}
+.chip-row label:has(input:checked){border-color:var(--navy);background:var(--navy);color:#fff}
+.chip-row input{width:auto;margin:0;accent-color:var(--navy)}
+.auto-sec{scroll-margin-top:16px}
+.auto-sec h2{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.auto-sec h2 .tag{font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted)}
+.sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
+  display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
+  background:linear-gradient(180deg,transparent,#eef1f5 35%)}
+.sticky-save button{min-width:min(100%,220px)}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
 tr.estoque-baixo td{background:#f8e8e8}
@@ -428,6 +509,27 @@ def _exigir_dono(user: dict[str, Any]) -> None:
         raise HTTPException(403, "Só o dono do salão pode fazer isso.")
 
 
+def _barbeiro_fixo(user: dict[str, Any]) -> str | None:
+    """Nome do profissional ligado à conta; None se for dono."""
+    if user.get("papel") != "barbeiro":
+        return None
+    fixo = (user.get("barbeiro_nome") or "").strip()
+    if not fixo:
+        raise HTTPException(403, "Conta de barbeiro sem profissional ligado.")
+    return fixo
+
+
+def _agendamento_permitido(user: dict[str, Any], ag_id: int) -> dict[str, Any] | None:
+    """Dono: qualquer do salão. Barbeiro: só os do próprio nome."""
+    ag = agenda.obter_agendamento(ag_id)
+    if not ag:
+        return None
+    fixo = _barbeiro_fixo(user)
+    if fixo and (ag.get("barbeiro") or "").strip() != fixo:
+        raise HTTPException(403, "Só o dono ou o próprio profissional pode alterar este horário.")
+    return ag
+
+
 async def autenticar_dono(request: Request) -> dict[str, Any]:
     user = await autenticar(request)
     _exigir_dono(user)
@@ -442,13 +544,109 @@ async def autenticar_admin(request: Request) -> dict[str, Any]:
     return user
 
 
+def _csrf_isento(path: str) -> bool:
+    if path in _CSRF_ISENTO_EXATOS:
+        return True
+    return any(path.startswith(p) for p in _CSRF_ISENTO_PREFIXOS)
+
+
+def _csrf_token_request(request: Request) -> str:
+    atual = (request.cookies.get(COOKIE_CSRF) or "").strip()
+    return atual if len(atual) >= 16 else secrets.token_urlsafe(32)
+
+
+def _csrf_origem_ok(request: Request) -> bool:
+    """Mesmo host em Origin/Referer (defesa extra além do token)."""
+    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+    if not host:
+        return False
+    for hdr in ("origin", "referer"):
+        bruto = (request.headers.get(hdr) or "").strip()
+        if not bruto:
+            continue
+        try:
+            from urllib.parse import urlparse
+            netloc = urlparse(bruto).netloc.lower()
+        except Exception:  # noqa: BLE001
+            return False
+        return netloc == host
+    return True  # TestClient / clientes sem Origin: cai no token
+
+
+def _gravar_csrf_cookie(resp: Response, request: Request, token: str) -> None:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http")
+    proto = proto.split(",")[0].strip()
+    resp.set_cookie(
+        COOKIE_CSRF, token,
+        httponly=True, samesite="lax", secure=(proto == "https"),
+        max_age=SESSAO_DIAS * 86400, path="/",
+    )
+
+
+def _form_urlencoded_get(body: bytes, chave: str) -> str:
+    """Lê um campo de application/x-www-form-urlencoded sem consumir o Request."""
+    from urllib.parse import parse_qs
+    try:
+        vals = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    except Exception:  # noqa: BLE001
+        return ""
+    achados = vals.get(chave) or []
+    return (achados[0] if achados else "").strip()
+
+
 @app.middleware("http")
 async def _guardar_caminho(request: Request, call_next):
-    token = _caminho_req.set(request.url.path)
+    token_path = _caminho_req.set(request.url.path)
+    csrf = _csrf_token_request(request)
+    token_csrf = _csrf_req.set(csrf)
     try:
-        return await call_next(request)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _csrf_isento(request.url.path):
+            if not _csrf_origem_ok(request):
+                resp = pagina(
+                    "Bloqueado",
+                    '<div class=card><p class=erro>Requisição bloqueada (origem).</p>'
+                    '<p><a class=text-link href=/>Voltar à Agenda</a></p></div>',
+                    logado=False,
+                )
+                resp.status_code = 403
+                return resp
+            # Lê o body uma vez e devolve o mesmo bytes ao FastAPI (Form(...) quebra
+            # se o middleware só chama request.form() sem repor o receive).
+            body = await request.body()
+            enviado = (request.headers.get("x-csrf-token") or "").strip()
+            if not enviado:
+                ctype = (request.headers.get("content-type") or "").lower()
+                if "application/x-www-form-urlencoded" in ctype:
+                    enviado = _form_urlencoded_get(body, "csrf_token")
+                elif "multipart/form-data" in ctype:
+                    # fallback raro: formulários do painel são urlencoded
+                    form = await request.form()
+                    enviado = (form.get("csrf_token") or "").strip()
+            cookie = (request.cookies.get(COOKIE_CSRF) or "").strip()
+            if not cookie or not enviado or not secrets.compare_digest(cookie, enviado):
+                resp = pagina(
+                    "Sessão",
+                    '<div class=card><p class=erro>Sessão expirou ou formulário inválido. '
+                    'Atualize a página e tente de novo.</p>'
+                    '<p><a class=text-link href=/>Atualizar Agenda</a> · '
+                    '<a class=text-link href=/login>Entrar de novo</a></p></div>',
+                    logado=False,
+                )
+                resp.status_code = 403
+                return resp
+
+            async def receive():
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request(request.scope, receive)
+        resp = await call_next(request)
+        if isinstance(resp, Response):
+            # renova / define o cookie CSRF (mesmo valor da página)
+            _gravar_csrf_cookie(resp, request, csrf)
+        return resp
     finally:
-        _caminho_req.reset(token)
+        _caminho_req.reset(token_path)
+        _csrf_req.reset(token_csrf)
 
 
 @app.get("/sw.js", include_in_schema=False)
@@ -662,10 +860,29 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
   var standalone=window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if(tip && !standalone && (ios || /Android/i.test(ua))) tip.hidden=false;
   if(standalone && tip) tip.hidden=true;
+  var csrfMeta=document.querySelector('meta[name="csrf-token"]');
+  var csrfTok=csrfMeta ? csrfMeta.getAttribute('content') : '';
+  function injetarCsrf(form){
+    if(!form || !csrfTok) return;
+    if((form.getAttribute('method')||'get').toLowerCase()!=='post') return;
+    if(form.querySelector('input[name="csrf_token"]')) return;
+    var i=document.createElement('input');
+    i.type='hidden'; i.name='csrf_token'; i.value=csrfTok;
+    form.appendChild(i);
+  }
+  document.querySelectorAll('form').forEach(injetarCsrf);
+  document.addEventListener('submit', function(ev){
+    if(ev.target && ev.target.tagName==='FORM') injetarCsrf(ev.target);
+  }, true);
 })();
 </script>"""
+    csrf_meta = ""
+    csrf_val = _csrf_req.get()
+    if csrf_val:
+        csrf_meta = f'<meta name="csrf-token" content="{e(csrf_val)}">'
     head = f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{meta}
+{csrf_meta}
 <meta name="theme-color" content="#0b1f4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -759,6 +976,8 @@ def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
     <label for=username>Usuário</label>
     <input id=username name=username value="{e(username)}" placeholder="usuário do salão"
       maxlength=40 autocomplete=username autocapitalize=none spellcheck=false autofocus>
+    <p class="hint" style="margin:6px 0 0">Maiúscula ou minúscula no usuário dá no mesmo
+      (<code>Dono</code> = <code>dono</code>).</p>
   </div>
   <div class="field">
     <label for=senha>Senha</label>
@@ -787,18 +1006,18 @@ Administração: usuário <b>admin</b>.</p>"""
 
 
 def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
-    for nome in dict.fromkeys((username, username.lower())):
-        user = contas.autenticar(nome, senha)
-        if user:
-            return user
-    # dono do salão principal: PAINEL_SENHA do .env continua valendo (como antes do multi-salão)
+    username = (username or "").strip().lower()
+    user = contas.autenticar(username, senha)
+    if user:
+        return user
+    # Bootstrap: cria dono se ainda não existe e a senha bate com PAINEL_SENHA.
+    # Se o hash no banco já foi trocado no admin, o .env NÃO volta a abrir a conta.
     esperada = os.getenv("PAINEL_SENHA") or ""
-    if username.lower() == "dono" and esperada and secrets.compare_digest(senha, esperada):
-        if not contas.obter_usuario("dono"):
-            contas.garantir_plataforma()
-        atual = contas.obter_usuario("dono")
-        if atual and atual["ativo"] and atual["papel"] == "dono":
-            return {"username": "dono", "papel": "dono", "salao_id": atual["salao_id"]}
+    if username == "dono" and esperada and secrets.compare_digest(senha, esperada):
+        if contas.obter_usuario("dono"):
+            return None
+        contas.garantir_plataforma()
+        return contas.autenticar("dono", senha)
     return None
 
 
@@ -914,7 +1133,7 @@ def login_form(next: str = "/", username: str = ""):
 @app.post("/login")
 def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
                username: str = Form("")):
-    username = (username or "").strip() or "dono"
+    username = ((username or "").strip() or "dono").lower()
     user = _verificar_login(username, senha)
     if not user:
         corpo = _corpo_login(next, "Senha incorreta ou usuário inexistente.", username)
@@ -954,8 +1173,11 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     hoje = agenda.agora().date()
     d = agenda.ler_data(data) if data else hoje
     itens = agenda.agenda_do_dia(d)
-    # barbeiro vê a agenda toda do salão, mas marca no próprio nome
+    # barbeiro vê a agenda toda do salão, mas marca/age no próprio nome
+    nome_fix = (user.get("barbeiro_nome") or "").strip()
     total = sum(i["preco"] or 0 for i in itens if i.get("status") == "confirmado")
+    pos_modo = (autonomia.pos().get("modo") or "automatico")
+    agora_agenda = agenda.agora()
     # Lista em cartões (mobile-first) + ações manuais de autonomia.
     def _card_ag(i: dict) -> str:
         tel = i.get("telefone") or ""
@@ -973,13 +1195,66 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         if faltas:
             selos.append(f'<span class="selo selo-falta">{faltas} falta(s)</span>')
         selos_html = (" ".join(selos) + " ") if selos else ""
-        aprovar = ""
-        if i.get("status") == "pendente":
-            aprovar = (
-                f'<form method=post action=/agenda/confirmar style="display:inline">'
+        # barbeiro vê a agenda toda, mas só age nos próprios horários
+        pode_agir = (
+            user.get("papel") != "barbeiro"
+            or (i.get("barbeiro") or "").strip() == (nome_fix or "").strip()
+        )
+        acoes = ""
+        if pode_agir:
+            aprovar = ""
+            if i.get("status") == "pendente":
+                aprovar = (
+                    f'<form method=post action=/agenda/confirmar style="display:inline">'
+                    f'<input type=hidden name=id value={i["id"]}>'
+                    f'<input type=hidden name=data value={d.isoformat()}>'
+                    f'<button type=submit>Aprovar</button></form>'
+                )
+            avaliar = ""
+            try:
+                fim = datetime.strptime(str(i.get("fim") or ""), "%Y-%m-%d %H:%M")
+            except ValueError:
+                fim = None
+            if (
+                i.get("status") == "confirmado"
+                and not int(i.get("pedido_avaliacao") or 0)
+                and fim
+                and fim <= agora_agenda
+                and pos_modo != "off"
+            ):
+                avaliar = (
+                    f'<form method=post action=/agenda/avaliacao style="display:inline">'
+                    f'<input type=hidden name=id value={i["id"]}>'
+                    f'<input type=hidden name=data value={d.isoformat()}>'
+                    f'<button type=submit>Pedir avaliação</button></form>'
+                )
+            acoes = (
+                f'{aprovar}'
+                f'<form method=post action=/agenda/lembrete style="display:inline">'
                 f'<input type=hidden name=id value={i["id"]}>'
                 f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<button type=submit>Aprovar</button></form>'
+                f'<button type=submit>Lembrete</button></form>'
+                f'{avaliar}'
+                f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button type=submit>Chamar próximo</button></form>'
+                f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<input type=hidden name=atraso_min value=15>'
+                f'<button type=submit>Atraso +15</button></form>'
+                f'<form method=post action=/agenda/falta style="display:inline" '
+                f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<input type=hidden name=avisar value=1>'
+                f'<button class=perigo type=submit>Falta</button></form>'
+                f'<form method=post action=/cancelar style="display:inline" '
+                f"onsubmit=\"return confirm('Cancelar este horário?')\">"
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button class=perigo type=submit>Cancelar</button></form>'
             )
         return (
             "<li>"
@@ -989,33 +1264,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
             f'<small>{e(tel)}</small></span></div>'
             f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
-            f'<div class="agenda-acoes-card">'
-            f'{aprovar}'
-            f'<form method=post action=/agenda/lembrete style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button type=submit>Lembrete</button></form>'
-            f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button type=submit>Chamar próximo</button></form>'
-            f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<input type=hidden name=atraso_min value=15>'
-            f'<button type=submit>Atraso +15</button></form>'
-            f'<form method=post action=/agenda/falta style="display:inline" '
-            f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<input type=hidden name=avisar value=1>'
-            f'<button class=perigo type=submit>Falta</button></form>'
-            f'<form method=post action=/cancelar style="display:inline" '
-            f"onsubmit=\"return confirm('Cancelar este horário?')\">"
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button class=perigo type=submit>Cancelar</button></form>'
-            f"</div></div></li>"
+            f'<div class="agenda-acoes-card">{acoes}</div></div></li>'
         )
 
     linhas = "".join(_card_ag(i) for i in itens)
@@ -1048,7 +1297,6 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         msg = f'<p class="erro">{e(erro)}</p>'
 
     op_serv = "".join(f"<option>{e(n)}</option>" for n in db.listar_servicos())
-    nome_fix = (user.get("barbeiro_nome") or "").strip()
     if user.get("papel") == "barbeiro" and nome_fix:
         op_barb = f'<option selected>{e(nome_fix)}</option>'
         campo_barb = (
@@ -1096,11 +1344,16 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
      "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
     {form_marcar}"""
-    if len(itens) >= 2:
+    itens_troca = [
+        i for i in itens
+        if user.get("papel") != "barbeiro"
+        or (i.get("barbeiro") or "").strip() == (nome_fix or "").strip()
+    ]
+    if user.get("papel") != "barbeiro" and len(itens_troca) >= 2:
         ops = "".join(
             f'<option value="{i["id"]}">{e(str(i["inicio"])[11:16])} · '
             f'{e(i.get("nome_cliente") or i["telefone"])}</option>'
-            for i in itens
+            for i in itens_troca
         )
         corpo += f"""
         <div class=card>
@@ -1174,13 +1427,14 @@ def marcar_no_painel(
     return RedirectResponse(f"/?data={quote(voltar)}&ok=marcado", status_code=303)
 
 
-@app.post("/cancelar", dependencies=[Depends(autenticar)])
-def cancelar(id: int = Form(...), data: str = Form(...)):
-    with db.conexao() as con:
-        row = con.execute("SELECT telefone FROM agendamentos WHERE salao_id = ? AND id = ?",
-                          (db._sid(), id)).fetchone()
-    if row:
-        agenda.cancelar(row["telefone"], id)
+@app.post("/cancelar")
+def cancelar(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    ag = _agendamento_permitido(user, id)
+    if ag:
+        agenda.cancelar(ag["telefone"], id)
     return RedirectResponse(f"/?data={data}", status_code=303)
 
 
@@ -1191,8 +1445,12 @@ def _enviar_whats_cliente(telefone: str, texto: str) -> None:
     operacao.enviar_ou_enfileirar(telefone, texto, instance=instance, salao_id=sid)
 
 
-@app.post("/agenda/confirmar", dependencies=[Depends(autenticar)])
-def agenda_confirmar(id: int = Form(...), data: str = Form(...)):
+@app.post("/agenda/confirmar")
+def agenda_confirmar(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     try:
         agenda.confirmar_pendente(id)
     except agenda.ErroAgenda as exc:
@@ -1200,15 +1458,77 @@ def agenda_confirmar(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/lembrete", dependencies=[Depends(autenticar)])
-def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
-    ag = agenda.obter_agendamento(id)
+@app.post("/agenda/avaliacao")
+def agenda_avaliacao_manual(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
+    if (autonomia.pos().get("modo") or "automatico") == "off":
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Pós-atendimento está desligado nas Automações."),
+            status_code=303,
+        )
+    ag = agenda.obter_para_avaliacao(id)
+    if not ag:
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."),
+            status_code=303,
+        )
+    if int(ag.get("pedido_avaliacao") or 0):
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Avaliação já foi pedida neste horário."),
+            status_code=303,
+        )
+    try:
+        fim = datetime.strptime(str(ag.get("fim") or ""), "%Y-%m-%d %H:%M")
+    except ValueError:
+        fim = None
+    if not fim or fim > agenda.agora():
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Só dá para pedir avaliação depois do horário."),
+            status_code=303,
+        )
+    if db.eh_sem_bot(ag.get("telefone") or "") or not db.aceita_mensagens(ag.get("telefone") or ""):
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Cliente não recebe mensagens do bot."),
+            status_code=303,
+        )
+    nome = (ag.get("nome_cliente") or "").split(" ")[0] or "cliente"
+    txt = autonomia.montar_aviso(
+        estilo=ag.get("estilo_pos") or autonomia.pos().get("estilo") or "ia",
+        modelo=ag.get("modelo_pos") or "",
+        tarefa="Pedir avaliação do atendimento (nota 1 a 5) e, se houver, link do Google.",
+        nome=nome,
+        link_google=ag.get("link_google") or "",
+        barbeiro=ag.get("barbeiro") or "",
+        servico=ag.get("servico") or "",
+    )
+    if not (txt or "").strip():
+        extra = f"\n{ag['link_google']}" if ag.get("link_google") else ""
+        txt = (
+            f"Oi, {nome}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
+            f"atendimento do {ag.get('barbeiro')}?{extra}"
+        )
+    _enviar_whats_cliente(ag["telefone"], txt.strip())
+    agenda.marcar_pedido_avaliacao(id)
+    return RedirectResponse(f"/?data={quote(data)}&ok=" + quote("Avaliação pedida."), status_code=303)
+
+
+@app.post("/agenda/lembrete")
+def agenda_lembrete_manual(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    ag = _agendamento_permitido(user, id)
     if not ag or ag.get("status") not in ("confirmado", "pendente"):
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."), status_code=303)
     ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
     cfg = autonomia.lembrete()
-    txt = autonomia.render_modelo(
-        cfg.get("modelo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo") or "",
+        tarefa="Lembrete de horário marcado.",
         nome=(ag.get("nome_cliente") or "").split(" ")[0] or "cliente",
         servico=ag.get("servico") or "",
         barbeiro=ag.get("barbeiro") or "",
@@ -1228,8 +1548,12 @@ def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/chamar-proximo", dependencies=[Depends(autenticar)])
-def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
+@app.post("/agenda/chamar-proximo")
+def agenda_chamar_proximo(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     nxt = agenda.proximo_do_dia(id)
     if not nxt:
         return RedirectResponse(
@@ -1238,8 +1562,10 @@ def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
         )
     cfg = autonomia.fila()
     ini = datetime.strptime(nxt["inicio"], "%Y-%m-%d %H:%M")
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_proximo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_proximo") or "",
+        tarefa="Avisar que o horário liberou mais cedo e pode vir agora.",
         nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
         servico=nxt.get("servico") or "",
         barbeiro=nxt.get("barbeiro") or "",
@@ -1249,10 +1575,12 @@ def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/avisar-atraso", dependencies=[Depends(autenticar)])
+@app.post("/agenda/avisar-atraso")
 def agenda_avisar_atraso(
     id: int = Form(...), data: str = Form(...), atraso_min: int = Form(15),
+    user: dict[str, Any] = Depends(autenticar),
 ):
+    _agendamento_permitido(user, id)
     nxt = agenda.proximo_do_dia(id)
     if not nxt:
         return RedirectResponse(
@@ -1260,8 +1588,10 @@ def agenda_avisar_atraso(
             status_code=303,
         )
     cfg = autonomia.fila()
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_atraso") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_atraso") or "",
+        tarefa="Avisar atraso no horário com educação.",
         nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
         barbeiro=nxt.get("barbeiro") or "",
         atraso_min=str(int(atraso_min) or 15),
@@ -1271,16 +1601,22 @@ def agenda_avisar_atraso(
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/falta", dependencies=[Depends(autenticar)])
-def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form("0")):
+@app.post("/agenda/falta")
+def agenda_falta(
+    id: int = Form(...), data: str = Form(...), avisar: str = Form("0"),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     try:
         r = agenda.marcar_falta(id)
     except agenda.ErroAgenda as exc:
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
     if avisar in ("1", "on", "true", "sim"):
         cfg = autonomia.falta()
-        txt = autonomia.render_modelo(
-            cfg.get("modelo") or "",
+        txt = autonomia.montar_aviso(
+            estilo=cfg.get("estilo") or "ia",
+            modelo=cfg.get("modelo") or "",
+            tarefa="Avisar falta no horário e oferecer remarcar.",
             nome=(r.get("nome") or "").split(" ")[0] or "cliente",
             servico=r.get("servico") or "",
             barbeiro=r.get("barbeiro") or "",
@@ -1289,11 +1625,14 @@ def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form(
     return RedirectResponse(f"/?data={quote(data)}", status_code=303)
 
 
-@app.post("/agenda/trocar", dependencies=[Depends(autenticar)])
+@app.post("/agenda/trocar")
 def agenda_trocar(
     id_a: int = Form(...), id_b: int = Form(...), data: str = Form(...),
     avisar: str = Form("0"),
+    user: dict[str, Any] = Depends(autenticar),
 ):
+    _agendamento_permitido(user, id_a)
+    _agendamento_permitido(user, id_b)
     try:
         agenda.trocar_horarios(id_a, id_b)
     except agenda.ErroAgenda as exc:
@@ -1593,11 +1932,16 @@ def desbloquear(
             raise HTTPException(403, "Você só remove a própria folga.")
         barbeiro = fixo
     bid = int(bloqueio_id) if bloqueio_id.strip().isdigit() else None
-    agenda.desbloquear(
+    n = agenda.desbloquear(
         data or None, barbeiro or None,
         hora_inicio=hora_inicio or None, hora_fim=hora_fim or None,
         bloqueio_id=bid,
     )
+    if not n:
+        return RedirectResponse(
+            "/bloqueios?erro=" + quote("Não achei esse bloqueio."),
+            status_code=303,
+        )
     return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio tirado."), status_code=303)
 
 
@@ -1842,6 +2186,48 @@ def _radio(nome: str, valor: str, atual: str, rotulo: str) -> str:
     )
 
 
+def _choice(nome: str, valor: str, atual: str, titulo: str, dica: str) -> str:
+    chk = " checked" if atual == valor else ""
+    return (
+        f'<label class="choice-card"><input type=radio name="{e(nome)}" value="{e(valor)}"{chk}>'
+        f"<strong>{e(titulo)}</strong><span>{e(dica)}</span></label>"
+    )
+
+
+def _chip(nome: str, valor: str, atual: str, rotulo: str) -> str:
+    chk = " checked" if str(atual) == str(valor) else ""
+    return (
+        f'<label><input type=radio name="{e(nome)}" value="{e(valor)}"{chk}> '
+        f"{e(rotulo)}</label>"
+    )
+
+
+def _pill(ligado: bool, texto: str) -> str:
+    cls = "status-pill on" if ligado else "status-pill"
+    return f'<span class="{cls}"><span class=dot aria-hidden=true></span>{e(texto)}</span>'
+
+
+def _fmt_minutos(n: int) -> str:
+    """Ex.: 30 → '30 min (meia hora)'; 120 → '120 min (2 h)'."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return "desligado"
+    if n == 30:
+        return f"{n} min (meia hora)"
+    if n == 60:
+        return f"{n} min (1 hora)"
+    if n % 60 == 0:
+        h = n // 60
+        return f"{n} min ({h} h)" if h != 1 else f"{n} min (1 hora)"
+    if n > 60:
+        h, m = divmod(n, 60)
+        return f"{n} min ({h} h {m} min)"
+    return f"{n} min"
+
+
 @app.get("/configuracoes", dependencies=[Depends(autenticar_dono)])
 def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     ia = autonomia.ia()
@@ -1867,110 +2253,251 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
             f'<input name="hora_{i}" value="{e(str(atual))}" '
             f'placeholder="09:00-19:00 ou fechado"></div>'
         )
+    pausa_min = int(ia.get("pausa_ao_responder_min") or 30)
+    lem_min = int(lem.get("antecedencia_min") or 120)
+    pos_min = int(pos.get("minutos_apos") or 30)
+    pers_atual = str(ia.get("personalidade") or "parceiro")
+    if pers_atual not in autonomia.PERSONALIDADES:
+        pers_atual = "custom"
+    cards_pers = "".join(
+        _choice("ia_personalidade", chave, pers_atual, meta["rotulo"], meta["dica"])
+        for chave, meta in autonomia.PERSONALIDADES.items()
+    )
+    form_atual = str(ia.get("formalidade") or "leve")
+    tam_atual = str(ia.get("tamanho_resposta") or "curta")
+    emoji_on = "1" if ia.get("usar_emoji") else "0"
+    status = (
+        _pill(ia.get("modo") != "manual", "IA no Zap")
+        + _pill(lem.get("modo") == "automatico", "Lembretes")
+        + _pill(ret.get("modo") == "automatico", "Clientes sumidos")
+        + _pill(pos.get("modo") == "automatico", "Pós-atendimento")
+        + _pill(bool(clube.get("ativo")), "Clube")
+    )
+    presets_json = json.dumps(
+        {
+            k: {
+                "formalidade": v.get("formalidade"),
+                "usar_emoji": bool(v.get("usar_emoji")),
+                "tamanho_resposta": v.get("tamanho_resposta"),
+            }
+            for k, v in autonomia.PERSONALIDADES.items()
+        },
+        ensure_ascii=False,
+    )
     corpo = f"""
     <section class="page-head">
-      <span class="eyebrow">AUTONOMIA</span>
+      <span class="eyebrow">DIFERENCIAL</span>
       <h1>Automações</h1>
-      <p>Ligue/desligue o que a IA e o WhatsApp fazem sozinhos. O manual fica na Agenda.</p>
+      <p>Escolha a personalidade em um toque, ligue o que roda sozinho e ajuste o resto só se quiser.
+      O manual continua na Agenda.</p>
     </section>
     {msg}
+    <div class="status-strip" aria-label="Resumo do que está ligado">{status}</div>
     <form method=post action=/configuracoes class=stack-form>
-      <div class=card>
-        <h2>1. IA no WhatsApp</h2>
-        <div class=toggle-row>
-          {_radio("ia_modo", "automatico", ia.get("modo") or "automatico", "Automático")}
-          {_radio("ia_modo", "manual", ia.get("modo") or "automatico", "Manual (pausa IA)")}
+      <div class="card auto-sec" id="personalidade">
+        <h2>1. Personalidade <span class=tag>primeiro passo</span></h2>
+        <p class=vazio>Esse é o jeito da casa no WhatsApp. Um clique define tom, formalidade e tamanho.
+        Depois você ainda pode afinar.</p>
+        <div class=choice-grid>{cards_pers}</div>
+        <label>Nome do assistente (opcional)</label>
+        <input name=ia_nome_assistente maxlength=40
+          value="{e(ia.get('nome_assistente') or '')}"
+          placeholder="Ex.: Rafa, João, Atendimento da casa">
+        <p class=vazio>Se preencher, a IA se apresenta com esse nome.</p>
+        <label>Formalidade</label>
+        <div class=chip-row>
+          {_chip("ia_formalidade", "leve", form_atual, "Leve")}
+          {_chip("ia_formalidade", "equilibrado", form_atual, "Equilibrado")}
+          {_chip("ia_formalidade", "respeitoso", form_atual, "Respeitoso")}
         </div>
-        <div class=toggle-row>
-          {_radio("ia_confirmacao", "automatica", ia.get("confirmacao") or "automatica",
-                  "Confirmar horário automaticamente")}
-          {_radio("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
-                  "Deixar pendente para eu aprovar")}
+        <label>Tamanho das respostas</label>
+        <div class=chip-row>
+          {_chip("ia_tamanho", "curta", tam_atual, "Curtas")}
+          {_chip("ia_tamanho", "media", tam_atual, "Médias")}
+          {_chip("ia_tamanho", "completa", tam_atual, "Completas")}
         </div>
-        <label>Tom de voz / personalidade</label>
-        <textarea name=ia_tom maxlength=500>{e(ia.get("tom") or "")}</textarea>
-        <label>Base de conhecimento (treinamento)</label>
-        <textarea name=ia_conhecimento maxlength=4000>{e(ia.get("conhecimento") or "")}</textarea>
-        <label>Instruções extras</label>
-        <textarea name=ia_extras maxlength=2000>{e(ia.get("instrucoes_extras") or "")}</textarea>
-        <label>Pausa automática ao responder no zap (minutos, 0=off)</label>
-        <input name=ia_pausa_min type=number min=0 max=240
-          value="{int(ia.get('pausa_ao_responder_min') or 0)}">
+        <label>Emoji</label>
+        <div class=chip-row>
+          {_chip("ia_emoji", "1", emoji_on, "Pode usar")}
+          {_chip("ia_emoji", "0", emoji_on, "Sem emoji")}
+        </div>
+        <label>Tom livre (só se escolher Personalizado, ou para reforçar)</label>
+        <textarea name=ia_tom maxlength=500
+          placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
+      </div>
+      <div class="card auto-sec" id="ia-conversa">
+        <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
+        <p class=vazio>A IA <b>responde como pessoa</b>. Nas mensagens programadas abaixo,
+        escolha <b>Automático</b> (IA humaniza) ou <b>Texto fixo</b> — o tom desta seção puxa o jeito.</p>
+        <div class=choice-grid>
+          {_choice("ia_modo", "automatico", ia.get("modo") or "automatico",
+                   "IA ligada", "Responde o cliente sozinha no WhatsApp.")}
+          {_choice("ia_modo", "manual", ia.get("modo") or "automatico",
+                   "IA pausada", "Você atende; a IA fica quieta.")}
+        </div>
+        <div class=choice-grid>
+          {_choice("ia_confirmacao", "automatica", ia.get("confirmacao") or "automatica",
+                   "Confirma sozinha", "Horário fica confirmado na hora.")}
+          {_choice("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
+                   "Eu aprovo", "Fica pendente até você liberar na Agenda.")}
+        </div>
+        <label>Base de conhecimento (fatos do salão)</label>
+        <textarea name=ia_conhecimento maxlength=4000
+          placeholder="Ex.: estacionamento, Pix, kids…">{e(ia.get("conhecimento") or "")}</textarea>
+        <label>Instruções extras (como se comportar)</label>
+        <textarea name=ia_extras maxlength=2000
+          placeholder="Ex.: não inventa promoção">{e(ia.get("instrucoes_extras") or "")}</textarea>
+        <label>Se eu responder o cliente no WhatsApp, a IA fica quieta por quantos minutos?</label>
+        <input name=ia_pausa_min type=number min=0 max=240 step=5
+          value="{pausa_min}" aria-describedby="ajuda-pausa">
+        <p class=vazio id=ajuda-pausa>Agora: <b>{e(_fmt_minutos(pausa_min))}</b>.
+        Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
         <h3>Horários que a IA usa</h3>
         <p class=vazio>Formato <code>09:00-19:00</code> ou <code>fechado</code>.</p>
         <div class=form-row>{dias_h}</div>
       </div>
-      <div class=card>
-        <h2>2. Lembretes</h2>
-        <div class=toggle-row>
-          {_radio("lem_modo", "automatico", lem.get("modo") or "automatico", "Automático")}
-          {_radio("lem_modo", "manual", lem.get("modo") or "automatico", "Só manual na Agenda")}
+      <div class="card auto-sec" id="lembretes">
+        <h2>3. Lembretes</h2>
+        <div class=choice-grid>
+          {_choice("lem_modo", "automatico", lem.get("modo") or "automatico",
+                   "Manda sozinho", "Avisa o cliente antes do horário.")}
+          {_choice("lem_modo", "manual", lem.get("modo") or "automatico",
+                   "Só na Agenda", "Você dispara quando quiser.")}
         </div>
-        <label>Antecedência (minutos)</label>
-        <input name=lem_min type=number min=5 max=1440 value="{int(lem.get('antecedencia_min') or 120)}">
-        <label>Modelo da mensagem</label>
-        <textarea name=lem_modelo maxlength=800>{e(lem.get("modelo") or "")}</textarea>
+        <label>Avisar o cliente com quantos minutos de antecedência?</label>
+        <input name=lem_min type=number min=5 max=1440 step=5
+          value="{lem_min}" aria-describedby="ajuda-lem">
+        <p class=vazio id=ajuda-lem>Agora: <b>{e(_fmt_minutos(lem_min))}</b> antes do horário.
+        Ex.: 120 = 2 horas antes · 60 = 1 hora antes.</p>
+        <div class=chip-row>
+          {_chip("lem_estilo", "ia", lem.get("estilo") or "ia", "IA humaniza")}
+          {_chip("lem_estilo", "fixo", lem.get("estilo") or "ia", "Texto fixo")}
+        </div>
+        <label>Texto / guia do lembrete</label>
+        <textarea name=lem_modelo maxlength=800
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
+        <p class=vazio>Em <b>texto fixo</b>, manda isso. Em <b>IA</b>, usa como guia e reescreve natural.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
         <label class=toggle-row><input type=checkbox name=lem_end value=1
           {"checked" if lem.get("incluir_endereco") else ""}> Incluir endereço</label>
       </div>
-      <div class=card>
-        <h2>3. Fila (próximo / atraso)</h2>
-        <label>Modelo “chamar próximo”</label>
-        <textarea name=fila_proximo maxlength=500>{e(fila.get("modelo_proximo") or "")}</textarea>
-        <label>Modelo “avisar atraso”</label>
-        <textarea name=fila_atraso maxlength=500>{e(fila.get("modelo_atraso") or "")}</textarea>
-      </div>
-      <div class=card>
-        <h2>4. Clientes sumidos (retenção)</h2>
-        <div class=toggle-row>
-          {_radio("ret_modo", "off", ret.get("modo") or "manual", "Desligado")}
-          {_radio("ret_modo", "manual", ret.get("modo") or "manual", "Só manual")}
-          {_radio("ret_modo", "automatico", ret.get("modo") or "manual", "Automático")}
+      <div class="card auto-sec" id="fila">
+        <h2>4. Fila (próximo / atraso)</h2>
+        <div class=chip-row>
+          {_chip("fila_estilo", "ia", fila.get("estilo") or "ia", "IA humaniza")}
+          {_chip("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
         </div>
-        <label>Dias sem corte</label>
+        <label>Texto / guia “chamar próximo”</label>
+        <textarea name=fila_proximo maxlength=500
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
+        <label>Texto / guia “avisar atraso”</label>
+        <textarea name=fila_atraso maxlength=500
+          placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
+        <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
+      </div>
+      <div class="card auto-sec" id="retencao">
+        <h2>5. Clientes sumidos</h2>
+        <div class=choice-grid>
+          {_choice("ret_modo", "off", ret.get("modo") or "manual",
+                   "Desligado", "Não mexe em clientes sumidos.")}
+          {_choice("ret_modo", "manual", ret.get("modo") or "manual",
+                   "Só manual", "Você escolhe quem convidar.")}
+          {_choice("ret_modo", "automatico", ret.get("modo") or "manual",
+                   "Automático", "Convida quem sumiu sozinho.")}
+        </div>
+        <label>Quantos dias sem corte para considerar sumido?</label>
         <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
-        <label>Modelo do convite</label>
-        <textarea name=ret_modelo maxlength=500>{e(ret.get("modelo") or "")}</textarea>
-      </div>
-      <div class=card>
-        <h2>5. Faltas e pós-atendimento</h2>
-        <label>Exigir confirmação manual após N faltas</label>
-        <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
-        <label>Modelo mensagem de falta</label>
-        <textarea name=fal_modelo maxlength=500>{e(fal.get("modelo") or "")}</textarea>
-        <div class=toggle-row>
-          {_radio("pos_modo", "off", pos.get("modo") or "automatico", "Pós off")}
-          {_radio("pos_modo", "manual", pos.get("modo") or "automatico", "Pós manual")}
-          {_radio("pos_modo", "automatico", pos.get("modo") or "automatico", "Pós automático")}
+        <p class=vazio>Ex.: 20 = cliente que não corta há 20 dias ou mais.</p>
+        <div class=chip-row>
+          {_chip("ret_estilo", "ia", ret.get("estilo") or "ia", "IA humaniza")}
+          {_chip("ret_estilo", "fixo", ret.get("estilo") or "ia", "Texto fixo")}
         </div>
-        <label>Minutos após o horário para pedir avaliação / Google</label>
-        <input name=pos_min type=number min=5 max=1440 value="{int(pos.get('minutos_apos') or 30)}">
+        <label>Texto / guia do convite</label>
+        <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(ret.get("modelo") or "")}</textarea>
+      </div>
+      <div class="card auto-sec" id="faltas-pos">
+        <h2>6. Faltas e pós-atendimento</h2>
+        <label>Após quantas faltas passar a exigir sua aprovação no próximo horário?</label>
+        <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
+        <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
+        0 = não usa esse critério.</p>
+        <div class=chip-row>
+          {_chip("fal_estilo", "ia", fal.get("estilo") or "ia", "Falta: IA")}
+          {_chip("fal_estilo", "fixo", fal.get("estilo") or "ia", "Falta: texto fixo")}
+        </div>
+        <label>Texto / guia da mensagem de falta</label>
+        <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
+        <div class=choice-grid>
+          {_choice("pos_modo", "off", pos.get("modo") or "automatico",
+                   "Pós off", "Não pede avaliação.")}
+          {_choice("pos_modo", "manual", pos.get("modo") or "automatico",
+                   "Pós manual", "Você dispara com “Pedir avaliação” na Agenda.")}
+          {_choice("pos_modo", "automatico", pos.get("modo") or "automatico",
+                   "Pós automático", "Pede nota / Google sozinho.")}
+        </div>
+        <label>Quantos minutos depois do horário pedir avaliação / Google?</label>
+        <input name=pos_min type=number min=5 max=1440 step=5
+          value="{pos_min}" aria-describedby="ajuda-pos">
+        <p class=vazio id=ajuda-pos>Agora: <b>{e(_fmt_minutos(pos_min))}</b> depois do fim do corte.
+        Ex.: 30 = meia hora depois · 60 = 1 hora depois.</p>
+        <div class=chip-row>
+          {_chip("pos_estilo", "ia", pos.get("estilo") or "ia", "Pós: IA")}
+          {_chip("pos_estilo", "fixo", pos.get("estilo") or "ia", "Pós: texto fixo")}
+        </div>
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
-        <label>Modelo pós-atendimento</label>
-        <textarea name=pos_modelo maxlength=500>{e(pos.get("modelo") or "")}</textarea>
+        <label>Texto / guia pós-atendimento</label>
+        <textarea name=pos_modelo maxlength=500
+          placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
       </div>
-      <div class=card>
-        <h2>6. Clube de Assinatura</h2>
+      <div class="card auto-sec" id="clube">
+        <h2>7. Clube de Assinatura</h2>
         <label class=toggle-row><input type=checkbox name=clube_ativo value=1
           {"checked" if clube.get("ativo") else ""}> Ativar Clube (padrão: desligado)</label>
-        <div class=toggle-row>
-          {_radio("clube_cob", "manual", clube.get("cobranca_modo") or "manual", "Cobrança manual")}
-          {_radio("clube_cob", "automatico", clube.get("cobranca_modo") or "manual", "Cobrança automática")}
+        <div class=choice-grid>
+          {_choice("clube_cob", "manual", clube.get("cobranca_modo") or "manual",
+                   "Cobrança manual", "Você manda o Pix quando quiser.")}
+          {_choice("clube_cob", "automatico", clube.get("cobranca_modo") or "manual",
+                   "Cobrança automática", "Avisa antes do vencimento sozinho.")}
         </div>
-        <label>Dias antes do vencimento para avisar</label>
+        <div class=chip-row>
+          {_chip("clube_estilo", "ia", clube.get("estilo") or "ia", "IA humaniza")}
+          {_chip("clube_estilo", "fixo", clube.get("estilo") or "ia", "Texto fixo")}
+        </div>
+        <label>Avisar quantos dias antes do vencimento?</label>
         <input name=clube_dias type=number min=0 max=14
           value="{int(clube.get('dias_antes_cobranca') or 2)}">
+        <p class=vazio>Ex.: 2 = manda o Pix 2 dias antes de vencer a mensalidade.</p>
         <label>Chave Pix</label>
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
-        <label>Modelo cobrança</label>
-        <textarea name=clube_modelo maxlength=500>{e(clube.get("modelo_cobranca") or "")}</textarea>
+        <label>Texto / guia da cobrança</label>
+        <textarea name=clube_modelo maxlength=500
+          placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
-      <button type=submit>Salvar automações</button>
+      <div class=sticky-save>
+        <button type=submit>Salvar automações</button>
+      </div>
     </form>
+    <script>
+    (function () {{
+      var presets = {presets_json};
+      function marcar(nome, valor) {{
+        var el = document.querySelector('input[name="' + nome + '"][value="' + valor + '"]');
+        if (el) el.checked = true;
+      }}
+      document.querySelectorAll('input[name="ia_personalidade"]').forEach(function (radio) {{
+        radio.addEventListener('change', function () {{
+          var p = presets[radio.value];
+          if (!p) return;
+          marcar('ia_formalidade', p.formalidade || 'leve');
+          marcar('ia_tamanho', p.tamanho_resposta || 'curta');
+          marcar('ia_emoji', p.usar_emoji ? '1' : '0');
+        }});
+      }});
+    }})();
+    </script>
     """
     return pagina("Automações", corpo)
 
@@ -1986,6 +2513,11 @@ async def salvar_configuracoes(request: Request):
     autonomia.salvar_ia({
         "modo": form.get("ia_modo") or "automatico",
         "confirmacao": form.get("ia_confirmacao") or "automatica",
+        "personalidade": form.get("ia_personalidade") or "parceiro",
+        "formalidade": form.get("ia_formalidade") or "leve",
+        "usar_emoji": (form.get("ia_emoji") or "1") in ("1", "on", "true", "True"),
+        "tamanho_resposta": form.get("ia_tamanho") or "curta",
+        "nome_assistente": form.get("ia_nome_assistente") or "",
         "tom": form.get("ia_tom") or "",
         "conhecimento": form.get("ia_conhecimento") or "",
         "instrucoes_extras": form.get("ia_extras") or "",
@@ -1994,26 +2526,31 @@ async def salvar_configuracoes(request: Request):
     })
     autonomia.salvar_lembrete({
         "modo": form.get("lem_modo") or "automatico",
+        "estilo": form.get("lem_estilo") or "ia",
         "antecedencia_min": form.get("lem_min") or 120,
         "modelo": form.get("lem_modelo") or "",
         "maps_url": form.get("lem_maps") or "",
         "incluir_endereco": form.get("lem_end") in ("1", "on"),
     })
     autonomia.salvar_fila({
+        "estilo": form.get("fila_estilo") or "ia",
         "modelo_proximo": form.get("fila_proximo") or "",
         "modelo_atraso": form.get("fila_atraso") or "",
     })
     autonomia.salvar_retencao({
         "modo": form.get("ret_modo") or "manual",
+        "estilo": form.get("ret_estilo") or "ia",
         "dias_sem_corte": form.get("ret_dias") or 20,
         "modelo": form.get("ret_modelo") or "",
     })
     autonomia.salvar_falta({
+        "estilo": form.get("fal_estilo") or "ia",
         "exigir_confirmacao_apos": form.get("fal_n") or 2,
         "modelo": form.get("fal_modelo") or "",
     })
     autonomia.salvar_pos({
         "modo": form.get("pos_modo") or "automatico",
+        "estilo": form.get("pos_estilo") or "ia",
         "minutos_apos": form.get("pos_min") or 30,
         "link_google": form.get("pos_link") or "",
         "modelo": form.get("pos_modelo") or "",
@@ -2021,6 +2558,7 @@ async def salvar_configuracoes(request: Request):
     autonomia.salvar_clube({
         "ativo": form.get("clube_ativo") in ("1", "on"),
         "cobranca_modo": form.get("clube_cob") or "manual",
+        "estilo": form.get("clube_estilo") or "ia",
         "dias_antes_cobranca": form.get("clube_dias") or 2,
         "pix": form.get("clube_pix") or "",
         "modelo_cobranca": form.get("clube_modelo") or "",
@@ -2059,8 +2597,10 @@ def ver_clientes_sumidos(ok: str | None = None):
 def convidar_cliente_sumido(telefone: str = Form(...)):
     cfg = autonomia.retencao()
     cli = db.obter_cliente(telefone) or {}
-    txt = autonomia.render_modelo(
-        cfg.get("modelo") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo") or "",
+        tarefa="Convidar cliente sumido a voltar e marcar horário.",
         nome=(cli.get("nome") or "").split(" ")[0] or "cliente",
     )
     _enviar_whats_cliente(telefone, txt)
@@ -2244,8 +2784,10 @@ def clube_cobrar(membro_id: int = Form(...)):
         ).fetchone()
     if not m:
         return RedirectResponse("/clube?erro=" + quote("Membro não encontrado."), status_code=303)
-    txt = autonomia.render_modelo(
-        cfg.get("modelo_cobranca") or "",
+    txt = autonomia.montar_aviso(
+        estilo=cfg.get("estilo") or "ia",
+        modelo=cfg.get("modelo_cobranca") or "",
+        tarefa="Cobrar mensalidade do clube com Pix, educado e curto.",
         nome=(m["nome"] or "").split(" ")[0] or "cliente",
         plano=m["plano_nome"],
         valor=f"{float(m['valor']):.2f}",
@@ -2878,9 +3420,12 @@ def ver_whatsapp(ok: str | None = None):
           <li>Escaneie <b>este</b> QR (vale cerca de 1 minuto — se expirar, use <b>Gerar QR novo</b>)</li>
         </ol>
         <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp">
-        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~55s. Se não pegar,
-        <form method=post action=/whatsapp/reiniciar style="display:inline">
-        <button type=submit>Gerar QR novo</button></form></p>
+        <p class=vazio>{e(idade_txt)} A página só verifica se conectou; o QR fica o mesmo até ~55s.</p>
+        <div class=toolbar style="justify-content:flex-start">
+          <form method=post action=/whatsapp/reiniciar>
+            <button type=submit>Gerar QR novo</button>
+          </form>
+        </div>
         </div>"""
         return pagina("WhatsApp", corpo, refresh=12)
 
@@ -2888,9 +3433,12 @@ def ver_whatsapp(ok: str | None = None):
     {aviso_gemini}{aviso_ok}
     <p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>
     <p class=vazio>Instância: <code>{e(instance)}</code></p>
-    <p><a href="/whatsapp">Atualizar</a> ·
-    <form method=post action=/whatsapp/reiniciar style="display:inline">
-    <button type=submit>Gerar QR novo</button></form></p></div>"""
+    <div class=toolbar style="justify-content:flex-start;gap:12px">
+      <a href="/whatsapp">Atualizar</a>
+      <form method=post action=/whatsapp/reiniciar>
+        <button type=submit>Gerar QR novo</button>
+      </form>
+    </div></div>"""
     return pagina("WhatsApp", corpo, refresh=5)
 
 
@@ -2997,9 +3545,22 @@ def apagar_despesa(id: int = Form(...)):
 
 
 # ---------- Google Agenda / ICS ----------
-def _token_calendario() -> str | None:
+def _segredo_calendario() -> str | None:
     token = (os.getenv("CALENDARIO_TOKEN") or "").strip()
     return token or None
+
+
+def _token_calendario_salao(salao_id: int) -> str | None:
+    """Token por salão (HMAC do id com CALENDARIO_TOKEN) — evita IDOR no feed ICS."""
+    segredo = _segredo_calendario()
+    if not segredo:
+        return None
+    dig = hmac.new(
+        segredo.encode("utf-8"),
+        f"salao:{int(salao_id)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return dig[:32]
 
 
 def _ics_escape(txt: str) -> str:
@@ -3129,14 +3690,14 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     ultimo = e(st.get("ultimo_sync") or "")
     base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
 
-    token = _token_calendario()
+    sid = tenancy.salao_id()
+    token = _token_calendario_salao(int(sid)) if sid else None
     if token:
-        sid = tenancy.salao_id()
         url = f"{base_pub}/calendario/{sid}/{quote(token)}.ics"
         bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
         dica_ics = (
-            "Só-leitura: cole no Google Agenda → Outros agendas → Por URL "
-            "(não precisa de login OAuth)."
+            "Só-leitura e só deste salão: cole no Google Agenda → Outros agendas → Por URL "
+            "(não precisa de login OAuth). O link muda se trocar CALENDARIO_TOKEN no .env."
         )
     else:
         bloco_ics = (
@@ -3381,8 +3942,8 @@ def baixar_ics():
 
 @app.get("/calendario/{salao_id}/{token}.ics")
 def feed_ics(salao_id: int, token: str):
-    esperado = _token_calendario()
-    if not esperado or not secrets.compare_digest(token, esperado):
+    esperado = _token_calendario_salao(salao_id)
+    if not esperado or not secrets.compare_digest((token or "").strip(), esperado):
         raise HTTPException(404, "Calendário não encontrado")
     salao = contas.obter_salao(salao_id)
     if not salao or not salao.get("ativo"):
@@ -3407,61 +3968,76 @@ def _msg_admin(ok: str | None, erro: str | None, textos: dict[str, str]) -> str:
 @app.get("/admin")
 def admin_saloes(ok: str | None = None, erro: str | None = None,
                  _user: dict[str, Any] = Depends(autenticar_admin)):
-    msg = _msg_admin(ok, erro, {"criado": "Salão criado. Agora crie o dono em Usuários.",
-                                "desativado": "Salão desativado (e os donos dele)."})
-    linhas = ""
+    msg = _msg_admin(ok, erro, {
+        "criado": "Salão criado. Se já veio com dono, ele já pode entrar no login.",
+        "desativado": "Salão desativado (e os donos dele).",
+    })
+    cards = ""
     forms = ""
     for s in contas.listar_saloes(apenas_ativos=False):
-        resumo = contas.resumo_salao(s["id"])
-        inst = contas.instance_evolution(int(s["id"]))
-        gem = contas.mascarar_chave(contas.gemini_api_key(int(s["id"]))) or (
-            "padrão .env" if int(s["id"]) == 1 else "sem chave"
+        sid = int(s["id"])
+        resumo = contas.resumo_salao(sid)
+        inst = contas.instance_evolution(sid)
+        gem = contas.mascarar_chave(contas.gemini_api_key(sid)) or (
+            "usa a do servidor (.env)" if sid == 1 else "ainda sem chave — o dono cola no Perfil"
         )
-        acao = ""
-        if s["ativo"] and s["id"] != 1:
-            fid = f"des-{s['id']}"
+        status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
+        donos_ativos = [d for d in contas.listar_donos_do_salao(sid) if d["ativo"]]
+        acessos = ""
+        if donos_ativos:
+            for d in donos_ativos:
+                u = d["username"]
+                acessos += (
+                    f'<li style="margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center">'
+                    f'<code>{e(u)}</code>'
+                    f'<a class="text-link" href="/admin/usuarios/{quote(u)}">'
+                    f'Trocar usuário / senha</a></li>'
+                )
+            acessos = f'<ul style="list-style:none;padding:0;margin:8px 0 0">{acessos}</ul>'
+        else:
+            acessos = (
+                '<p class="vazio" style="margin:8px 0 0">Nenhum login ainda. '
+                '<a class="text-link" href="/admin/usuarios">Criar dono</a></p>'
+            )
+        desativar = ""
+        if s["ativo"] and sid != 1:
+            fid = f"des-{sid}"
             forms += (
                 f'<form id="{fid}" method=post action=/admin/saloes/desativar style="display:none">'
-                f'<input type=hidden name=salao_id value="{s["id"]}"></form>'
+                f'<input type=hidden name=salao_id value="{sid}"></form>'
             )
-            acao = (
+            desativar = (
                 f'<button class=perigo type=submit form="{fid}" '
-                f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar</button>"
+                f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar salão</button>"
             )
-        status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
-        donos = contas.listar_donos_do_salao(int(s["id"]))
-        if donos:
-            acesso = " · ".join(
-                f'<a class="text-link" href="/admin/usuarios/{quote(d["username"])}">'
-                f'{e(d["username"])}</a>'
-                for d in donos if d["ativo"]
-            ) or '<span class="vazio">sem dono ativo</span>'
-        else:
-            acesso = (
-                '<span class="vazio">sem dono</span> · '
-                '<a class="text-link" href="/admin/usuarios">criar acesso</a>'
-            )
-        linhas += (
-            f"<tr><td>{s['id']}</td><td>{e(resumo['nome'])}<br><small>{e(s['slug'])}</small></td>"
-            f"<td>{status_txt}</td>"
-            f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
-            f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small><br>"
-            f"<small>Acesso: {acesso}</small><br>"
-            f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini (perfil): {e(gem)}</small></td>"
-            f"<td>{acao}</td></tr>"
-        )
-    corpo = f"""<div class=card>
-    <h2>Salões</h2>
-    <p class=vazio>Cada salão tem agenda e WhatsApp próprios.
-    Clique no <b>usuário</b> em Acesso para trocar login e senha.
-    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele.</p>
+        cards += f"""
+        <div class=card style="margin-top:12px">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline">
+            <h3 style="margin:0">#{sid} {e(resumo['nome'])}</h3>
+            {status_txt}
+          </div>
+          <p class=vazio style="margin:6px 0 0">Identificador <code>{e(s['slug'])}</code> ·
+            {resumo['agendamentos_futuros']} na agenda ·
+            {resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</p>
+          <p style="margin:10px 0 0"><b>Acesso ao painel</b></p>
+          {acessos}
+          <p class=vazio style="margin:12px 0 0">WhatsApp: <code>{e(inst)}</code><br>
+            Gemini: {e(gem)}</p>
+          {f'<p style="margin-top:12px">{desativar}</p>' if desativar else ''}
+        </div>"""
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Salões</h1>
+      <p>Cada salão tem agenda, WhatsApp e login próprios.
+      Use <b>Trocar usuário / senha</b> no card do salão.</p>
+    </section>
     {msg}
     {forms}
-    <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
-    </div>
+    {cards or '<div class=card><p class=vazio>Nenhum salão ainda.</p></div>'}
     <div class=card>
-    <h3>Novo salão</h3>
-    <form method=post action=/admin/saloes/criar>
+    <h2>Novo salão</h2>
+    <form method=post action=/admin/saloes/criar class=stack-form>
       <div class=form-row>
         <div><label>Identificador</label><input name=slug required maxlength=40
          placeholder="navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize=none></div>
@@ -3472,19 +4048,34 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
         <div><label>WhatsApp do dono</label><input name=telefone_dono maxlength=20
          inputmode=numeric placeholder="5575999990000"></div>
       </div>
+      <h3>Login do dono (opcional, mas recomendado)</h3>
+      <p class=vazio>Já cria o acesso. Maiúscula/minúscula no usuário dá no mesmo.</p>
+      <div class=form-row>
+        <div><label>Usuário</label><input name=dono_username maxlength=40 minlength=3
+         placeholder="ex: centro" autocapitalize=none spellcheck=false></div>
+        <div><label>Senha</label><input name=dono_senha type=password minlength=4
+         placeholder="mín. 4" autocomplete=new-password></div>
+      </div>
       <button type=submit>Criar salão</button>
     </form>
-    <p class=vazio>Ao criar, já nasce a instância WhatsApp (<code>salao-ID-slug</code>).
-    O dono conecta o QR e cola a chave Gemini em <b>Perfil</b>.</p>
+    <p class=vazio>Nascem a instância WhatsApp e, se você preencheu, o login.
+    O dono conecta o QR e cola a chave Gemini no <b>Perfil</b>.</p>
     </div>"""
     return pagina("Salões", corpo, admin=True)
 
 
 @app.post("/admin/saloes/criar", dependencies=[Depends(autenticar_admin)])
 def admin_criar_salao(slug: str = Form(...), nome: str = Form(...),
-                      endereco: str = Form(""), telefone_dono: str = Form("")):
+                      endereco: str = Form(""), telefone_dono: str = Form(""),
+                      dono_username: str = Form(""), dono_senha: str = Form("")):
     try:
-        contas.criar_salao(slug, nome, endereco, telefone_dono)
+        sid = contas.criar_salao(slug, nome, endereco, telefone_dono)
+        user = (dono_username or "").strip()
+        senha = (dono_senha or "").strip()
+        if user or senha:
+            if not user or not senha:
+                raise ValueError("Para criar o login, preencha usuário e senha juntos.")
+            contas.criar_dono(user, senha, sid)
     except (ValueError, sqlite3.IntegrityError) as exc:
         erro = "Esse identificador já existe." if isinstance(exc, sqlite3.IntegrityError) else str(exc)
         return RedirectResponse("/admin?erro=" + quote(erro), status_code=303)
@@ -3567,13 +4158,18 @@ def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None 
         "salvo": "Acesso atualizado.",
     })
     salao_txt = f"#{alvo['salao_id']}" if alvo.get("salao_id") else "admin global"
-    corpo = f"""<div class=card>
-    <h2>Acesso: {e(alvo['username'])}</h2>
-    <p class=vazio>Papel: {e(alvo['papel'])} · Salão: {e(salao_txt)}</p>
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Trocar usuário / senha</h1>
+      <p>Conta <b>{e(alvo['username'])}</b> · {e(alvo['papel'])} · salão {e(salao_txt)}.
+      Maiúscula/minúscula no usuário dá no mesmo.</p>
+    </section>
+    <div class=card>
     {msg}
     <form method=post action="/admin/usuarios/{quote(alvo['username'])}/salvar" class=stack-form>
       <div class="field">
-        <label for=novo_username>Usuário</label>
+        <label for=novo_username>Usuário de login</label>
         <input id=novo_username name=novo_username required minlength=3 maxlength=40
          value="{e(alvo['username'])}" autocapitalize=none spellcheck=false
          placeholder="ex: davi">
@@ -3582,16 +4178,20 @@ def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None 
         <label for=senha>Nova senha</label>
         <div class="pass-wrap">
           <input id=senha name=senha type=password minlength=4 autocomplete=new-password
-           placeholder="deixe em branco para manter">
+           placeholder="deixe em branco para manter a atual">
           <button type=button class="pass-toggle" data-pass-toggle="senha"
             aria-pressed="false">Mostrar</button>
         </div>
+        <p class=vazio>A senha diferencia maiúscula e minúscula.</p>
       </div>
       <div class="auth-actions">
         <button class="largo primary" type=submit>Salvar acesso</button>
       </div>
     </form>
-    <p style="margin-top:14px"><a class="text-link" href="/admin/usuarios">← Voltar</a></p>
+    <p style="margin-top:14px">
+      <a class="text-link" href="/admin">← Salões</a> ·
+      <a class="text-link" href="/admin/usuarios">Usuários</a>
+    </p>
     </div>"""
     return pagina("Acesso", corpo, admin=True)
 

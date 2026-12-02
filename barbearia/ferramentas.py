@@ -252,9 +252,32 @@ def executar(nome, args, telefone, enviar=None):
             db.salvar_cliente(telefone, nome=args.get("nome_cliente"))
             return r
         if nome == "checar_horario":
-            return agenda.checar_horario_pedido(
+            r = agenda.checar_horario_pedido(
                 args.get("data"), args.get("hora"), args.get("servico", ""), args.get("barbeiro"),
             )
+            # Pré-reserva curta enquanto confirma (evita corrida de horário)
+            if isinstance(r, dict) and r.get("livre"):
+                barbeiro_livre = next(
+                    (b for b, info in (r.get("por_barbeiro") or {}).items() if info.get("livre")),
+                    None,
+                )
+                if barbeiro_livre and r.get("data") and r.get("hora_pedida") and r.get("duracao_min"):
+                    try:
+                        from datetime import datetime, timedelta
+                        ini = datetime.strptime(
+                            f"{r['data']} {r['hora_pedida']}", "%Y-%m-%d %H:%M",
+                        )
+                        fim = ini + timedelta(minutes=int(r["duracao_min"]))
+                        db.reservar_horario_temp(
+                            telefone, barbeiro_livre,
+                            ini.strftime("%Y-%m-%d %H:%M"),
+                            fim.strftime("%Y-%m-%d %H:%M"),
+                            ttl_seg=180,
+                        )
+                        r = {**r, "pre_reservado_seg": 180, "barbeiro_pre_reserva": barbeiro_livre}
+                    except Exception:  # noqa: BLE001
+                        pass
+            return r
         if nome == "quem_no_horario":
             return agenda.quem_no_horario(
                 args.get("data"), args.get("hora"), args.get("barbeiro"),

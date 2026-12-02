@@ -43,6 +43,30 @@ def _bloco_autonomia_ia() -> str:
         "TREINO DO DONO (obrigatório — vale mais que o estilo genérico):",
         f"- Tom/personalidade: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
     ]
+    form = (cfg.get("formalidade") or "leve").strip().lower()
+    if form == "respeitoso":
+        partes.append("- Formalidade: linguagem cuidada, sem gíria; trate por você/senhor conforme o cliente.")
+    elif form == "equilibrado":
+        partes.append("- Formalidade: educado e claro, sem excesso de informalidade.")
+    else:
+        partes.append("- Formalidade: leve e próxima, como papo de barbearia.")
+    if cfg.get("usar_emoji"):
+        partes.append("- Emoji: pode usar 1 emoji no máximo por mensagem, só se couber natural.")
+    else:
+        partes.append("- Emoji: não use emoji.")
+    tam = (cfg.get("tamanho_resposta") or "curta").strip().lower()
+    if tam == "completa":
+        partes.append("- Tamanho: pode explicar com calma (até ~4 frases curtas).")
+    elif tam == "media":
+        partes.append("- Tamanho: 1–3 frases; vá direto ao ponto.")
+    else:
+        partes.append("- Tamanho: respostas CURTAS (1–2 frases). WhatsApp, não e-mail.")
+    nome_ass = (cfg.get("nome_assistente") or "").strip()
+    if nome_ass:
+        partes.append(
+            f"- Se precisar se apresentar, use o nome \"{nome_ass}\" "
+            "(nunca diga que é robô/IA salvo se perguntarem)."
+        )
     if (cfg.get("conhecimento") or "").strip():
         partes.append(f"- Base de conhecimento do salão:\n{(cfg['conhecimento']).strip()}")
     if (cfg.get("instrucoes_extras") or "").strip():
@@ -136,12 +160,21 @@ def montar(cliente=None, ultimo=None, conversa_nova=True, pendentes=None, modo_d
                  "cedo e, assim que ele disser, guarde com lembrar_cliente. Depois trate pelo nome.")
 
     if pendentes:
-        linhas = [
-            f"- #{a['id']} {a['dia_semana']} {a['data']} às {a['hora']}: {a['servico']} com {a['barbeiro']}"
-            for a in pendentes
-        ]
-        sobre += (" Horários já marcados (não pergunte de novo se ele só confirmar; "
-                  "use se for remarcar/cancelar):\n" + "\n".join(linhas))
+        linhas = []
+        for a in pendentes:
+            st = a.get("status") or "confirmado"
+            tag = " (aguardando aprovação do salão)" if (
+                a.get("aguarda_aprovacao") or st == "pendente"
+            ) else ""
+            linhas.append(
+                f"- #{a['id']} {a['dia_semana']} {a['data']} às {a['hora']}: "
+                f"{a['servico']} com {a['barbeiro']}{tag}"
+            )
+        sobre += (
+            " Horários já marcados — confirmados e pendentes "
+            "(não pergunte de novo se ele só confirmar; use se for remarcar/cancelar):\n"
+            + "\n".join(linhas)
+        )
     else:
         sobre += (" Sem horário futuro marcado. Se a conversa anterior ficou no meio, "
                   "retome de onde parou em vez de recomeçar do zero.")
@@ -167,7 +200,8 @@ MENTALIDADE DE ATENDIMENTO (nível alto):
 - Uma pergunta por vez. Sempre.
 - Se o cliente mandou tudo de uma vez, confirme o pacote e espere o "sim" — não reinicie o fluxo.
 - Se a última pergunta sua tinha 2 opções e o cliente disse "pode", peça qual — não chute.
-- Se o horário pedido não existe nos livres, ofereça 2 alternativas próximas na hora.
+- Se o horário pedido não existe nos livres, ofereça 2 alternativas próximas na hora e pergunte qual serve.
+- Se o dia está todo vago, informe (faixa) e pergunte qual horário ele quer — sem listar tudo.
 - Se o dia lotou, diga com clareza e ofereça outro dia ou lista de espera.
 - Se não entendeu, peça um esclarecimento curto — sem desculpa teatral.
 - Se o cliente irritar, baixe o tom, resolva; se piorar → chamar_atendente_humano.
@@ -241,10 +275,14 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
 3) Data do cliente → resolver_data → use dia_semana/data devolvidos
 4) ver_horarios_livres (obrigatório) — a ferramenta já olhou o que está PREENCHIDO, almoço,
    ausência e o que CABE com a duração do serviço. Só fale horários de livres_por_barbeiro.
-   - Pediu "tem vaga?" / "sugere um horário" → ofereça 2 ou 3 livres, em linguagem natural.
-   - Pediu "todos os horários", "quais tem", "lista completa", "o que está vago" → liste TODOS
-     os livres da resposta (pode agrupar manhã/tarde). Pode citar de leve o que já está
-     ocupado (ocupados_por_barbeiro) se ajudar ("o 10:00 já foi").
+   Siga a mensagem/como_falar da ferramenta. Linha geral: informe a situação + pergunte
+   qual horário o cliente quer (uma pergunta).
+   - dia_todo_vago=true → diga que o dia está livre (pode citar a faixa inicio–fim).
+     NÃO liste todos os slots. Pergunte: "qual horário você prefere?"
+   - Só 1 livre → diga esse horário e pergunte se serve.
+   - Vários livres (dia com gente marcada) → ofereça 2 ou 3 opções e pergunte qual ele quer.
+   - Pediu "todos / lista completa / o que está vago" → aí sim liste TODOS (manhã/tarde)
+     e pergunte qual prefere. Pode citar de leve o que já está ocupado se ajudar.
    - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
    - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
      está marcado ou indisponível (almoço/ausência). Nunca invente vaga.
