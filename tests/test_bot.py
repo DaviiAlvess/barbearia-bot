@@ -695,7 +695,11 @@ def test_feriado_e_folga_pelo_dono(monkeypatch):
 
 
 def test_avaliacao_pos_atendimento(monkeypatch):
+    from barbearia import autonomia
+
     monkeypatch.setenv("TELEFONE_DONO", "dono")
+    # texto fixo: montar_aviso não consome o FakeIA (estilo ia chamaria Gemini antes)
+    autonomia.salvar_pos({"estilo": "fixo"})
     agenda.agendar(TEL, "Marcos Lima", SABADO, "09:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
     enviados = []
@@ -706,8 +710,8 @@ def test_avaliacao_pos_atendimento(monkeypatch):
     assert enviados[0][0] == TEL and "1 a 5" in enviados[0][1] and "Marcos" in enviados[0][1]
     bot.responder(TEL, "2, demorou muito")
     # a IA sabia que estava respondendo ao pedido de avaliação
-    assert "1 a 5" in ia.chamadas[0][1][-1]["parts"][0]["text"]
-    assert "NÃO cumprimente" in ia.chamadas[0][0]
+    turno = next(c for c in ia.chamadas if "NÃO cumprimente" in c[0])
+    assert "1 a 5" in turno[1][-1]["parts"][0]["text"]
     assert enviados[-1][0] == "dono" and "2/5" in enviados[-1][1]  # nota baixa avisa o dono
     assert "demorou muito" in bot.responder("dono", "#avaliacoes")[0]
 
