@@ -1,5 +1,4 @@
 """Regras da agenda: dias abertos, horários livres por barbeiro, agendar e cancelar."""
-import contextlib
 import logging
 import unicodedata
 from datetime import date, datetime, timedelta
