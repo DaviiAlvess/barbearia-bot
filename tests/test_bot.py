@@ -392,6 +392,59 @@ def test_baloes():
     txt = persona.montar(None, None, True)
     assert "tom humano" in txt.lower() or "ecoe" in txt.lower()
     assert "Claro!" in txt  # anti-exemplo na persona
+    assert "PERSONALIDADE" in txt
+    assert "google_agenda" in txt.lower() or "Google Agenda" in txt
+    assert "NUNCA diga que está marcado" in txt
+    assert "Remarcar (fluxo completo)" in persona.montar(None, None, True)
+
+
+def test_agendar_salva_no_app_e_tenta_google(monkeypatch):
+    """Marcação fica no SQLite; se Google conectado, espelha e grava event_id."""
+    chamados = []
+
+    def fake_sync(agendamento_id, *, tentativas=2):
+        chamados.append(agendamento_id)
+        from barbearia import google_calendar as gcal
+        gcal._guardar_event_id(agendamento_id, "evt-teste-123")
+        return "evt-teste-123"
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csec")
+    db.salvar_config("google_refresh_token", "refresh-fake")
+    monkeypatch.setattr(
+        "barbearia.google_calendar.sincronizar_agendamento", fake_sync,
+    )
+    r = agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
+    assert r["ok"] and r["salvo_no_app"] is True
+    assert r["google_agenda"] is True
+    assert chamados == [r["id"]]
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT status, google_event_id FROM agendamentos WHERE id = ?",
+            (r["id"],),
+        ).fetchone()
+    assert row["status"] == "confirmado" and row["google_event_id"] == "evt-teste-123"
+
+
+def test_agendar_sem_google_ainda_salva_no_app(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+    r = agenda.agendar(TEL, "Marcos", SABADO, "10:00", "Corte", "Rafael")
+    assert r["ok"] and r["salvo_no_app"] is True
+    assert r["google_agenda"] is False
+    assert agenda.agendamentos_futuros(TEL)
+
+
+def test_cancelar_remove_do_google(monkeypatch):
+    removidos = []
+    monkeypatch.setattr(
+        "barbearia.google_calendar.remover_agendamento",
+        lambda ag_id: removidos.append(ag_id),
+    )
+    ag = agenda.agendar(TEL, "Marcos", SABADO, "11:00", "Corte", "Rafael")
+    agenda.cancelar(TEL, ag["id"])
+    assert removidos == [ag["id"]]
+    assert agenda.agendamentos_futuros(TEL) == []
 
 
 # ---------------- versão 2: boas maneiras e novas funções ----------------

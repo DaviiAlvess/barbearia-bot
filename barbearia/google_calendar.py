@@ -183,12 +183,13 @@ def _guardar_event_id(agendamento_id: int, event_id: str | None) -> None:
         )
 
 
-def sincronizar_agendamento(agendamento_id: int) -> str | None:
-    """Cria ou atualiza o evento no Google. Devolve o event_id ou None."""
+def sincronizar_agendamento(agendamento_id: int, *, tentativas: int = 2) -> str | None:
+    """Cria ou atualiza o evento no Google. Devolve o event_id ou None.
+
+    O agendamento já está salvo no app; esta função só espelha. Falha aqui
+    não desfaz a marcação — o dono pode sincronizar de novo no painel.
+    """
     if not configurado() or not db.obter_config("google_refresh_token"):
-        return None
-    token = _access_token()
-    if not token:
         return None
     with db.conexao() as con:
         row = con.execute(
@@ -199,35 +200,47 @@ def sincronizar_agendamento(agendamento_id: int) -> str | None:
         return None
     ag = dict(row)
     body = _evento_body(ag)
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    event_id = ag.get("google_event_id")
-    try:
-        if event_id:
-            r = requests.put(
-                f"{API}/calendars/primary/events/{event_id}",
+    ultimo_erro: Exception | None = None
+    for tentativa in range(max(1, tentativas)):
+        token = _access_token()
+        if not token:
+            return None
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        event_id = ag.get("google_event_id")
+        try:
+            if event_id:
+                r = requests.put(
+                    f"{API}/calendars/primary/events/{event_id}",
+                    headers=headers,
+                    data=json.dumps(body),
+                    timeout=20,
+                )
+                if r.status_code == 404:
+                    ag["google_event_id"] = None
+                    event_id = None
+                else:
+                    r.raise_for_status()
+                    return event_id
+            r = requests.post(
+                f"{API}/calendars/primary/events",
                 headers=headers,
                 data=json.dumps(body),
                 timeout=20,
             )
-            if r.status_code == 404:
-                event_id = None
-            else:
-                r.raise_for_status()
-                return event_id
-        r = requests.post(
-            f"{API}/calendars/primary/events",
-            headers=headers,
-            data=json.dumps(body),
-            timeout=20,
-        )
-        r.raise_for_status()
-        novo = r.json().get("id")
-        if novo:
-            _guardar_event_id(agendamento_id, novo)
-        return novo
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Google Agenda sync falhou (#%s): %s", agendamento_id, exc)
-        return None
+            r.raise_for_status()
+            novo = r.json().get("id")
+            if novo:
+                _guardar_event_id(agendamento_id, novo)
+            return novo
+        except Exception as exc:  # noqa: BLE001
+            ultimo_erro = exc
+            log.warning(
+                "Google Agenda sync falhou (#%s, tentativa %s): %s",
+                agendamento_id, tentativa + 1, exc,
+            )
+    if ultimo_erro:
+        log.warning("Google Agenda sync desistiu (#%s): %s", agendamento_id, ultimo_erro)
+    return None
 
 
 def remover_agendamento(agendamento_id: int) -> None:

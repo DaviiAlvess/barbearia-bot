@@ -1531,7 +1531,8 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     elif st["conectado"]:
         bloco_oauth = f"""
         <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st['email'] else ''}.</p>
-        <p class="vazio">Novos horários e cancelamentos vão para a agenda principal dessa conta.</p>
+        <p class="vazio">Horários do WhatsApp e do painel ficam no app e também vão para a
+        agenda principal dessa conta (criar, remarcar e cancelar).</p>
         <form method=post action=/integracoes/google/sincronizar style="display:inline;margin-right:8px">
           <button type=submit>Sincronizar próximos 60 dias</button>
         </form>
@@ -1542,8 +1543,8 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         """
     else:
         bloco_oauth = """
-        <p class="vazio">Faça login na sua conta Google. Os atendimentos passam a aparecer
-        na sua agenda (cria/atualiza/remove eventos automaticamente).</p>
+        <p class="vazio">Faça login na sua conta Google. Cada marcação fica no app e também
+        aparece na sua agenda (criar, remarcar e cancelar automaticamente).</p>
         <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
           style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
           border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
