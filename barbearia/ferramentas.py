@@ -228,8 +228,15 @@ DECLARACOES = [
 
 
 def avisar_lista_espera(data_iso, barbeiro, enviar):
+    """Avisa quem espera; só marca avisado após envio OK (ou opt-out / sem bot)."""
+    import logging
+    log = logging.getLogger(__name__)
     for a in agenda.quem_esperava(data_iso, barbeiro):
+        espera_id = a.get("id")
         if not db.aceita_mensagens(a["telefone"]) or db.eh_sem_bot(a["telefone"]):
+            # Não quer mensagem: tira da fila sem spam em cancelamentos futuros.
+            if espera_id is not None:
+                agenda.marcar_lista_espera_avisado(espera_id)
             continue
         dia = agenda.ler_data(a["data"])
         horarios = ", ".join(a.get("horarios") or [])
@@ -260,7 +267,16 @@ def avisar_lista_espera(data_iso, barbeiro, enviar):
             ) or fallback
         except Exception:  # noqa: BLE001
             txt = fallback
-        enviar(a["telefone"], txt)
+        try:
+            enviar(a["telefone"], txt)
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "Falha ao enviar aviso de lista de espera para %s (id=%s); mantém avisado=0",
+                a.get("telefone"), espera_id,
+            )
+            continue
+        if espera_id is not None:
+            agenda.marcar_lista_espera_avisado(espera_id)
 
 
 def executar(nome, args, telefone, enviar=None):

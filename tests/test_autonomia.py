@@ -373,6 +373,65 @@ def test_painel_cancelar_avisa_lista_espera(monkeypatch):
     assert agenda.quem_esperava(SABADO, "Diego") == []
 
 
+def test_lista_espera_nao_marca_avisado_se_envio_falha(monkeypatch):
+    """Falha no WhatsApp não pode silenciar a espera para sempre (avisado=1 cedo)."""
+    import painel
+    from barbearia import ferramentas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    livres = agenda.horarios_livres(SABADO, "Corte", "Diego")["livres_por_barbeiro"]["Diego"]
+    ids = []
+    for i, hora in enumerate(livres):
+        ids.append(
+            agenda.agendar(f"55758800{i:04d}", f"C{i}", SABADO, hora, "Corte", "Diego")["id"]
+        )
+    assert agenda.horarios_livres(SABADO, "Corte", "Diego")["total_livres"] == 0
+    espera_tel = "5575999990088"
+    agenda.entrar_lista_espera(espera_tel, SABADO, "Corte", "Diego")
+
+    def boom(telefone, texto):
+        raise RuntimeError("whatsapp down")
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", boom)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/cancelar",
+        data={"id": ids[0], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert agenda.obter_agendamento(ids[0])["status"] == "cancelado"
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT avisado FROM lista_espera WHERE telefone = ?", (espera_tel,),
+        ).fetchone()
+    assert int(row["avisado"] or 0) == 0
+    pendentes = agenda.quem_esperava(SABADO, "Diego")
+    assert any(p["telefone"] == espera_tel for p in pendentes)
+    enviados: list[tuple[str, str]] = []
+    ferramentas.avisar_lista_espera(
+        SABADO, "Diego", lambda t, m: enviados.append((t, m)),
+    )
+    assert enviados and enviados[0][0] == espera_tel
+    assert agenda.quem_esperava(SABADO, "Diego") == []
+
+
+def test_remarcar_preserva_status_confirmado_com_aprovacao_manual():
+    """Remarcar não pode cancelar confirmado e deixar só pendente no lugar."""
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    assert ag["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "manual"})
+    r = agenda.remarcar(TEL, ag["id"], SABADO, "11:00", "Rafael")
+    novo = agenda.obter_agendamento(r["novo"]["id"])
+    antigo = agenda.obter_agendamento(ag["id"])
+    assert antigo["status"] == "cancelado"
+    assert novo["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+
+
 def test_estilo_fixo_e_ia_no_aviso():
     autonomia.salvar_lembrete({
         "estilo": "fixo",
