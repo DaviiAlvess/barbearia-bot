@@ -759,6 +759,8 @@ def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
     <label for=username>Usuário</label>
     <input id=username name=username value="{e(username)}" placeholder="usuário do salão"
       maxlength=40 autocomplete=username autocapitalize=none spellcheck=false autofocus>
+    <p class="hint" style="margin:6px 0 0">Maiúscula ou minúscula no usuário dá no mesmo
+      (<code>Dono</code> = <code>dono</code>).</p>
   </div>
   <div class="field">
     <label for=senha>Senha</label>
@@ -787,13 +789,13 @@ Administração: usuário <b>admin</b>.</p>"""
 
 
 def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
-    for nome in dict.fromkeys((username, username.lower())):
-        user = contas.autenticar(nome, senha)
-        if user:
-            return user
+    username = (username or "").strip().lower()
+    user = contas.autenticar(username, senha)
+    if user:
+        return user
     # dono do salão principal: PAINEL_SENHA do .env continua valendo (como antes do multi-salão)
     esperada = os.getenv("PAINEL_SENHA") or ""
-    if username.lower() == "dono" and esperada and secrets.compare_digest(senha, esperada):
+    if username == "dono" and esperada and secrets.compare_digest(senha, esperada):
         if not contas.obter_usuario("dono"):
             contas.garantir_plataforma()
         atual = contas.obter_usuario("dono")
@@ -914,7 +916,7 @@ def login_form(next: str = "/", username: str = ""):
 @app.post("/login")
 def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
                username: str = Form("")):
-    username = (username or "").strip() or "dono"
+    username = ((username or "").strip() or "dono").lower()
     user = _verificar_login(username, senha)
     if not user:
         corpo = _corpo_login(next, "Senha incorreta ou usuário inexistente.", username)

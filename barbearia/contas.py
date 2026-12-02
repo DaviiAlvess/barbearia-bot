@@ -71,11 +71,14 @@ def garantir_plataforma() -> None:
 
 
 def autenticar(username: str, senha: str) -> dict[str, Any] | None:
-    username = (username or "").strip()
+    # Usuário: maiúscula/minúscula dá no mesmo. Senha continua sensível a maiúsculas.
+    username = (username or "").strip().lower()
+    if not username:
+        return None
     with db.conexao() as con:
         row = con.execute(
             """SELECT id, username, senha_hash, papel, salao_id, barbeiro_nome, ativo
-               FROM usuarios WHERE username = ?""",
+               FROM usuarios WHERE lower(username) = ?""",
             (username,),
         ).fetchone()
     if not row or not row["ativo"]:
@@ -363,8 +366,8 @@ def obter_usuario(username: str) -> dict[str, Any] | None:
     with db.conexao() as con:
         row = con.execute(
             """SELECT id, username, papel, salao_id, barbeiro_nome, ativo
-               FROM usuarios WHERE username = ?""",
-            ((username or "").strip(),),
+               FROM usuarios WHERE lower(username) = ?""",
+            ((username or "").strip().lower(),),
         ).fetchone()
     return dict(row) if row else None
 

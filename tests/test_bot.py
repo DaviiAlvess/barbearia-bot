@@ -819,6 +819,21 @@ def _login_painel(client, senha="s3nha"):
     return client
 
 
+def test_login_usuario_ignora_maiuscula(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    assert contas.autenticar("DONO", "s3nha")["username"] == "dono"
+    c = TestClient(painel.app)
+    r = c.post("/login", data={"username": "DoNo", "senha": "s3nha", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert "Maiúscula ou minúscula" in c.get("/login").text
+
+
 def test_tabela_servicos_banco_e_ferramenta():
     assert "Corte" in db.listar_servicos()
     db.salvar_servicos({"Corte social": (40.0, 30), "Barba": (28.0, 25)})
