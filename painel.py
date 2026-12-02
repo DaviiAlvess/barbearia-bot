@@ -2259,17 +2259,24 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
 
+    ultimo = e(st.get("ultimo_sync") or "")
     if not st["configurado"]:
         bloco_oauth = (
-            '<p class="aviso">Para o login com Google, configure no servidor '
+            '<p class="aviso">OAuth ainda não está no servidor. No .env: '
             '<b>GOOGLE_CLIENT_ID</b>, <b>GOOGLE_CLIENT_SECRET</b> e '
-            '<b>GOOGLE_REDIRECT_URI</b> (callback do painel).</p>'
+            '<b>GOOGLE_REDIRECT_URI</b>.</p>'
+            '<p class="vazio">No Google Cloud (plano gratuito): ative '
+            '<b>Google Calendar API</b>, crie OAuth “Aplicativo da Web” e coloque o '
+            'redirect exatamente igual ao do .env. Em testes, adicione seu e-mail como '
+            'usuário de teste na tela de consentimento.</p>'
         )
     elif st["conectado"]:
         bloco_oauth = f"""
         <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st['email'] else ''}.</p>
-        <p class="vazio">Horários do WhatsApp e do painel ficam no app e também vão para a
-        agenda principal dessa conta (criar, remarcar e cancelar).</p>
+        <p class="vazio">A agenda <b>deste painel</b> é a fonte da verdade. O Google só espelha
+        (criar, remarcar, cancelar). Escopos: eventos + e-mail — sem acesso total à conta.</p>
+        {"<p class=vazio>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
+        <p class="vazio">{e(st.get("cota") or "")}</p>
         <form method=post action=/integracoes/google/sincronizar style="display:inline;margin-right:8px">
           <button type=submit>Sincronizar próximos 60 dias</button>
         </form>
@@ -2280,8 +2287,10 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         """
     else:
         bloco_oauth = """
-        <p class="vazio">Faça login na sua conta Google. Cada marcação fica no app e também
-        aparece na sua agenda (criar, remarcar e cancelar automaticamente).</p>
+        <p class="vazio">Faça login na <b>sua</b> conta Google. Cada horário marcado no WhatsApp
+        ou no painel continua no app e também aparece na agenda primary dessa conta.</p>
+        <p class="vazio">Permissões pedidas: só eventos da agenda + ver o e-mail da conta
+        (gratuito, dentro da cota do Google Cloud).</p>
         <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
           style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
           border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
@@ -2290,11 +2299,13 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     token = _token_calendario()
     if token:
         sid = tenancy.salao_id()
-        # URL pública do painel (domínio do Caddy); fallback relativo
         base = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
         url = f"{base}/calendario/{sid}/{quote(token)}.ics"
         bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
-        dica_ics = "Opcional: assinatura só-leitura (Apple/Outlook/Google por URL)."
+        dica_ics = (
+            "Só-leitura: cole no Google Agenda → Outros agendas → Por URL "
+            "(não precisa de login OAuth)."
+        )
     else:
         bloco_ics = (
             '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env para o feed ICS.</p>'
@@ -2304,15 +2315,20 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     <section class="page-head">
       <span class="eyebrow">INTEGRAÇÕES</span>
       <h1>Google Agenda</h1>
-      <p>Conecte sua conta Google — o jeito certo de espelhar a barbearia na sua agenda.</p>
+      <p>O app guarda os horários. O Google (opcional) espelha na sua conta — de graça na cota.</p>
     </section>
     {msg}
     <div class="card">
-      <h2>Login com Google (recomendado)</h2>
+      <h2>Agenda neste app</h2>
+      <p class="vazio">Marque, remarque e cancele em <a class="text-link" href="/">Agenda</a>.
+      Isso já funciona sem Google. A conexão abaixo só copia para o celular/Google.</p>
+    </div>
+    <div class="card">
+      <h2>Login com Google (espelho)</h2>
       {bloco_oauth}
     </div>
     <div class="card">
-      <h2>Feed ICS (alternativa)</h2>
+      <h2>Feed ICS (alternativa sem OAuth)</h2>
       <p class="vazio">{dica_ics}</p>
       {bloco_ics}
       <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar arquivo .ics agora</a></p>

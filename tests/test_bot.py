@@ -626,6 +626,59 @@ def test_cancelar_remove_do_google(monkeypatch):
     assert agenda.agendamentos_futuros(TEL) == []
 
 
+def test_google_pula_sync_se_nada_mudou(monkeypatch):
+    """Cota grátis: não chama a API de novo se fingerprint for o mesmo."""
+    from barbearia import google_calendar as gcal
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csec")
+    db.salvar_config("google_refresh_token", "refresh-fake")
+    sync_real = gcal.sincronizar_agendamento
+    monkeypatch.setattr(gcal, "sincronizar_agendamento", lambda *a, **k: None)
+    ag = agenda.agendar(TEL, "Marcos", SABADO, "14:00", "Corte", "Rafael")
+    monkeypatch.setattr(gcal, "sincronizar_agendamento", sync_real)
+
+    gcal._guardar_event_id(ag["id"], "evt-abc")
+    with db.conexao() as con:
+        row = dict(con.execute(
+            "SELECT * FROM agendamentos WHERE id = ?", (ag["id"],),
+        ).fetchone())
+    db.salvar_config(gcal._fp_chave(ag["id"]), gcal._fingerprint(row))
+
+    chamadas = []
+
+    def fake_request(*a, **k):
+        chamadas.append((a, k))
+        raise AssertionError("não deveria chamar a API")
+
+    monkeypatch.setattr(gcal, "_access_token", lambda: "tok")
+    monkeypatch.setattr(gcal, "_request_com_backoff", fake_request)
+    assert gcal.sincronizar_agendamento(ag["id"]) == "evt-abc"
+    assert chamadas == []
+
+    def ok_put(method, url, **k):
+        class R:
+            status_code = 200
+            text = ""
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"id": "evt-abc"}
+
+        chamadas.append(method)
+        return R()
+
+    monkeypatch.setattr(gcal, "_request_com_backoff", ok_put)
+    assert gcal.sincronizar_agendamento(ag["id"], forcar=True) == "evt-abc"
+    assert "PUT" in chamadas
+
+    st = gcal.status_conexao()
+    assert st["conectado"] and "calendar.events" in st["escopos"]
+    assert "1M" in st["cota"] or "cota" in st["cota"].lower()
+
+
 # ---------------- versão 2: boas maneiras e novas funções ----------------
 def test_feriado_e_folga_pelo_dono(monkeypatch):
     monkeypatch.setenv("TELEFONE_DONO", "dono")
