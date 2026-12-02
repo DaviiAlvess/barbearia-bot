@@ -481,11 +481,40 @@ class IrParaAdmin(Exception):
     """Admin abriu uma página de dono: manda para /admin."""
 
 
+def _caminho_segredo_painel() -> Path:
+    """Arquivo ao lado do SQLite — HMAC sem reutilizar senha do .env."""
+    banco = (db.CAMINHO_BANCO or "barbearia.db").strip() or "barbearia.db"
+    if banco == ":memory:":
+        return Path(".painel_secret")
+    return Path(banco).expanduser().resolve().parent / ".painel_secret"
+
+
+def _segredo_persistido() -> str:
+    """Gera/lê segredo local se PAINEL_SECRET não estiver no ambiente."""
+    caminho = _caminho_segredo_painel()
+    try:
+        if caminho.is_file():
+            lido = caminho.read_text(encoding="utf-8").strip()
+            if len(lido) >= 24:
+                return lido
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        novo = secrets.token_urlsafe(48)
+        caminho.write_text(novo + "\n", encoding="utf-8")
+        with contextlib.suppress(OSError):
+            caminho.chmod(0o600)
+        return novo
+    except OSError:
+        # Último recurso efêmero (processo): melhor que assinar com a senha do login.
+        return secrets.token_urlsafe(48)
+
+
 def _segredo() -> bytes:
-    # Preferir segredo dedicado: PAINEL_SENHA no HMAC deixava forjar cookie com o .env.
+    # Nunca HMAC com PAINEL_SENHA: dump do DB + senha do .env forjava cookie
+    # de qualquer usuário (dono/barbeiro/admin) sem saber a senha dele.
     dedicado = (os.getenv("PAINEL_SECRET") or "").strip()
-    material = dedicado or f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
-    return hashlib.sha256(f"barbearia-painel|{material}".encode()).digest()
+    if len(dedicado) < 16:
+        dedicado = _segredo_persistido()
+    return hashlib.sha256(f"barbearia-painel|{dedicado}".encode()).digest()
 
 
 def _assinar(dados: str) -> str:
