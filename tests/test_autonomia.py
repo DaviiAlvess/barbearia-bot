@@ -88,6 +88,21 @@ def test_persona_inclui_formalidade_e_emoji():
     assert "não use emoji" in txt.lower() or "Emoji: não" in txt
     assert "Lucas" in txt
     assert "Pix" in txt
+    # Nome das Automações manda na identidade (não fica preso em config.NOME_ATENDENTE).
+    assert "Você é o Lucas," in txt
+    assert "profissional" in txt.lower() or "objetivo" in txt.lower() or "educado" in txt.lower()
+
+
+def test_persona_preset_vip_nao_forca_tom_parceiro():
+    """Prompt fixo não pode mentir 'simpático/firme/leve' por cima do VIP."""
+    from barbearia import persona
+
+    autonomia.salvar_ia({"personalidade": "vip", "usar_emoji": False})
+    txt = persona.montar()
+    assert "VIP" in txt or "vip" in txt.lower() or "refinada" in txt.lower() or "acolhedor" in txt.lower()
+    assert "Não use emoji" in txt or "não use emoji" in txt.lower()
+    # Linha antiga genérica de parceiro não deve sobrescrever o tom VIP.
+    assert "Tom: simpático, firme, leve. Resolve." not in txt
 
 
 def test_agendar_pode_ficar_pendente(monkeypatch):
@@ -309,6 +324,33 @@ def test_painel_pedir_avaliacao_manual(monkeypatch):
     )
     assert r.status_code == 303
     assert int(agenda.obter_agendamento(ag["id"])["pedido_avaliacao"] or 0) == 1
+
+
+def test_painel_cancelar_avisa_lista_espera(monkeypatch):
+    """Cancelar na Agenda deve avisar lista de espera (UI promete isso)."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    agenda.entrar_lista_espera("5575999990099", SABADO, "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+
+    def fake_enviar(telefone, texto):
+        enviados.append((telefone, texto))
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", fake_enviar)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/cancelar",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert enviados and enviados[0][0] == "5575999990099"
+    assert "vaga" in enviados[0][1].lower() or "abriu" in enviados[0][1].lower()
+    assert agenda.quem_esperava(SABADO, "Diego") == []
 
 
 def test_estilo_fixo_e_ia_no_aviso():
