@@ -36,9 +36,9 @@ WEBHOOK_EVENTS = [
     "QRCODE_UPDATED",
 ]
 
-# Baileys/WhatsApp QR costuma valer ~40–60s. Sem cache, cada reload do painel
-# pedia QR novo (antes a cada 4s) e o código expirava antes de escanear.
-_QR_TTL_SEG = 55
+# Cache do QR no painel: reusa a mesma imagem por 5 min (evita reload trocar o código).
+# Se o WhatsApp recusar por expiração real, o dono usa "Gerar QR novo".
+_QR_TTL_SEG = 300
 _qr_cache: dict[str, dict[str, Any]] = {}
 
 
@@ -267,7 +267,7 @@ def _extrair_b64(data: dict | None) -> str:
 
 
 def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tuple[str, int | None]:
-    """Devolve (base64, idade_em_segundos). Reusa o mesmo QR até ~55s."""
+    """Devolve (base64, idade_em_segundos). Reusa o mesmo QR até ~5 min."""
     nome = _inst(instance)
     agora = time.time()
     cached = _qr_cache.get(nome)
