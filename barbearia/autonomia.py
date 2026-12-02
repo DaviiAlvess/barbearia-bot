@@ -158,8 +158,26 @@ def _save(chave: str, dados: dict[str, Any]) -> None:
     db.salvar_config(chave, json.dumps(dados, ensure_ascii=False))
 
 
+def _alinhar_personalidade(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Se o tom salvo não bate com o preset, trata como Personalizado.
+
+    Configs antigas (antes dos presets) não tinham a chave `personalidade` e
+    caíam no default "parceiro" — isso mentia na UI e, ao salvar, destruía o tom.
+    """
+    pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+    if pers not in PERSONALIDADES:
+        pers = "custom"
+    tom = str(cfg.get("tom") or "").strip()
+    if pers != "custom":
+        preset_tom = str(PERSONALIDADES[pers].get("tom") or "").strip()
+        if tom and preset_tom and tom != preset_tom:
+            pers = "custom"
+    cfg["personalidade"] = pers
+    return cfg
+
+
 def ia() -> dict[str, Any]:
-    return _load("autonomia_ia", _IA)
+    return _alinhar_personalidade(_load("autonomia_ia", _IA))
 
 
 def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
@@ -177,14 +195,23 @@ def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
     atual["personalidade"] = pers
     preset = PERSONALIDADES[pers]
     if pers != "custom" and preset.get("tom"):
-        # Preset manda no tom; chips do form ainda permitem afinar formalidade/emoji/tamanho.
-        atual["tom"] = preset["tom"]
-        if "formalidade" not in dados:
-            atual["formalidade"] = preset.get("formalidade") or "leve"
-        if "usar_emoji" not in dados:
-            atual["usar_emoji"] = bool(preset.get("usar_emoji"))
-        if "tamanho_resposta" not in dados:
-            atual["tamanho_resposta"] = preset.get("tamanho_resposta") or "curta"
+        preset_tom = str(preset.get("tom") or "").strip()
+        tom_atual = str(atual.get("tom") or "").strip()
+        # Só promove a Personalizado se o form/API mandou `tom` diferente do preset.
+        # Troca só de personalidade (sem `tom` em dados) aplica o texto do preset.
+        # Evita apagar tom legado quando a UI ainda manda "parceiro" + tom custom.
+        if "tom" in dados and tom_atual and preset_tom and tom_atual != preset_tom:
+            pers = "custom"
+            atual["personalidade"] = "custom"
+        else:
+            # Preset manda no tom; chips do form ainda permitem afinar formalidade/emoji/tamanho.
+            atual["tom"] = preset["tom"]
+            if "formalidade" not in dados:
+                atual["formalidade"] = preset.get("formalidade") or "leve"
+            if "usar_emoji" not in dados:
+                atual["usar_emoji"] = bool(preset.get("usar_emoji"))
+            if "tamanho_resposta" not in dados:
+                atual["tamanho_resposta"] = preset.get("tamanho_resposta") or "curta"
     if atual.get("formalidade") not in ("leve", "equilibrado", "respeitoso"):
         atual["formalidade"] = "leve"
     if atual.get("tamanho_resposta") not in ("curta", "media", "completa"):
