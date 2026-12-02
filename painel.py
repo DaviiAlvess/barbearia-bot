@@ -439,6 +439,27 @@ def _exigir_dono(user: dict[str, Any]) -> None:
         raise HTTPException(403, "Só o dono do salão pode fazer isso.")
 
 
+def _barbeiro_fixo(user: dict[str, Any]) -> str | None:
+    """Nome do profissional ligado à conta; None se for dono."""
+    if user.get("papel") != "barbeiro":
+        return None
+    fixo = (user.get("barbeiro_nome") or "").strip()
+    if not fixo:
+        raise HTTPException(403, "Conta de barbeiro sem profissional ligado.")
+    return fixo
+
+
+def _agendamento_permitido(user: dict[str, Any], ag_id: int) -> dict[str, Any] | None:
+    """Dono: qualquer do salão. Barbeiro: só os do próprio nome."""
+    ag = agenda.obter_agendamento(ag_id)
+    if not ag:
+        return None
+    fixo = _barbeiro_fixo(user)
+    if fixo and (ag.get("barbeiro") or "").strip() != fixo:
+        raise HTTPException(403, "Só o dono ou o próprio profissional pode alterar este horário.")
+    return ag
+
+
 async def autenticar_dono(request: Request) -> dict[str, Any]:
     user = await autenticar(request)
     _exigir_dono(user)
@@ -912,14 +933,14 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
     user = contas.autenticar(username, senha)
     if user:
         return user
-    # dono do salão principal: PAINEL_SENHA do .env continua valendo (como antes do multi-salão)
+    # Bootstrap: cria dono se ainda não existe e a senha bate com PAINEL_SENHA.
+    # Se o hash no banco já foi trocado no admin, o .env NÃO volta a abrir a conta.
     esperada = os.getenv("PAINEL_SENHA") or ""
     if username == "dono" and esperada and secrets.compare_digest(senha, esperada):
-        if not contas.obter_usuario("dono"):
-            contas.garantir_plataforma()
-        atual = contas.obter_usuario("dono")
-        if atual and atual["ativo"] and atual["papel"] == "dono":
-            return {"username": "dono", "papel": "dono", "salao_id": atual["salao_id"]}
+        if contas.obter_usuario("dono"):
+            return None
+        contas.garantir_plataforma()
+        return contas.autenticar("dono", senha)
     return None
 
 
@@ -1075,7 +1096,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     hoje = agenda.agora().date()
     d = agenda.ler_data(data) if data else hoje
     itens = agenda.agenda_do_dia(d)
-    # barbeiro vê a agenda toda do salão, mas marca no próprio nome
+    # barbeiro vê a agenda toda do salão, mas marca/age no próprio nome
+    nome_fix = (user.get("barbeiro_nome") or "").strip()
     total = sum(i["preco"] or 0 for i in itens if i.get("status") == "confirmado")
     # Lista em cartões (mobile-first) + ações manuais de autonomia.
     def _card_ag(i: dict) -> str:
@@ -1094,13 +1116,47 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         if faltas:
             selos.append(f'<span class="selo selo-falta">{faltas} falta(s)</span>')
         selos_html = (" ".join(selos) + " ") if selos else ""
-        aprovar = ""
-        if i.get("status") == "pendente":
-            aprovar = (
-                f'<form method=post action=/agenda/confirmar style="display:inline">'
+        # barbeiro vê a agenda toda, mas só age nos próprios horários
+        pode_agir = (
+            user.get("papel") != "barbeiro"
+            or (i.get("barbeiro") or "").strip() == (nome_fix or "").strip()
+        )
+        acoes = ""
+        if pode_agir:
+            aprovar = ""
+            if i.get("status") == "pendente":
+                aprovar = (
+                    f'<form method=post action=/agenda/confirmar style="display:inline">'
+                    f'<input type=hidden name=id value={i["id"]}>'
+                    f'<input type=hidden name=data value={d.isoformat()}>'
+                    f'<button type=submit>Aprovar</button></form>'
+                )
+            acoes = (
+                f'{aprovar}'
+                f'<form method=post action=/agenda/lembrete style="display:inline">'
                 f'<input type=hidden name=id value={i["id"]}>'
                 f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<button type=submit>Aprovar</button></form>'
+                f'<button type=submit>Lembrete</button></form>'
+                f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button type=submit>Chamar próximo</button></form>'
+                f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<input type=hidden name=atraso_min value=15>'
+                f'<button type=submit>Atraso +15</button></form>'
+                f'<form method=post action=/agenda/falta style="display:inline" '
+                f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<input type=hidden name=avisar value=1>'
+                f'<button class=perigo type=submit>Falta</button></form>'
+                f'<form method=post action=/cancelar style="display:inline" '
+                f"onsubmit=\"return confirm('Cancelar este horário?')\">"
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button class=perigo type=submit>Cancelar</button></form>'
             )
         return (
             "<li>"
@@ -1110,33 +1166,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
             f'<small>{e(tel)}</small></span></div>'
             f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
-            f'<div class="agenda-acoes-card">'
-            f'{aprovar}'
-            f'<form method=post action=/agenda/lembrete style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button type=submit>Lembrete</button></form>'
-            f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button type=submit>Chamar próximo</button></form>'
-            f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<input type=hidden name=atraso_min value=15>'
-            f'<button type=submit>Atraso +15</button></form>'
-            f'<form method=post action=/agenda/falta style="display:inline" '
-            f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<input type=hidden name=avisar value=1>'
-            f'<button class=perigo type=submit>Falta</button></form>'
-            f'<form method=post action=/cancelar style="display:inline" '
-            f"onsubmit=\"return confirm('Cancelar este horário?')\">"
-            f'<input type=hidden name=id value={i["id"]}>'
-            f'<input type=hidden name=data value={d.isoformat()}>'
-            f'<button class=perigo type=submit>Cancelar</button></form>'
-            f"</div></div></li>"
+            f'<div class="agenda-acoes-card">{acoes}</div></div></li>'
         )
 
     linhas = "".join(_card_ag(i) for i in itens)
@@ -1169,7 +1199,6 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         msg = f'<p class="erro">{e(erro)}</p>'
 
     op_serv = "".join(f"<option>{e(n)}</option>" for n in db.listar_servicos())
-    nome_fix = (user.get("barbeiro_nome") or "").strip()
     if user.get("papel") == "barbeiro" and nome_fix:
         op_barb = f'<option selected>{e(nome_fix)}</option>'
         campo_barb = (
@@ -1295,13 +1324,14 @@ def marcar_no_painel(
     return RedirectResponse(f"/?data={quote(voltar)}&ok=marcado", status_code=303)
 
 
-@app.post("/cancelar", dependencies=[Depends(autenticar)])
-def cancelar(id: int = Form(...), data: str = Form(...)):
-    with db.conexao() as con:
-        row = con.execute("SELECT telefone FROM agendamentos WHERE salao_id = ? AND id = ?",
-                          (db._sid(), id)).fetchone()
-    if row:
-        agenda.cancelar(row["telefone"], id)
+@app.post("/cancelar")
+def cancelar(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    ag = _agendamento_permitido(user, id)
+    if ag:
+        agenda.cancelar(ag["telefone"], id)
     return RedirectResponse(f"/?data={data}", status_code=303)
 
 
@@ -1312,8 +1342,12 @@ def _enviar_whats_cliente(telefone: str, texto: str) -> None:
     operacao.enviar_ou_enfileirar(telefone, texto, instance=instance, salao_id=sid)
 
 
-@app.post("/agenda/confirmar", dependencies=[Depends(autenticar)])
-def agenda_confirmar(id: int = Form(...), data: str = Form(...)):
+@app.post("/agenda/confirmar")
+def agenda_confirmar(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     try:
         agenda.confirmar_pendente(id)
     except agenda.ErroAgenda as exc:
@@ -1321,9 +1355,12 @@ def agenda_confirmar(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/lembrete", dependencies=[Depends(autenticar)])
-def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
-    ag = agenda.obter_agendamento(id)
+@app.post("/agenda/lembrete")
+def agenda_lembrete_manual(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    ag = _agendamento_permitido(user, id)
     if not ag or ag.get("status") not in ("confirmado", "pendente"):
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."), status_code=303)
     ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
@@ -1351,8 +1388,12 @@ def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/chamar-proximo", dependencies=[Depends(autenticar)])
-def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
+@app.post("/agenda/chamar-proximo")
+def agenda_chamar_proximo(
+    id: int = Form(...), data: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     nxt = agenda.proximo_do_dia(id)
     if not nxt:
         return RedirectResponse(
@@ -1374,10 +1415,12 @@ def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/avisar-atraso", dependencies=[Depends(autenticar)])
+@app.post("/agenda/avisar-atraso")
 def agenda_avisar_atraso(
     id: int = Form(...), data: str = Form(...), atraso_min: int = Form(15),
+    user: dict[str, Any] = Depends(autenticar),
 ):
+    _agendamento_permitido(user, id)
     nxt = agenda.proximo_do_dia(id)
     if not nxt:
         return RedirectResponse(
@@ -1398,8 +1441,12 @@ def agenda_avisar_atraso(
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
-@app.post("/agenda/falta", dependencies=[Depends(autenticar)])
-def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form("0")):
+@app.post("/agenda/falta")
+def agenda_falta(
+    id: int = Form(...), data: str = Form(...), avisar: str = Form("0"),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)
     try:
         r = agenda.marcar_falta(id)
     except agenda.ErroAgenda as exc:
@@ -1418,11 +1465,14 @@ def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form(
     return RedirectResponse(f"/?data={quote(data)}", status_code=303)
 
 
-@app.post("/agenda/trocar", dependencies=[Depends(autenticar)])
+@app.post("/agenda/trocar")
 def agenda_trocar(
     id_a: int = Form(...), id_b: int = Form(...), data: str = Form(...),
     avisar: str = Form("0"),
+    user: dict[str, Any] = Depends(autenticar),
 ):
+    _agendamento_permitido(user, id_a)
+    _agendamento_permitido(user, id_b)
     try:
         agenda.trocar_horarios(id_a, id_b)
     except agenda.ErroAgenda as exc:

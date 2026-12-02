@@ -1557,6 +1557,40 @@ def test_barbeiro_marca_no_painel(monkeypatch):
         ).fetchone()
     assert ainda is None
 
+    # não cancela horário de outro profissional (POST + UI sem ações)
+    outro = agenda.agendar(TEL, "Cliente do Diego", SABADO, "16:00", "Corte", "Diego")
+    r = _post(barb, "/cancelar", data={"id": str(outro["id"]), "data": SABADO},
+              follow_redirects=False)
+    assert r.status_code == 403
+    assert agenda.obter_agendamento(outro["id"])["status"] == "confirmado"
+    home2 = barb.get(f"/?data={SABADO}").text
+    assert "Cliente do Diego" in home2  # vê a agenda
+    assert f"name=id value={outro['id']}" not in home2  # sem botões no card alheio
+    assert f"name=id value={marcado[0]['id']}" in home2  # age no próprio
+
+
+def test_painel_senha_env_nao_sobrescreve_hash(monkeypatch):
+    """Depois que o admin troca a senha do dono, PAINEL_SENHA do .env deixa de abrir."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    contas.garantir_plataforma()
+    contas.alterar_senha("dono", "nova99")
+    assert contas.autenticar("dono", "nova99")
+    assert contas.autenticar("dono", "s3nha") is None
+    c = TestClient(painel.app)
+    c.get("/login")
+    r = c.post("/login", data={"username": "dono", "senha": "s3nha", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 200 and "Senha incorreta" in r.text
+    r = c.post("/login", data={"username": "dono", "senha": "nova99", "next": "/"},
+               follow_redirects=False)
+    assert r.status_code == 303
+
 
 def test_almoco_personalizado_e_bloqueio_faixa():
     """Almoço do barbeiro e ausência por horário tiram a vaga; IA só vê livres reais."""
