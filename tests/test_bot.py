@@ -1818,6 +1818,7 @@ def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
 def test_drenar_flap_nao_queima_tentativa(monkeypatch):
     """Erro de conexão na drenagem adia sem incrementar tentativas."""
     import time as _time
+
     from barbearia import operacao
     from barbearia.evolution import ErroEnvio
 

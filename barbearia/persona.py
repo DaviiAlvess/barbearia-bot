@@ -59,10 +59,10 @@ def _estilo_escrita() -> tuple[str, str, str]:
             tam = "Até ~4 frases curtas por balão. Sem textão, sem menu 1) 2) 3), sem markdown."
         elif t == "media":
             tam = "1–3 frases por balão. Sem textão, sem menu 1) 2) 3), sem markdown."
-        if cfg.get("usar_emoji"):
-            emoji = "Pode 1 emoji no máximo por mensagem, só se couber natural."
-        else:
-            emoji = "Não use emoji."
+        emoji = (
+            "Pode 1 emoji no máximo por mensagem, só se couber natural."
+            if cfg.get("usar_emoji") else "Não use emoji."
+        )
     except Exception:  # noqa: BLE001
         pass
     return tom, tam, emoji

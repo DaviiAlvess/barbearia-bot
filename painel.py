@@ -484,10 +484,7 @@ class IrParaAdmin(Exception):
 def _segredo() -> bytes:
     # Preferir segredo dedicado: PAINEL_SENHA no HMAC deixava forjar cookie com o .env.
     dedicado = (os.getenv("PAINEL_SECRET") or "").strip()
-    if dedicado:
-        material = dedicado
-    else:
-        material = f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
+    material = dedicado or f"{os.getenv('PAINEL_SENHA') or ''}|{os.getenv('ADMIN_SENHA') or ''}"
     return hashlib.sha256(f"barbearia-painel|{material}".encode()).digest()
 
 
