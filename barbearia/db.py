@@ -60,8 +60,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
-    papel TEXT NOT NULL,              -- admin | dono
+    papel TEXT NOT NULL,              -- admin | dono | barbeiro
     salao_id INTEGER,                 -- NULL = admin global
+    barbeiro_nome TEXT,               -- nome do profissional (papel barbeiro)
     ativo INTEGER NOT NULL DEFAULT 1,
     FOREIGN KEY (salao_id) REFERENCES saloes(id)
 );
@@ -152,6 +153,9 @@ MIGRACOES = {
     "saloes": {
         "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
         "evolution_instance": "TEXT NOT NULL DEFAULT ''",
+    },
+    "usuarios": {
+        "barbeiro_nome": "TEXT",
     },
 }
 

@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import html
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -43,6 +44,7 @@ if _STATIC_DIR.is_dir():
 COOKIE_SESSAO = "painel_sessao"
 SESSAO_DIAS = 7
 _caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
+_usuario_req: ContextVar[dict[str, Any] | None] = ContextVar("usuario_req", default=None)
 
 
 class PrecisaLogin(Exception):
@@ -333,13 +335,27 @@ def _sessao(request: Request) -> dict[str, Any]:
 
 # async: o salão definido aqui precisa valer para a rota (sync roda numa cópia deste contexto)
 async def autenticar(request: Request) -> dict[str, Any]:
-    """Páginas do dono: restaura o salão do cookie. Admin vai para /admin."""
+    """Painel do salão: dono ou barbeiro. Admin vai para /admin."""
     user = _sessao(request)
-    if user["papel"] != "dono":
+    if user["papel"] not in ("dono", "barbeiro"):
         raise IrParaAdmin()
     if not user["salao_id"]:
-        raise HTTPException(403, "Dono sem salão vinculado.")
+        raise HTTPException(403, "Conta sem salão vinculado.")
     tenancy.definir_salao(int(user["salao_id"]))
+    atual = contas.obter_usuario(user["username"]) or {}
+    user["barbeiro_nome"] = atual.get("barbeiro_nome")
+    _usuario_req.set(user)
+    return user
+
+
+def _exigir_dono(user: dict[str, Any]) -> None:
+    if user.get("papel") != "dono":
+        raise HTTPException(403, "Só o dono do salão pode fazer isso.")
+
+
+async def autenticar_dono(request: Request) -> dict[str, Any]:
+    user = await autenticar(request)
+    _exigir_dono(user)
     return user
 
 
@@ -402,7 +418,7 @@ def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> st
     return f'<a href="{href}"{cls}{aria}>{e(rotulo)}</a>'
 
 
-def _montar_nav(*, admin: bool, caminho: str) -> tuple[str, str, str]:
+def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str, str, str]:
     if admin:
         atalhos = [
             _link_nav("/admin", "Salões", caminho),
@@ -415,6 +431,19 @@ def _montar_nav(*, admin: bool, caminho: str) -> tuple[str, str, str]:
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Administração"
+    elif papel == "barbeiro":
+        atalhos = [
+            _link_nav("/", "Agenda", caminho),
+            _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/sair", "Sair", caminho, sair=True),
+        ]
+        menu = [
+            '<span class="nav-grupo">Meu dia</span>',
+            _link_nav("/", "Agenda", caminho),
+            _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/sair", "Sair", caminho, sair=True),
+        ]
+        label = "Menu do barbeiro"
     else:
         # Barra de baixo: atalhos do dia a dia (legível no PWA / executável)
         atalhos = [
@@ -465,12 +494,16 @@ def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool 
            admin: bool = False) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
+    user = _usuario_req.get()
+    papel = (user or {}).get("papel") or ("admin" if admin else "dono")
     if logado:
-        nav_barra, nav_baixo, nav_portal = _montar_nav(admin=admin, caminho=caminho)
+        nav_barra, nav_baixo, nav_portal = _montar_nav(
+            admin=admin, caminho=caminho, papel=papel,
+        )
     else:
         nav_barra = nav_baixo = nav_portal = ""
     tip = ""
-    if logado and not admin:
+    if logado and not admin and papel == "dono":
         tip = """<div class="install-tip" id="install-tip" hidden>
 <strong>Instalar no celular.</strong>
 No iPhone: Compartilhar → Adicionar à Tela de Início.
@@ -482,7 +515,12 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
         chip = "A"
     elif logado and tenancy.salao_id(obrigatorio=False) is not None:
         salao = db.nome_salao()
-        chip = "D"
+        if papel == "barbeiro":
+            chip = "B"
+            nome_b = (user or {}).get("barbeiro_nome") or "Barbeiro"
+            salao = f"{salao} · {nome_b}"
+        else:
+            chip = "D"
     else:
         salao = "Painel do salão"
         chip = "·"
@@ -647,7 +685,7 @@ def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
   </div>
 </form>"""
     switch = """
-<p class="hint">Peça ao admin o usuário e a senha do salão.
+<p class="hint">Dono e barbeiro entram com o usuário do salão.
 Administração: usuário <b>admin</b>.</p>"""
     return _auth_shell(
         kicker="Acesso",
@@ -695,6 +733,8 @@ def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
     destino = next if next.startswith("/") and not next.startswith("//") else "/"
     if user["papel"] == "admin" and not destino.startswith("/admin"):
         destino = "/admin"
+    elif user["papel"] in ("dono", "barbeiro") and destino.startswith("/admin"):
+        destino = "/"
     resp = RedirectResponse(destino, status_code=303)
     proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
     resp.set_cookie(
@@ -719,11 +759,13 @@ def sair():
     return resp
 
 
-@app.get("/", dependencies=[Depends(autenticar)])
-def ver_agenda(data: str | None = None):
+@app.get("/")
+def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None = None,
+               user: dict[str, Any] = Depends(autenticar)):
     hoje = agenda.agora().date()
     d = agenda.ler_data(data) if data else hoje
     itens = agenda.agenda_do_dia(d)
+    # barbeiro vê a agenda toda do salão, mas marca no próprio nome
     total = sum(i["preco"] or 0 for i in itens)
     linhas = "".join(
         f"<tr><td>{e(i['inicio'][11:])}</td><td>{e(i['barbeiro'])}</td><td>{e(i['servico'])}</td>"
@@ -754,6 +796,48 @@ def ver_agenda(data: str | None = None):
             f'{r["dia_semana"][:3]}<br>{r["dd_mm"]}{qtd}</a>'
         )
     semana_html = '<div class=semana role=navigation aria-label="Outros dias">' + "".join(chips) + "</div>"
+    msg = ""
+    if ok == "marcado":
+        msg = '<p class="ok">Horário marcado.</p>'
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+
+    op_serv = "".join(f"<option>{e(n)}</option>" for n in db.listar_servicos())
+    nome_fix = (user.get("barbeiro_nome") or "").strip()
+    if user.get("papel") == "barbeiro" and nome_fix:
+        op_barb = f'<option selected>{e(nome_fix)}</option>'
+        campo_barb = (
+            f'<div><label>Barbeiro</label><select name=barbeiro>{op_barb}</select></div>'
+        )
+    else:
+        op_barb = "".join(f"<option>{e(b)}</option>" for b in db.listar_barbeiros())
+        campo_barb = (
+            f'<div><label>Barbeiro</label><select name=barbeiro required>{op_barb}</select></div>'
+        )
+    form_marcar = f"""
+    <div class=card>
+    <h3>Marcar horário</h3>
+    <p class=vazio>Dono e barbeiro podem marcar cliente direto no painel.</p>
+    {msg}
+    <form method=post action=/agendar class=stack-form>
+      <input type=hidden name=voltar_data value="{d.isoformat()}">
+      <div class=form-row>
+        <div><label>Data</label><input type=date name=data value="{d.isoformat()}" required></div>
+        <div><label>Hora</label><input name=hora required placeholder="14:00" pattern="[0-2]?\\d:[0-5]\\d"></div>
+      </div>
+      <div class=form-row>
+        <div><label>Serviço</label><select name=servico required>{op_serv}</select></div>
+        {campo_barb}
+      </div>
+      <div class=form-row>
+        <div><label>Cliente</label><input name=nome_cliente required maxlength=80 placeholder="Nome"></div>
+        <div><label>WhatsApp</label><input name=telefone required maxlength=20
+         inputmode=numeric placeholder="5575999990000"></div>
+      </div>
+      <button type=submit>Marcar</button>
+    </form>
+    </div>"""
+
     corpo = f"""<div class=card>
     <div class=toolbar>
       <a href="/?data={anterior.isoformat()}" aria-label="Dia anterior">‹</a>
@@ -766,13 +850,50 @@ def ver_agenda(data: str | None = None):
     <p class=total>{len(itens)} atendimentos · R$ {total:.2f}</p>
     {"<table><tr><th>Hora</th><th>Barbeiro</th><th>Serviço</th><th>Cliente</th><th>Valor</th><th></th></tr>"
      + linhas + "</table>" if itens else
-     "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima.</p>"}</div>"""
-    if db.nome_salao() in ("Meu Salão", ""):
+     "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
+    {form_marcar}"""
+    if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
         corpo = (
             '<div class="card"><p class="aviso">Defina o nome do seu salão em '
             '<a href="/salao"><b>Salão</b></a>.</p></div>' + corpo
         )
     return pagina("Agenda", corpo)
+
+
+@app.post("/agendar")
+def marcar_no_painel(
+    data: str = Form(...),
+    hora: str = Form(...),
+    servico: str = Form(...),
+    barbeiro: str = Form(...),
+    nome_cliente: str = Form(...),
+    telefone: str = Form(...),
+    voltar_data: str = Form(""),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    voltar = (voltar_data or data or "").strip()
+    try:
+        if user.get("papel") == "barbeiro":
+            fixo = (user.get("barbeiro_nome") or "").strip()
+            if not fixo:
+                raise agenda.ErroAgenda("Sua conta de barbeiro não está ligada a um profissional.")
+            barbeiro = fixo
+        tel = db.normalizar_telefone(telefone) or (telefone or "").strip()
+        if len(re.sub(r"\D", "", tel)) < 10:
+            raise agenda.ErroAgenda("Informe um WhatsApp válido do cliente.")
+        agenda.agendar(
+            tel,
+            (nome_cliente or "").strip()[:80],
+            data,
+            (hora or "").strip(),
+            servico,
+            barbeiro,
+        )
+    except agenda.ErroAgenda as exc:
+        return RedirectResponse(
+            f"/?data={quote(voltar)}&erro=" + quote(str(exc)), status_code=303,
+        )
+    return RedirectResponse(f"/?data={quote(voltar)}&ok=marcado", status_code=303)
 
 
 @app.post("/cancelar", dependencies=[Depends(autenticar)])
@@ -785,22 +906,40 @@ def cancelar(id: int = Form(...), data: str = Form(...)):
     return RedirectResponse(f"/?data={data}", status_code=303)
 
 
-@app.get("/bloqueios", dependencies=[Depends(autenticar)])
-def ver_bloqueios():
+@app.get("/bloqueios")
+def ver_bloqueios(user: dict[str, Any] = Depends(autenticar)):
     with db.conexao() as con:
         rows = con.execute("SELECT * FROM bloqueios WHERE salao_id = ? AND data >= ? ORDER BY data",
                            (db._sid(), agenda.agora().date().isoformat())).fetchall()
+    nome_fix = (user.get("barbeiro_nome") or "").strip()
+    so_eu = user.get("papel") == "barbeiro" and bool(nome_fix)
+    if so_eu:
+        rows = [r for r in rows if (r["barbeiro"] or "") == nome_fix]
+        quem = (
+            f'<div><label>Quem</label><select name=barbeiro>'
+            f'<option selected value="{e(nome_fix)}">{e(nome_fix)}</option></select></div>'
+        )
+        titulo = "Minha folga"
+        ajuda = "Você só marca folga no seu nome."
+    else:
+        opcoes = "".join(f"<option>{e(b)}</option>" for b in db.listar_barbeiros())
+        quem = (
+            f'<div><label>Quem</label><select name=barbeiro>'
+            f'<option value="">Barbearia toda</option>{opcoes}</select></div>'
+        )
+        titulo = "Fechar dia ou dar folga"
+        ajuda = ""
     linhas = "".join(
         f"<tr><td>{e(r['data'])}</td><td>{e(r['barbeiro'] or 'Barbearia toda')}</td>"
         f"<td>{e(r['motivo'] or '')}</td><td><form method=post action=/desbloquear>"
         f"<input type=hidden name=data value={e(r['data'])}>"
         f"<input type=hidden name=barbeiro value=\"{e(r['barbeiro'] or '')}\"><button>Remover</button>"
         f"</form></td></tr>" for r in rows)
-    opcoes = "".join(f"<option>{e(b)}</option>" for b in db.listar_barbeiros())
-    corpo = f"""<div class=card><h3>Fechar dia ou dar folga</h3>
+    corpo = f"""<div class=card><h3>{titulo}</h3>
+    {"<p class=vazio>" + ajuda + "</p>" if ajuda else ""}
     <form method=post action=/bloquear class=form-row>
     <div><label>Data</label><input type=date name=data required></div>
-    <div><label>Quem</label><select name=barbeiro><option value="">Barbearia toda</option>{opcoes}</select></div>
+    {quem}
     <div><label>Motivo</label><input name=motivo placeholder="Opcional"></div>
     <button type=submit>Bloquear</button></form></div>
     <div class=card><h3>Próximos bloqueios</h3>{"<table><tr><th>Data</th><th>Quem</th><th>Motivo</th><th></th></tr>"
@@ -808,8 +947,18 @@ def ver_bloqueios():
     return pagina("Folgas e feriados", corpo)
 
 
-@app.post("/bloquear", dependencies=[Depends(autenticar)])
-def bloquear(data: str = Form(...), barbeiro: str = Form(""), motivo: str = Form("")):
+@app.post("/bloquear")
+def bloquear(
+    data: str = Form(...),
+    barbeiro: str = Form(""),
+    motivo: str = Form(""),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    if user.get("papel") == "barbeiro":
+        fixo = (user.get("barbeiro_nome") or "").strip()
+        if not fixo:
+            raise HTTPException(403, "Conta de barbeiro sem profissional ligado.")
+        barbeiro = fixo
     afetados = agenda.bloquear(data, barbeiro or None, motivo or None)
     if not afetados:
         return RedirectResponse("/bloqueios", status_code=303)
@@ -820,13 +969,24 @@ def bloquear(data: str = Form(...), barbeiro: str = Form(""), motivo: str = Form
                              f"<a href=/bloqueios>Voltar</a></div>")
 
 
-@app.post("/desbloquear", dependencies=[Depends(autenticar)])
-def desbloquear(data: str = Form(...), barbeiro: str = Form("")):
+@app.post("/desbloquear")
+def desbloquear(
+    data: str = Form(...),
+    barbeiro: str = Form(""),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    if user.get("papel") == "barbeiro":
+        fixo = (user.get("barbeiro_nome") or "").strip()
+        if not fixo:
+            raise HTTPException(403, "Conta de barbeiro sem profissional ligado.")
+        if (barbeiro or "").strip() != fixo:
+            raise HTTPException(403, "Você só remove a própria folga.")
+        barbeiro = fixo
     agenda.desbloquear(data, barbeiro or None)
     return RedirectResponse("/bloqueios", status_code=303)
 
 
-@app.get("/salao", dependencies=[Depends(autenticar)])
+@app.get("/salao", dependencies=[Depends(autenticar_dono)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
     """Perfil do dono: dados do salão + chave Gemini deste perfil."""
     nome = db.nome_salao()
@@ -884,7 +1044,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     return pagina("Perfil", corpo)
 
 
-@app.post("/salao", dependencies=[Depends(autenticar)])
+@app.post("/salao", dependencies=[Depends(autenticar_dono)])
 def salvar_salao(
     nome: str = Form(...),
     endereco: str = Form(...),
@@ -910,7 +1070,7 @@ def salvar_salao(
     return RedirectResponse("/salao?ok=1", status_code=303)
 
 
-@app.get("/sem-chat", dependencies=[Depends(autenticar)])
+@app.get("/sem-chat", dependencies=[Depends(autenticar_dono)])
 def ver_sem_chat(ok: str | None = None, erro: str | None = None):
     """Números particulares: o bot não responde (amiga, família, etc.)."""
     msg = ""
@@ -964,7 +1124,7 @@ def ver_sem_chat(ok: str | None = None, erro: str | None = None):
     return pagina("Sem chat", corpo)
 
 
-@app.post("/sem-chat/adicionar", dependencies=[Depends(autenticar)])
+@app.post("/sem-chat/adicionar", dependencies=[Depends(autenticar_dono)])
 def adicionar_sem_chat(telefone: str = Form(...), nome: str = Form("")):
     try:
         db.adicionar_sem_bot(telefone, nome)
@@ -973,7 +1133,7 @@ def adicionar_sem_chat(telefone: str = Form(...), nome: str = Form("")):
     return RedirectResponse("/sem-chat?ok=add", status_code=303)
 
 
-@app.post("/sem-chat/remover", dependencies=[Depends(autenticar)])
+@app.post("/sem-chat/remover", dependencies=[Depends(autenticar_dono)])
 def remover_sem_chat(telefone: str = Form(...)):
     if not db.remover_sem_bot(telefone):
         return RedirectResponse(
@@ -988,9 +1148,12 @@ DIAS_FOLGA = [
 ]
 
 
-@app.get("/profissionais", dependencies=[Depends(autenticar)])
-def ver_profissionais(ok: str | None = None, erro: str | None = None):
+@app.get("/profissionais")
+def ver_profissionais(ok: str | None = None, erro: str | None = None,
+                      user: dict[str, Any] = Depends(autenticar)):
+    _exigir_dono(user)
     equipe = list(db.listar_barbeiros().items())
+    sid = int(user["salao_id"])
     msg = ""
     if ok == "1":
         msg = '<p class="ok">Equipe salva. O WhatsApp já usa esses profissionais.</p>'
@@ -998,6 +1161,10 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None):
         msg = '<p class="ok">Profissional adicionado.</p>'
     elif ok == "rm":
         msg = '<p class="ok">Profissional removido.</p>'
+    elif ok == "acesso":
+        msg = '<p class="ok">Acesso do barbeiro criado. Ele já pode entrar no painel e marcar.</p>'
+    elif ok == "senha":
+        msg = '<p class="ok">Senha do barbeiro atualizada.</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
 
@@ -1035,6 +1202,49 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None):
     else:
         tabela = '<p class=aviso>Nenhum profissional cadastrado. Adicione o primeiro abaixo.</p>'
 
+    acessos = []
+    for n, _info in equipe:
+        acc = contas.acesso_barbeiro(sid, n)
+        if acc:
+            acessos.append(
+                f"<tr><td>{e(n)}</td><td><code>{e(acc['username'])}</code></td>"
+                f'<td><form method=post action=/profissionais/acesso/senha class=form-row style="margin:0">'
+                f'<input type=hidden name=username value="{e(acc["username"])}">'
+                f'<input name=senha type=password required minlength=4 placeholder="nova senha" '
+                f'autocomplete=new-password style="margin:0">'
+                f'<button type=submit>Trocar senha</button></form></td></tr>'
+            )
+        else:
+            acessos.append(
+                f"<tr><td>{e(n)}</td><td colspan=2><span class=vazio>sem acesso</span></td></tr>"
+            )
+    op_prof = "".join(
+        f'<option value="{e(n)}">{e(n)}</option>'
+        for n, _ in equipe
+        if not contas.acesso_barbeiro(sid, n)
+    )
+    bloco_acesso = ""
+    if equipe:
+        disabled = "disabled" if not op_prof else ""
+        opcoes = op_prof or '<option value="">Todos já têm acesso</option>'
+        form_novo = (
+            f"""<form method=post action=/profissionais/acesso class=form-row>
+      <div><label>Profissional</label><select name=barbeiro_nome required>{opcoes}</select></div>
+      <div><label>Usuário</label><input name=username required minlength=3 maxlength=40
+       placeholder="rafael" autocapitalize=none spellcheck=false></div>
+      <div><label>Senha</label><input name=senha type=password required minlength=4
+       placeholder="mín. 4" autocomplete=new-password></div>
+      <button type=submit {disabled}>Criar acesso</button>
+    </form>"""
+        )
+        bloco_acesso = f"""
+    <div class=card>
+    <h3>Acesso ao painel (barbeiro)</h3>
+    <p class=vazio>Com o login, o barbeiro marca horário na Agenda no próprio nome.</p>
+    <table><tr><th>Profissional</th><th>Usuário</th><th>Senha</th></tr>{"".join(acessos)}</table>
+    {form_novo}
+    </div>"""
+
     corpo = f"""<div class=card>
     <h2>Profissionais</h2>
     <p class=vazio>Adicione ou remova quem atende. O bot usa esta lista no WhatsApp.
@@ -1050,12 +1260,14 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None):
        placeholder="Ex.: degradê e navalhado"></div>
       <button type=submit>Adicionar</button>
     </form>
-    </div>"""
+    </div>
+    {bloco_acesso}"""
     return pagina("Profissionais", corpo)
 
 
-@app.post("/profissionais", dependencies=[Depends(autenticar)])
-async def salvar_profissionais_painel(request: Request):
+@app.post("/profissionais")
+async def salvar_profissionais_painel(request: Request, user: dict[str, Any] = Depends(autenticar)):
+    _exigir_dono(user)
     form = await request.form()
     nomes = form.getlist("nome")
     especialidades = form.getlist("especialidade")
@@ -1078,8 +1290,10 @@ async def salvar_profissionais_painel(request: Request):
     return RedirectResponse("/profissionais?ok=1", status_code=303)
 
 
-@app.post("/profissionais/adicionar", dependencies=[Depends(autenticar)])
-def adicionar_profissional(nome: str = Form(...), especialidade: str = Form("")):
+@app.post("/profissionais/adicionar")
+def adicionar_profissional(nome: str = Form(...), especialidade: str = Form(""),
+                           user: dict[str, Any] = Depends(autenticar)):
+    _exigir_dono(user)
     try:
         db.adicionar_barbeiro(nome, especialidade)
     except ValueError as exc:
@@ -1087,8 +1301,9 @@ def adicionar_profissional(nome: str = Form(...), especialidade: str = Form(""))
     return RedirectResponse("/profissionais?ok=add", status_code=303)
 
 
-@app.post("/profissionais/remover", dependencies=[Depends(autenticar)])
-def remover_profissional(nome: str = Form(...)):
+@app.post("/profissionais/remover")
+def remover_profissional(nome: str = Form(...), user: dict[str, Any] = Depends(autenticar)):
+    _exigir_dono(user)
     try:
         if not db.remover_barbeiro(nome):
             return RedirectResponse(
@@ -1100,7 +1315,42 @@ def remover_profissional(nome: str = Form(...)):
     return RedirectResponse("/profissionais?ok=rm", status_code=303)
 
 
-@app.get("/servicos", dependencies=[Depends(autenticar)])
+@app.post("/profissionais/acesso")
+def criar_acesso_barbeiro(
+    barbeiro_nome: str = Form(...),
+    username: str = Form(...),
+    senha: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _exigir_dono(user)
+    try:
+        contas.criar_barbeiro(username, senha, int(user["salao_id"]), barbeiro_nome)
+    except ValueError as exc:
+        return RedirectResponse("/profissionais?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/profissionais?ok=acesso", status_code=303)
+
+
+@app.post("/profissionais/acesso/senha")
+def senha_acesso_barbeiro(
+    username: str = Form(...),
+    senha: str = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _exigir_dono(user)
+    alvo = contas.obter_usuario(username)
+    if not alvo or alvo.get("papel") != "barbeiro" or int(alvo.get("salao_id") or 0) != int(user["salao_id"]):
+        return RedirectResponse(
+            "/profissionais?erro=" + quote("Acesso de barbeiro não encontrado."),
+            status_code=303,
+        )
+    try:
+        contas.alterar_senha(username, senha)
+    except ValueError as exc:
+        return RedirectResponse("/profissionais?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/profissionais?ok=senha", status_code=303)
+
+
+@app.get("/servicos", dependencies=[Depends(autenticar_dono)])
 def ver_servicos(ok: str | None = None, erro: str | None = None):
     """Tabela de valores (serviços/preços) com adicionar e remover."""
     tabela = list(db.listar_servicos().items())
@@ -1167,7 +1417,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
     return pagina("Tabela de valores", corpo)
 
 
-@app.post("/servicos", dependencies=[Depends(autenticar)])
+@app.post("/servicos", dependencies=[Depends(autenticar_dono)])
 async def salvar_servicos_painel(request: Request):
     form = await request.form()
     nomes = form.getlist("nome")
@@ -1199,7 +1449,7 @@ async def salvar_servicos_painel(request: Request):
     return RedirectResponse("/servicos?ok=1", status_code=303)
 
 
-@app.post("/servicos/adicionar", dependencies=[Depends(autenticar)])
+@app.post("/servicos/adicionar", dependencies=[Depends(autenticar_dono)])
 def adicionar_servico_painel(
     nome: str = Form(...),
     preco: float = Form(...),
@@ -1212,7 +1462,7 @@ def adicionar_servico_painel(
     return RedirectResponse("/servicos?ok=add", status_code=303)
 
 
-@app.post("/servicos/remover", dependencies=[Depends(autenticar)])
+@app.post("/servicos/remover", dependencies=[Depends(autenticar_dono)])
 def remover_servico_painel(nome: str = Form(...)):
     try:
         if not db.remover_servico(nome):
@@ -1226,7 +1476,7 @@ def remover_servico_painel(nome: str = Form(...)):
 
 
 # ---------- estoque (itens físicos) ----------
-@app.get("/estoque", dependencies=[Depends(autenticar)])
+@app.get("/estoque", dependencies=[Depends(autenticar_dono)])
 def ver_estoque(ok: str | None = None, erro: str | None = None):
     itens = db.listar_estoque()
     baixos = {i["id"] for i in db.estoque_baixo()}
@@ -1312,7 +1562,7 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
     return pagina("Estoque", corpo)
 
 
-@app.post("/estoque/adicionar", dependencies=[Depends(autenticar)])
+@app.post("/estoque/adicionar", dependencies=[Depends(autenticar_dono)])
 def adicionar_estoque_painel(
     nome: str = Form(...),
     quantidade: float = Form(0),
@@ -1327,7 +1577,7 @@ def adicionar_estoque_painel(
     return RedirectResponse("/estoque?ok=add", status_code=303)
 
 
-@app.post("/estoque/salvar", dependencies=[Depends(autenticar)])
+@app.post("/estoque/salvar", dependencies=[Depends(autenticar_dono)])
 def salvar_estoque_painel(
     id: int = Form(...),
     nome: str = Form(...),
@@ -1350,7 +1600,7 @@ def salvar_estoque_painel(
     return RedirectResponse("/estoque?ok=1", status_code=303)
 
 
-@app.post("/estoque/apagar", dependencies=[Depends(autenticar)])
+@app.post("/estoque/apagar", dependencies=[Depends(autenticar_dono)])
 def apagar_estoque_painel(id: int = Form(...)):
     if not db.apagar_estoque(id):
         return RedirectResponse(
@@ -1360,7 +1610,7 @@ def apagar_estoque_painel(id: int = Form(...)):
     return RedirectResponse("/estoque?ok=rm", status_code=303)
 
 
-@app.get("/avaliacoes", dependencies=[Depends(autenticar)])
+@app.get("/avaliacoes", dependencies=[Depends(autenticar_dono)])
 def ver_avaliacoes():
     r = agenda.resumo_avaliacoes()
     barbeiros = "".join(f"<tr><td>{e(b['barbeiro'])}</td><td>{b['media']} ⭐</td><td>{b['total']}</td></tr>"
@@ -1379,7 +1629,7 @@ def _instance_whatsapp_atual() -> str:
     return contas.instance_evolution(int(tenancy.salao_id()))
 
 
-@app.get("/whatsapp", dependencies=[Depends(autenticar)])
+@app.get("/whatsapp", dependencies=[Depends(autenticar_dono)])
 def ver_whatsapp(ok: str | None = None):
     """Status + QR do WhatsApp deste salão (instância Evolution própria)."""
     instance = _instance_whatsapp_atual()
@@ -1454,7 +1704,7 @@ def ver_whatsapp(ok: str | None = None):
     return pagina("WhatsApp", corpo, refresh=5)
 
 
-@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar)])
+@app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar_dono)])
 def whatsapp_qr_png():
     png = evo.qr_png_bytes(_instance_whatsapp_atual())
     if not png:
@@ -1465,14 +1715,14 @@ def whatsapp_qr_png():
     )
 
 
-@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar)])
+@app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar_dono)])
 def whatsapp_reiniciar():
     with contextlib.suppress(Exception):
         evo.reiniciar_qr(_instance_whatsapp_atual())
     return RedirectResponse("/whatsapp", status_code=303)
 
 
-@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar)])
+@app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar_dono)])
 def whatsapp_desconectar():
     """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo."""
     instance = _instance_whatsapp_atual()
@@ -1484,7 +1734,7 @@ def whatsapp_desconectar():
 
 
 # ---------- despesas ----------
-@app.get("/despesas", dependencies=[Depends(autenticar)])
+@app.get("/despesas", dependencies=[Depends(autenticar_dono)])
 def ver_despesas():
     mes = agenda.agora().strftime("%Y-%m")
     total_mes = db.total_despesas_mes(mes)
@@ -1531,7 +1781,7 @@ def ver_despesas():
     <div class="card"><h2>Lançamentos</h2>{tabela}</div>""")
 
 
-@app.post("/despesas/adicionar", dependencies=[Depends(autenticar)])
+@app.post("/despesas/adicionar", dependencies=[Depends(autenticar_dono)])
 def adicionar_despesa(
     data: str = Form(...),
     descricao: str = Form(...),
@@ -1550,7 +1800,7 @@ def adicionar_despesa(
     return RedirectResponse("/despesas", status_code=303)
 
 
-@app.post("/despesas/apagar", dependencies=[Depends(autenticar)])
+@app.post("/despesas/apagar", dependencies=[Depends(autenticar_dono)])
 def apagar_despesa(id: int = Form(...)):
     db.apagar_despesa(id)
     return RedirectResponse("/despesas", status_code=303)
@@ -1644,7 +1894,7 @@ def _ler_state_google(state: str | None) -> int | None:
         return None
 
 
-@app.get("/integracoes", dependencies=[Depends(autenticar)])
+@app.get("/integracoes", dependencies=[Depends(autenticar_dono)])
 def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str | None = None):
     st = gcal.status_conexao()
     msg = ""
@@ -1720,7 +1970,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     </div>""")
 
 
-@app.get("/integracoes/google/conectar", dependencies=[Depends(autenticar)])
+@app.get("/integracoes/google/conectar", dependencies=[Depends(autenticar_dono)])
 def google_conectar():
     if not gcal.configurado():
         return RedirectResponse(
@@ -1769,13 +2019,13 @@ def google_callback(request: Request, code: str | None = None, state: str | None
     return RedirectResponse("/integracoes?ok=conectado", status_code=303)
 
 
-@app.post("/integracoes/google/desconectar", dependencies=[Depends(autenticar)])
+@app.post("/integracoes/google/desconectar", dependencies=[Depends(autenticar_dono)])
 def google_desconectar():
     gcal.desconectar()
     return RedirectResponse("/integracoes?ok=desconectado", status_code=303)
 
 
-@app.post("/integracoes/google/sincronizar", dependencies=[Depends(autenticar)])
+@app.post("/integracoes/google/sincronizar", dependencies=[Depends(autenticar_dono)])
 def google_sincronizar():
     if not gcal.status_conexao()["conectado"]:
         return RedirectResponse(

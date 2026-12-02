@@ -1139,3 +1139,77 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     falso = token.replace("|dono|1|", "|dono|2|")
     intruso = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: falso})
     assert "/login" in intruso.get("/", follow_redirects=False).headers["location"]
+
+
+def test_barbeiro_marca_no_painel(monkeypatch):
+    """Dono cria acesso; barbeiro entra e marca no próprio nome (mesmo se mandar outro)."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    assert "Marcar horário" in dono.get("/").text
+    assert "Acesso ao painel (barbeiro)" in dono.get("/profissionais").text
+
+    r = dono.post(
+        "/profissionais/acesso",
+        data={"barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=acesso" in r.headers["location"]
+    assert contas.autenticar("rafael", "rafa12")["papel"] == "barbeiro"
+    assert contas.acesso_barbeiro(1, "Rafael")["username"] == "rafael"
+
+    barb = TestClient(painel.app)
+    r = barb.post(
+        "/login",
+        data={"username": "rafael", "senha": "rafa12", "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    home = barb.get(f"/?data={SABADO}")
+    assert home.status_code == 200
+    assert "Marcar horário" in home.text
+    assert "Rafael" in home.text
+    assert 'aria-label="Menu do barbeiro"' in home.text
+    assert 'href="/estoque"' not in home.text
+    assert barb.get("/estoque", follow_redirects=False).status_code == 403
+    assert barb.get("/profissionais", follow_redirects=False).status_code == 403
+
+    # tenta marcar como Diego, mas o servidor força Rafael
+    r = barb.post(
+        "/agendar",
+        data={
+            "data": SABADO,
+            "hora": "14:00",
+            "servico": "Corte",
+            "barbeiro": "Diego",
+            "nome_cliente": "Cliente do Rafael",
+            "telefone": "5575999888777",
+            "voltar_data": SABADO,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "ok=marcado" in r.headers["location"]
+    itens = agenda.agenda_do_dia(agenda.ler_data(SABADO))
+    marcado = [i for i in itens if i["nome_cliente"] == "Cliente do Rafael"]
+    assert len(marcado) == 1 and marcado[0]["barbeiro"] == "Rafael"
+
+    # folga só no próprio nome
+    folgas = barb.get("/bloqueios")
+    assert folgas.status_code == 200 and "Minha folga" in folgas.text
+    r = barb.post(
+        "/bloquear",
+        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
+            (QUARTA,),
+        ).fetchone()
+    assert row and row["barbeiro"] == "Rafael"

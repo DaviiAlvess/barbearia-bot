@@ -74,8 +74,8 @@ def autenticar(username: str, senha: str) -> dict[str, Any] | None:
     username = (username or "").strip()
     with db.conexao() as con:
         row = con.execute(
-            """SELECT id, username, senha_hash, papel, salao_id, ativo FROM usuarios
-               WHERE username = ?""",
+            """SELECT id, username, senha_hash, papel, salao_id, barbeiro_nome, ativo
+               FROM usuarios WHERE username = ?""",
             (username,),
         ).fetchone()
     if not row or not row["ativo"]:
@@ -87,6 +87,7 @@ def autenticar(username: str, senha: str) -> dict[str, Any] | None:
         "username": row["username"],
         "papel": row["papel"],
         "salao_id": row["salao_id"],
+        "barbeiro_nome": row["barbeiro_nome"],
     }
 
 
@@ -308,22 +309,72 @@ def listar_donos_do_salao(salao_id: int) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def listar_usuarios() -> list[dict[str, Any]]:
+def criar_barbeiro(username: str, senha: str, salao_id: int, barbeiro_nome: str) -> None:
+    """Conta de barbeiro: entra no painel e marca horários do próprio nome."""
+    username = _validar_username(username)
+    _validar_senha(senha)
+    nome = (barbeiro_nome or "").strip()
+    if not nome:
+        raise ValueError("Informe o nome do profissional.")
+    salao = obter_salao(salao_id)
+    if not salao or not salao["ativo"]:
+        raise ValueError("Salão não encontrado ou desativado.")
+    token = tenancy.definir_salao(int(salao_id))
+    try:
+        if nome not in db.listar_barbeiros():
+            raise ValueError("Esse profissional não está na equipe. Cadastre em Barbeiros.")
+    finally:
+        tenancy.limpar_salao(token)
     with db.conexao() as con:
-        rows = con.execute(
-            """SELECT u.id, u.username, u.papel, u.salao_id, u.ativo, s.nome AS salao_nome
-               FROM usuarios u
-               LEFT JOIN saloes s ON s.id = u.salao_id
-               ORDER BY u.papel, u.username""",
-        ).fetchall()
+        if con.execute("SELECT 1 FROM usuarios WHERE username = ?", (username,)).fetchone():
+            raise ValueError("Esse usuário já existe.")
+        # um login por profissional no salão
+        row = con.execute(
+            """SELECT username FROM usuarios
+               WHERE salao_id = ? AND papel = 'barbeiro' AND barbeiro_nome = ? AND ativo = 1""",
+            (int(salao_id), nome),
+        ).fetchone()
+        if row:
+            raise ValueError(f"Já existe acesso para {nome}: usuário {row['username']}.")
+        con.execute(
+            """INSERT INTO usuarios
+               (username, senha_hash, papel, salao_id, barbeiro_nome, ativo)
+               VALUES (?, ?, 'barbeiro', ?, ?, 1)""",
+            (username, hash_senha(senha), int(salao_id), nome),
+        )
+
+
+def listar_usuarios(salao_id: int | None = None) -> list[dict[str, Any]]:
+    sql = """SELECT u.id, u.username, u.papel, u.salao_id, u.barbeiro_nome, u.ativo,
+                    s.nome AS salao_nome
+             FROM usuarios u
+             LEFT JOIN saloes s ON s.id = u.salao_id"""
+    args: tuple = ()
+    if salao_id is not None:
+        sql += " WHERE u.salao_id = ?"
+        args = (int(salao_id),)
+    sql += " ORDER BY u.papel, u.username"
+    with db.conexao() as con:
+        rows = con.execute(sql, args).fetchall()
     return [dict(r) for r in rows]
 
 
 def obter_usuario(username: str) -> dict[str, Any] | None:
     with db.conexao() as con:
         row = con.execute(
-            "SELECT id, username, papel, salao_id, ativo FROM usuarios WHERE username = ?",
+            """SELECT id, username, papel, salao_id, barbeiro_nome, ativo
+               FROM usuarios WHERE username = ?""",
             ((username or "").strip(),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def acesso_barbeiro(salao_id: int, barbeiro_nome: str) -> dict[str, Any] | None:
+    with db.conexao() as con:
+        row = con.execute(
+            """SELECT id, username, papel, salao_id, barbeiro_nome, ativo FROM usuarios
+               WHERE salao_id = ? AND papel = 'barbeiro' AND barbeiro_nome = ? AND ativo = 1""",
+            (int(salao_id), (barbeiro_nome or "").strip()),
         ).fetchone()
     return dict(row) if row else None
 
