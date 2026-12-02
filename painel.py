@@ -713,6 +713,79 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
     return None
 
 
+def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
+    """Páginas públicas (privacidade/termos) — exigidas pelo Google OAuth em produção."""
+    return pagina(titulo, f"""
+    <section class="page-head">
+      <span class="eyebrow">{e(config.NOME_APP)}</span>
+      <h1>{e(titulo)}</h1>
+    </section>
+    <div class="card" style="max-width:720px;line-height:1.55">{corpo}
+      <p style="margin-top:18px"><a class="text-link" href="/login">Entrar no painel</a>
+      · <a class="text-link" href="/privacidade">Privacidade</a>
+      · <a class="text-link" href="/termos">Termos</a></p>
+    </div>""", logado=False)
+
+
+@app.get("/privacidade")
+def privacidade():
+    nome = e(config.NOME_APP)
+    return _pagina_legal("Política de Privacidade", f"""
+    <p>Esta política descreve como o <b>{nome}</b> trata dados quando você usa o painel,
+    o atendimento no WhatsApp e a conexão opcional com o Google Agenda.</p>
+    <h3>Quem controla</h3>
+    <p>Cada salão (dono) é responsável pelos dados dos próprios clientes. O sistema
+    armazena a agenda e o histórico de conversa do salão para prestar o serviço.</p>
+    <h3>Dados que tratamos</h3>
+    <ul>
+      <li>Nome e telefone do cliente (WhatsApp / agenda)</li>
+      <li>Horários, serviços e profissional escolhido</li>
+      <li>Mensagens trocadas no atendimento automático</li>
+      <li>Se o dono conectar o Google: e-mail da conta Google e eventos espelhados
+      na agenda primary (só o que o salão cria/altera/cancela no app)</li>
+    </ul>
+    <h3>Google Agenda</h3>
+    <p>A conexão é opcional e usa OAuth com escopos mínimos (eventos da agenda e
+    e-mail). Tokens ficam no salão. Você pode desconectar a qualquer momento no
+    painel (Integrações). Não vendemos dados ao Google além do necessário para
+    o espelhamento que você autorizou.</p>
+    <h3>Base e direitos (LGPD)</h3>
+    <p>Tratamos dados para execução do serviço de agendamento. O titular pode pedir
+    acesso, correção ou exclusão ao salão. No chat, o cliente pode pedir para não
+    receber mais mensagens ou apagar dados, conforme as funções do bot.</p>
+    <h3>Contato</h3>
+    <p>Dúvidas de privacidade: fale com o dono do salão pelo WhatsApp cadastrado
+    no painel, ou com o suporte do {nome}.</p>
+    <p class="vazio">Atualizado em dezembro de 2026.</p>
+    """)
+
+
+@app.get("/termos")
+def termos():
+    nome = e(config.NOME_APP)
+    return _pagina_legal("Termos de Serviço", f"""
+    <p>Ao usar o <b>{nome}</b> (painel, WhatsApp e integrações), você concorda com estes termos.</p>
+    <h3>O serviço</h3>
+    <p>Oferecemos agenda do salão, atendimento assistido por IA no WhatsApp e
+    espelhamento opcional no Google Agenda. A agenda do app é a fonte da verdade;
+    o Google só copia o que você autorizar.</p>
+    <h3>Conta do salão</h3>
+    <p>O dono é responsável por senhas, profissionais, dados de clientes e pelo
+    uso adequado do WhatsApp e do Google. Não use o serviço para spam ou conteúdo ilegal.</p>
+    <h3>Google</h3>
+    <p>A conexão com o Google segue as regras do Google e os escopos que você
+    aprovar na tela de consentimento. Podemos limitar ou desativar a integração
+    se a API ou a cota mudar.</p>
+    <h3>Disponibilidade</h3>
+    <p>Nos esforçamos para manter o serviço no ar, sem garantia de
+    disponibilidade contínua. Backups e operação ficam sob responsabilidade de
+    quem hospeda a instância.</p>
+    <h3>Alterações</h3>
+    <p>Podemos atualizar estes termos; a versão vigente fica nesta página.</p>
+    <p class="vazio">Atualizado em dezembro de 2026.</p>
+    """)
+
+
 @app.get("/login")
 def login_form(next: str = "/", username: str = ""):
     return pagina(
@@ -2319,6 +2392,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env para o feed ICS.</p>'
         )
         dica_ics = "Sem token o feed público não fica disponível."
+    base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
     return pagina("Agenda Google", f"""
     <section class="page-head">
       <span class="eyebrow">INTEGRAÇÕES</span>
@@ -2326,6 +2400,16 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
       <p>O app guarda os horários. O Google (opcional) espelha na sua conta — de graça na cota.</p>
     </section>
     {msg}
+    <div class="card">
+      <h2>Links para o Google Cloud (produção)</h2>
+      <p class="vazio">Na tela “Domínio do app”, cole:</p>
+      <ul>
+        <li>Página inicial: <code class="code">{e(base_pub)}</code></li>
+        <li>Privacidade: <code class="code">{e(base_pub)}/privacidade</code></li>
+        <li>Termos: <code class="code">{e(base_pub)}/termos</code></li>
+      </ul>
+      <p class="vazio">Domínio autorizado: <b>condoorganize.com</b>. Depois: Publicar app → Em produção.</p>
+    </div>
     <div class="card">
       <h2>Agenda neste app</h2>
       <p class="vazio">Marque, remarque e cancele em <a class="text-link" href="/">Agenda</a>.
