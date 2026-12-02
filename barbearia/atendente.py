@@ -23,8 +23,13 @@ MAX_CARACTERES = 1500           # textos maiores são cortados (evita abuso e ga
 LIMITE_MENSAGENS = 12           # máximo de mensagens por cliente...
 JANELA_SEGUNDOS = 60            # ...dentro desta janela
 HORARIO_SILENCIO = (21, 8)      # não manda lembrete/avaliação entre 21h e 8h
-FOLLOWUP_MIN_HORAS = 2          # silêncio mínimo antes de retomar conversa esquecida
+# Cliente falou e o bot não devolveu texto: retoma em ~1,5 min
+FOLLOWUP_SEM_RESPOSTA_SEG = 90
+# Papo aberto (bot perguntou e o cliente sumiu): retoma em ~12 min
+FOLLOWUP_ABERTO_SEG = 12 * 60
 FOLLOWUP_MAX_HORAS = 18         # depois disso, deixa quieto (próximo "oi" reabre)
+# Compatível com testes/docs antigos
+FOLLOWUP_MIN_HORAS = FOLLOWUP_ABERTO_SEG / 3600
 
 Enviar = Callable[[str, str], None]
 
@@ -142,6 +147,28 @@ def _parece_atendimento_aberto(hist: list[dict]) -> bool:
                 if fr.get("name") == "agendar" and (fr.get("response") or {}).get("ok"):
                     return False
         return True
+    return False
+
+
+def _cliente_aguardando_resposta(hist: list[dict]) -> bool:
+    """True se a última fala útil é do cliente (ou o bot travou no meio de uma ferramenta)."""
+    for h in reversed(hist or []):
+        parts = h.get("parts") or []
+        if not parts:
+            continue
+        so_ferramenta = all(
+            ("functionResponse" in p or "functionCall" in p) and "text" not in p
+            for p in parts
+        )
+        if so_ferramenta:
+            # functionCall do model sem texto = turno incompleto
+            if h.get("role") == "model" and any("functionCall" in p for p in parts):
+                return True
+            continue
+        if h.get("role") == "user" and any((p.get("text") or "").strip() for p in parts):
+            return True
+        if h.get("role") == "model" and any((p.get("text") or "").strip() for p in parts):
+            return False
     return False
 
 
@@ -272,6 +299,10 @@ class Atendente:
                 log.error("Falha na IA para %s: %s", telefone, e)
                 for aviso in avisos:  # devolve os avisos para não perder o contexto
                     db.guardar_aviso(telefone, aviso)
+                # Guarda a fala do cliente e libera follow-up urgente (não some no vazio)
+                so_cliente = _cortar_historico(hist[: inicio_turno + 1])
+                db.salvar_conversa(telefone, so_cliente, agora)
+                db.marcar_followup(telefone, 0)
                 err = str(e).lower()
                 if "429" in err or "quota" in err or "resource_exhausted" in err:
                     return [(
@@ -285,7 +316,12 @@ class Atendente:
             if not apagou:  # se o cliente pediu para apagar os dados, não guarda nem a conversa
                 db.salvar_conversa(telefone, _cortar_historico(hist), agora)
             limpa = humanizar.suavizar_tom(guardrails.sanitizar_resposta(resposta))
-            return humanizar.em_baloes(limpa) or ["Desculpa, não entendi bem. Pode me explicar de novo?"]
+            baloes = humanizar.em_baloes(limpa)
+            if not baloes:
+                # modelo devolveu vazio: não deixa o cliente no vácuo
+                db.marcar_followup(telefone, 0)
+                return [random.choice(humanizar.SEM_IA)]
+            return baloes
         finally:
             trava.release()
 
@@ -460,8 +496,9 @@ class Atendente:
     # ------------------------------------------------------------------
     def mensagens_programadas(self) -> list[tuple[str, str]]:
         """Lembretes, avaliações e retomada de conversas esquecidas: [(telefone, texto)]."""
+        # De noite: só recupera quem ficou sem resposta do bot (não deixa no vácuo).
         if em_horario_de_silencio():
-            return []
+            return self._followups_esquecidos(somente_urgente=True)
         saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
@@ -475,13 +512,14 @@ class Atendente:
         saida.extend(self._followups_esquecidos())
         return saida
 
-    def _followups_esquecidos(self) -> list[tuple[str, str]]:
-        """Retoma conversas que pararam no meio do atendimento (sem insistir demais)."""
+    def _followups_esquecidos(self, *, somente_urgente: bool = False) -> list[tuple[str, str]]:
+        """Retoma conversas paradas: sem resposta do bot (urgente) ou papo aberto (mais cedo)."""
         agora = time.time()
         saida = []
+        # Janela larga; o filtro fino usa FOLLOWUP_SEM_RESPOSTA / FOLLOWUP_ABERTO
         for row in db.conversas_esquecidas(
             agora,
-            min_silencio=FOLLOWUP_MIN_HORAS * 3600,
+            min_silencio=FOLLOWUP_SEM_RESPOSTA_SEG,
             max_idade=FOLLOWUP_MAX_HORAS * 3600,
         ):
             telefone = row["telefone"]
@@ -491,27 +529,45 @@ class Atendente:
                 hist = json.loads(row["historico"]) if isinstance(row["historico"], str) else row["historico"]
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-            if not _parece_atendimento_aberto(hist or []):
+            hist = hist or []
+            silencio = agora - float(row["atualizado_em"] or 0)
+            aguardando = _cliente_aguardando_resposta(hist)
+            aberto = _parece_atendimento_aberto(hist)
+            if somente_urgente and not aguardando:
+                continue
+            if not aguardando and not aberto:
                 continue
             # já tem horário marcado: não fica cobrando; o lembrete de agenda cobre
             if agenda.agendamentos_futuros(telefone):
                 db.marcar_followup(telefone, agora)
                 continue
+            # Cliente sem resposta do bot: retoma rápido. Papo aberto: ~12 min.
+            if aguardando and silencio < FOLLOWUP_SEM_RESPOSTA_SEG:
+                continue
+            if not aguardando and silencio < FOLLOWUP_ABERTO_SEG:
+                continue
             cliente = db.obter_cliente(telefone) or {}
             nome = (cliente.get("nome") or "").split(" ")[0]
             saud = f", {nome}" if nome else ""
-            texto = random.choice([
-                f"Oi{saud}! Vi que a gente ficou no meio do papo. Ainda quer marcar o horário?",
-                f"E aí{saud}, conseguiu decidir? Se quiser, eu fecho o horário pra você por aqui.",
-                f"Oi{saud}, passando de novo: ainda posso te ajudar a marcar? Se mudou de ideia, "
-                f"é só falar 👍",
-            ])
+            if aguardando:
+                texto = random.choice([
+                    f"Oi{saud}! Ainda tô aqui — me fala de novo o que você precisa que eu te ajudo agora.",
+                    f"E aí{saud}, me perde a demora. Quer marcar, ver preço ou horário? É só dizer.",
+                    f"Oi{saud}, voltei. Em que eu te ajudo: marcar horário, preço ou outra dúvida?",
+                ])
+            else:
+                texto = random.choice([
+                    f"Oi{saud}! Vi que a gente ficou no meio do papo. Ainda quer marcar o horário?",
+                    f"E aí{saud}, conseguiu decidir? Se quiser, eu fecho o horário pra você por aqui.",
+                    f"Oi{saud}, passando de novo: ainda posso te ajudar a marcar? Se mudou de ideia, "
+                    f"é só falar 👍",
+                ])
             db.marcar_followup(telefone, agora)
             saida.append((telefone, texto))
         return saida
 
     def enviar_programadas(self) -> int:
-        """Manda lembretes, avaliações e follow-ups. Chame de tempos em tempos (ex.: a cada 5 min)."""
+        """Manda lembretes, avaliações e follow-ups. Chame com frequência (ex.: a cada 1 min)."""
         mensagens = self.mensagens_programadas()
         for telefone, texto in mensagens:
             self.enviar(telefone, texto)

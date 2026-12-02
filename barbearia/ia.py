@@ -144,7 +144,7 @@ class Gemini:
                         r = requests.post(
                             URL.format(modelo=modelo),
                             headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
-                            json=corpo, timeout=60,
+                            json=corpo, timeout=35,
                         )
                         if r.status_code == 200:
                             if modelo != self.modelo:
@@ -169,14 +169,14 @@ class Gemini:
                                 candidatos.append(sugerido)
                             break  # próximo modelo
                         if r.status_code == 400:
-                            # argumento inválido: tenta sem thinking; depois próximo modelo
+                            # argumento inválido: troca rápido (thinking/modelo) — sem esperar
                             log.warning("Gemini 400 em %s (thinking=%s): %s",
                                         modelo, com_thinking, r.text[:200])
                             break
                         if r.status_code == 429:
-                            # cota: espera um pouco e, se persistir, troca de modelo
+                            # cota: espera curto e, se persistir, troca de modelo
                             log.warning("Gemini 429 (cota) em %s: tentativa %s", modelo, tentativa + 1)
-                            time.sleep(min(8, 2 ** tentativa) + random.random())
+                            time.sleep(min(3, 1.2 ** tentativa) + random.random() * 0.4)
                             continue
                         if r.status_code not in (500, 502, 503, 504):
                             raise ErroIA(ultimo_erro)
@@ -184,9 +184,9 @@ class Gemini:
                         raise
                     except requests.RequestException as e:
                         ultimo_erro = str(e)
-                        time.sleep(2 ** tentativa + random.random())
+                        time.sleep(min(2.5, 1.3 ** tentativa) + random.random() * 0.3)
                         continue
-                    time.sleep(2 ** tentativa + random.random())
+                    time.sleep(min(2.5, 1.3 ** tentativa) + random.random() * 0.3)
                 else:
                     continue
                 # saiu do for tentativa com break → próximo com_thinking ou modelo

@@ -353,7 +353,9 @@ def test_ia_fora_do_ar_responde_humano():
     r = bot.responder(TEL, "oi")[0]
     assert r in humanizar.SEM_IA
     assert "sistema" not in r.lower() and "internet" not in r.lower() and "trav" not in r.lower()
-    assert db.carregar_conversa(TEL)[0] == []
+    # guarda a fala do cliente para retomar depois (não some no vácuo)
+    hist, _, _ = db.carregar_conversa(TEL)
+    assert hist and hist[-1]["role"] == "user"
 
 
 def test_gemini_preserva_thought_signature():
@@ -493,7 +495,7 @@ def test_contexto_conversa_extrai_slots_e_intencao():
 def test_baloes():
     assert humanizar.em_baloes("**Oi!**\n\nTudo bem?") == ["Oi!", "Tudo bem?"]
     assert len(humanizar.em_baloes("a\n\nb\n\nc\n\nd")) == 3
-    assert 0.5 < humanizar.tempo_digitando("oi") < 7
+    assert 0.2 < humanizar.tempo_digitando("oi") < 5
     assert humanizar.suavizar_tom("Claro! Beleza, Marcos.") == "Beleza, Marcos."
     assert "Perfeito" not in humanizar.em_baloes("Perfeito! Fechou às 14h.")[0]
     baloes_pin = humanizar.em_baloes("Fechado, Marcos! Sábado às 14:00.\n📍 Rua Exemplo, 123")
@@ -612,9 +614,9 @@ def test_followup_conversa_esquecida(monkeypatch):
     ])
     bot = Atendente(ia)
     bot.responder(TEL, "tem horário sábado com o rafael?")
-    # simula silêncio de 3h
+    # simula silêncio além do follow-up de papo aberto (~12 min)
     hist, _, _ = db.carregar_conversa(TEL)
-    parado = _time.time() - 3 * 3600
+    parado = _time.time() - 20 * 60
     db.salvar_conversa(TEL, hist, parado)
 
     msgs = bot.mensagens_programadas()
@@ -624,11 +626,26 @@ def test_followup_conversa_esquecida(monkeypatch):
 
     # se já agendou, não manda follow-up de conversa (só lembretes de agenda, se houver)
     agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
-    db.salvar_conversa(TEL, hist, _time.time() - 3 * 3600)
+    db.salvar_conversa(TEL, hist, _time.time() - 20 * 60)
     db.marcar_followup(TEL, 0)  # libera de novo
     msgs2 = Atendente(FakeIA([])).mensagens_programadas()
     assert not any("ainda quer marcar" in m[1].lower() or "conseguiu decidir" in m[1].lower()
                    for m in msgs2)
+
+
+def test_followup_cliente_sem_resposta_do_bot():
+    """Se o cliente falou e o bot não devolveu texto, retoma em ~90s."""
+    import time as _time
+
+    from barbearia.atendente import _cliente_aguardando_resposta
+
+    hist = [{"role": "user", "parts": [{"text": "quero marcar corte"}]}]
+    assert _cliente_aguardando_resposta(hist) is True
+    db.salvar_conversa(TEL, hist, _time.time() - 120)
+    db.marcar_followup(TEL, 0)
+    msgs = Atendente(FakeIA([])).mensagens_programadas()
+    assert len(msgs) == 1 and msgs[0][0] == TEL
+    assert "tô aqui" in msgs[0][1].lower() or "demora" in msgs[0][1].lower() or "voltei" in msgs[0][1].lower()
 
 
 def test_persona_sempre_ve_agendamentos_pendentes():
