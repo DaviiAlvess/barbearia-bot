@@ -235,7 +235,7 @@ body.login-body .nav-bottom,body.login-body .owner-chip{display:none !important}
 .field input{margin:0}
 .field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pass-wrap{position:relative}
-.pass-wrap input{padding-right:72px}
+.pass-wrap input{padding-right:84px}
 .pass-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);
   background:transparent;color:var(--navy-mid);border:0;padding:8px 10px;font-size:12px;
   font-weight:700;min-height:auto;border-radius:8px}
@@ -691,7 +691,7 @@ def _corpo_cadastro(
       <label for=senha>Senha</label>
       <div class="pass-wrap">
         <input id=senha type=password name=senha required minlength=6
-          autocomplete=new-password placeholder="mín. 6 caracteres">
+          autocomplete=new-password placeholder="mín. 6">
         <button type=button class="pass-toggle" data-pass-toggle="senha"
           aria-pressed="false">Mostrar</button>
       </div>
@@ -700,7 +700,7 @@ def _corpo_cadastro(
       <label for=senha2>Confirmar senha</label>
       <div class="pass-wrap">
         <input id=senha2 type=password name=senha2 required minlength=6
-          autocomplete=new-password placeholder="repita a senha">
+          autocomplete=new-password placeholder="repita">
         <button type=button class="pass-toggle" data-pass-toggle="senha2"
           aria-pressed="false">Mostrar</button>
       </div>
