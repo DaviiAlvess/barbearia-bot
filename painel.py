@@ -364,6 +364,29 @@ tr.estoque-baixo td{background:#f8e8e8}
   border-radius:var(--radius);background:var(--white)}
 .gcal-mobile-hint p{margin:0 0 10px;font-size:14px;line-height:1.45;color:var(--ink)}
 .gcal-mobile-hint .vazio{margin:0}
+.gcal-semana{display:grid;gap:10px;margin:0 0 14px}
+.gcal-dia{border:1px solid var(--line);border-radius:12px;background:var(--white);
+  padding:12px 14px;min-width:0}
+.gcal-dia .dia-titulo{display:block;font-size:13px;font-weight:700;color:var(--navy);
+  margin-bottom:8px}
+.gcal-dia ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.gcal-dia li{display:grid;gap:2px;min-width:0}
+.gcal-dia .hora{font-size:12px;font-weight:650;color:var(--navy-mid)}
+.gcal-dia .titulo{font-size:14px;font-weight:650;color:var(--ink);word-break:break-word}
+.gcal-dia .vazio{margin:0;font-size:13px}
+.reg-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.reg-lista li{display:grid;gap:4px;padding:12px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;min-width:0}
+.reg-lista .topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:6px 10px}
+.reg-lista .quando{font-size:12px;font-weight:650;color:var(--navy-mid)}
+.reg-selo{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;
+  text-transform:uppercase;padding:4px 8px;border-radius:999px;border:1px solid var(--line)}
+.reg-selo.atendido{background:#e8f5ee;border-color:#b7dcc8;color:#1f6b3a}
+.reg-selo.falta{background:#f8e8e8;border-color:#e2b6b6;color:#8a2f2f}
+.reg-selo.cancelou{background:#f3f0ea;border-color:#ddd3c3;color:#6b5b3e}
+.reg-lista .titulo{font-size:15px;font-weight:650;color:var(--ink);word-break:break-word}
+.reg-lista .meta{font-size:13px;color:var(--muted);word-break:break-word}
 .gcal-lista{list-style:none;margin:0;padding:0}
 .gcal-lista li{padding:12px 0;border-bottom:1px solid var(--line)}
 .gcal-lista li:last-child{border-bottom:0}
@@ -847,6 +870,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             '<span class="nav-grupo">Dia a dia</span>',
             _link_nav("/", "Agenda", caminho),
             _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/registro", "Registro", caminho),
             _link_nav("/avaliacoes", "Avaliações", caminho),
             '<span class="nav-grupo">Casa</span>',
             _link_nav("/profissionais", "Barbeiros", caminho),
@@ -3963,6 +3987,126 @@ def _fmt_quando_google(inicio: str, fim: str, *, dia_inteiro: bool) -> str:
         return inicio[:16]
 
 
+def _bloco_semana_google(eventos: list[dict]) -> str:
+    """Agenda local (7 dias) a partir da API — funciona no celular sem iframe."""
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(config.FUSO_HORARIO)
+    hoje = datetime.now(tz).date()
+    por_dia: dict[str, list[dict]] = {
+        (hoje + timedelta(days=i)).isoformat(): [] for i in range(7)
+    }
+    for ev in eventos:
+        inicio = ev.get("inicio") or ""
+        try:
+            if ev.get("dia_inteiro") or "T" not in inicio:
+                chave = inicio[:10]
+            else:
+                ini = datetime.fromisoformat(inicio.replace("Z", "+00:00")).astimezone(tz)
+                chave = ini.date().isoformat()
+        except ValueError:
+            continue
+        if chave in por_dia:
+            por_dia[chave].append(ev)
+
+    dias_html = []
+    nomes = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+    for i in range(7):
+        d = hoje + timedelta(days=i)
+        chave = d.isoformat()
+        rotulo = f"{nomes[d.weekday()]} {d.strftime('%d/%m')}"
+        if i == 0:
+            rotulo = f"Hoje · {d.strftime('%d/%m')}"
+        itens = por_dia[chave]
+        if itens:
+            lis = []
+            for ev in itens:
+                quando = _fmt_quando_google(
+                    ev["inicio"], ev["fim"], dia_inteiro=bool(ev.get("dia_inteiro")),
+                )
+                # só hora se for o mesmo dia
+                hora = quando.split(" · ")[-1] if " · " in quando else quando
+                link = ""
+                if ev.get("html_link"):
+                    link = (
+                        f' <a class="text-link" href="{e(ev["html_link"])}" '
+                        f'target=_blank rel=noopener>abrir</a>'
+                    )
+                lis.append(
+                    f'<li><span class="hora">{e(hora)}</span>'
+                    f'<span class="titulo">{e(ev.get("titulo") or "Evento")}{link}</span></li>'
+                )
+            corpo = "<ul>" + "".join(lis) + "</ul>"
+        else:
+            corpo = '<p class="vazio">Livre</p>'
+        dias_html.append(
+            f'<div class="gcal-dia"><span class="dia-titulo">{e(rotulo)}</span>{corpo}</div>'
+        )
+    return '<div class="gcal-semana">' + "".join(dias_html) + "</div>"
+
+
+def _bloco_registro_salao(itens: list[dict]) -> str:
+    if not itens:
+        return (
+            '<p class="vazio">Ainda não há atendimentos, faltas ou cancelamentos '
+            "nos últimos 45 dias.</p>"
+        )
+    lis = []
+    for it in itens:
+        try:
+            ini = datetime.strptime(it["inicio"], "%Y-%m-%d %H:%M")
+            quando = ini.strftime("%d/%m/%Y · %H:%M")
+        except (TypeError, ValueError):
+            quando = str(it.get("inicio") or "—")
+        cliente = (it.get("nome_cliente") or it.get("telefone") or "Cliente").strip()
+        fone = f' · {e(it["telefone"])}' if it.get("telefone") else ""
+        preco = ""
+        if it.get("preco") is not None:
+            try:
+                preco = f' · R$ {float(it["preco"]):.2f}'.replace(".", ",")
+            except (TypeError, ValueError):
+                preco = ""
+        lis.append(
+            "<li>"
+            f'<div class="topo"><span class="quando">{e(quando)}</span>'
+            f'<span class="reg-selo {e(it["classe"])}">{e(it["rotulo"])}</span></div>'
+            f'<span class="titulo">{e(it.get("servico") or "Serviço")} — {e(cliente)}</span>'
+            f'<span class="meta">{e(it.get("barbeiro") or "—")}{fone}{preco}</span>'
+            "</li>"
+        )
+    return '<ul class="reg-lista">' + "".join(lis) + "</ul>"
+
+
+@app.get("/registro", dependencies=[Depends(autenticar_dono)])
+def ver_registro():
+    """Atendidos, faltas e cancelamentos — o histórico do salão."""
+    itens = agenda.historico_recente(45, limite=100)
+    atendidos = sum(1 for i in itens if i["classe"] == "atendido")
+    faltas = sum(1 for i in itens if i["classe"] == "falta")
+    cancelou = sum(1 for i in itens if i["classe"] == "cancelou")
+    return pagina("Registro", f"""
+    <section class="page-head">
+      <span class="eyebrow">HISTÓRICO</span>
+      <h1>Registro</h1>
+      <p>O que já passou: cortes feitos, faltas e cancelamentos (45 dias).</p>
+    </section>
+    <div class="status-strip">
+      <span class="status-pill on"><span class="dot"></span>Atendidos {atendidos}</span>
+      <span class="status-pill"><span class="dot"></span>Faltas {faltas}</span>
+      <span class="status-pill"><span class="dot"></span>Cancelou {cancelou}</span>
+    </div>
+    <div class="card">
+      <h2>Últimos registros</h2>
+      {_bloco_registro_salao(itens)}
+    </div>
+    <div class="card">
+      <h2>Agenda Google</h2>
+      <p class="vazio">A visão semanal do Google fica em
+      <a class="text-link" href="/integracoes">Agenda Google</a>.</p>
+    </div>
+    """)
+
+
 @app.get("/integracoes", dependencies=[Depends(autenticar_dono)])
 def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str | None = None):
     st = gcal.status_conexao()
@@ -4014,13 +4158,16 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     if st["configurado"] and st["conectado"]:
         embed = gcal.url_embed_calendario(st.get("email") or "")
         eventos = gcal.listar_eventos(14)
+        semana = _bloco_semana_google(eventos)
+        registro = _bloco_registro_salao(agenda.historico_recente(45, limite=40))
         if embed:
             abrir = e(gcal.url_abrir_google())
             bloco_frame = f"""
-            <div class="gcal-mobile-hint">
-              <p><b>No celular o Google não mostra a agenda embutida</b> (bloqueia cookies
-              de terceiros no Safari/Chrome). A sincronização do app continua normal.</p>
-              <p class="vazio">Use <b>Abrir no Google Agenda</b> ou a lista de eventos abaixo.</p>
+            <div class="card">
+              <h2>Agenda Google (7 dias)</h2>
+              <p class="vazio">Lida direto da sua conta — no celular o quadro do Google
+              (iframe) costuma falhar por cookies; esta visão local fica no lugar.</p>
+              {semana}
               <div class="gcal-acoes">
                 <a class="text-link" href="{abrir}" target=_blank rel=noopener
                   style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
@@ -4034,9 +4181,28 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             </div>
             <p class="vazio gcal-desktop-note">No computador, se o quadro pedir login do Google,
             entre no mesmo Gmail nesta aba ou use Abrir no Google Agenda.</p>
+            <details class="setup-google gcal-mobile-hint" open>
+              <summary>Tentar quadro embutido do Google</summary>
+              <p class="vazio">No Safari/Chrome mobile o Google bloqueia cookies de terceiros.
+              Se aparecer erro de conta, ignore e use a agenda de 7 dias acima.</p>
+              <div class="gcal-frame-wrap"
+                style="display:block !important;min-height:320px;margin-top:10px">
+                <iframe class="gcal-frame" title="Google Agenda (tentativa)"
+                  src="{e(embed)}" loading="lazy"
+                  referrerpolicy="no-referrer-when-downgrade"
+                  style="height:min(55vh,420px)"></iframe>
+              </div>
+            </details>
             """
         else:
-            bloco_frame = '<p class="aviso">Sem e-mail da conta para montar o calendário embutido.</p>'
+            bloco_frame = f"""
+            <div class="card">
+              <h2>Agenda Google (7 dias)</h2>
+              <p class="aviso">Sem e-mail da conta para o quadro embutido — mostrando a
+              leitura pela API.</p>
+              {semana}
+            </div>
+            """
 
         if eventos:
             itens = []
@@ -4095,6 +4261,12 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         <div class="card">
           <h2>Próximos eventos</h2>
           {bloco_lista}
+        </div>
+        <div class="card">
+          <h2>Registro do salão</h2>
+          <p class="vazio">Atendidos, faltas e cancelamentos (45 dias). Lista completa em
+          <a class="text-link" href="/registro">Registro</a>.</p>
+          {registro}
         </div>
         <div class="card">
           <h2>Agenda neste app</h2>

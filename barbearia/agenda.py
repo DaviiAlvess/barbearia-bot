@@ -1328,6 +1328,48 @@ def obter_agendamento(agendamento_id: int) -> dict | None:
         return dict(row) if row else None
 
 
+def historico_recente(dias: int = 45, *, limite: int = 80) -> list[dict]:
+    """Registro do salão: atendidos (já passaram), faltas e cancelados.
+
+    Corte feito continua com status ``confirmado`` depois do horário — não há
+    status ``concluido``. Aqui rotulamos o passado confirmado como atendido.
+    """
+    dias_n = max(1, min(int(dias), 180))
+    lim = max(1, min(int(limite), 200))
+    agora_s = agora().strftime(FMT)
+    desde = (agora() - timedelta(days=dias_n)).strftime(FMT)
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT id, telefone, nome_cliente, barbeiro, servico, preco,
+                      inicio, fim, status, pedido_avaliacao, nota
+               FROM agendamentos
+               WHERE salao_id = ?
+                 AND inicio >= ?
+                 AND (
+                   status IN ('cancelado', 'falta')
+                   OR (status = 'confirmado' AND fim < ?)
+                 )
+               ORDER BY inicio DESC
+               LIMIT ?""",
+            (_sid(), desde, agora_s, lim),
+        ).fetchall()
+    saida: list[dict] = []
+    for r in rows:
+        item = dict(r)
+        st = item.get("status") or ""
+        if st == "falta":
+            item["rotulo"] = "Faltou"
+            item["classe"] = "falta"
+        elif st == "cancelado":
+            item["rotulo"] = "Cancelou"
+            item["classe"] = "cancelou"
+        else:
+            item["rotulo"] = "Atendido"
+            item["classe"] = "atendido"
+        saida.append(item)
+    return saida
+
+
 def clientes_sumidos(dias: int = 20) -> list[dict]:
     """Clientes cujo último atendimento confirmado foi há mais de N dias."""
     limite = (agora() - timedelta(days=max(1, int(dias)))).strftime(FMT)

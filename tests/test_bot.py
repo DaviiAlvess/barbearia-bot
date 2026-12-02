@@ -223,6 +223,24 @@ def test_cancelar_so_o_proprio():
     assert ferramentas.executar("cancelar_agendamento", {"id": ag["id"]}, TEL)["ok"]
 
 
+def test_historico_recente_atendido_falta_cancelou(monkeypatch):
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 8, 0))
+    feito = agenda.agendar(TEL, "Ana", "2026-11-19", "09:00", "Corte", "Rafael")
+    falta = agenda.agendar("5575999990000", "Beto", "2026-11-19", "10:00", "Corte", "Rafael")
+    cancel = agenda.agendar("5575888880000", "Cia", SABADO, "11:00", "Corte", "Diego")
+    futuro = agenda.agendar("5575777770000", "Futuro", SABADO, "14:00", "Corte", "Diego")
+    agenda.marcar_falta(falta["id"])
+    agenda.cancelar("5575888880000", cancel["id"])
+    # depois das 10:30 do dia 19: o das 09:00 já é atendido; sábado ainda futuro
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 12, 0))
+    hist = agenda.historico_recente(45)
+    rotulos = {i["id"]: i["rotulo"] for i in hist}
+    assert rotulos[feito["id"]] == "Atendido"
+    assert rotulos[falta["id"]] == "Faltou"
+    assert rotulos[cancel["id"]] == "Cancelou"
+    assert futuro["id"] not in rotulos
+
+
 def test_fidelidade(monkeypatch):
     for i in range(3):
         agenda.agendar(TEL, "Ana", SABADO, f"0{8 + i}:00", "Corte", "Rafael")
