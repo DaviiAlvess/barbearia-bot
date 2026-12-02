@@ -404,18 +404,59 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             livres_por[b] = livres
 
     total_livres = sum(len(v) for v in livres_por.values())
+    total_ocupados = sum(len(v) for v in ocupados_por.values())
+    # Faixa aberta do dia (primeiro–último livre), útil quando o dia está todo vago
+    primeiro = ultimo = None
+    for livres in livres_por.values():
+        if not livres:
+            continue
+        if primeiro is None or livres[0] < primeiro:
+            primeiro = livres[0]
+        if ultimo is None or livres[-1] > ultimo:
+            ultimo = livres[-1]
+    dia_todo_vago = total_livres > 0 and total_ocupados == 0
     if total_livres == 0:
         mensagem = (
             f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
             f"para {servico}. Diga isso ao cliente — não invente horário. "
             "Ofereça outro dia ou entrar_lista_espera."
         )
+        como_falar = (
+            "Dia lotado: avise sem enrolação e pergunte se quer outro dia "
+            "ou entrar na lista de espera."
+        )
+    elif dia_todo_vago:
+        faixa = f" de {primeiro} às {ultimo}" if primeiro and ultimo else ""
+        mensagem = (
+            f"Dia todo livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
+            f"para {servico}{faixa} ({total_livres} slots). "
+            "NÃO despeje a lista inteira. Informe que o dia está livre "
+            "(pode citar a faixa) e PERGUNTE qual horário o cliente quer. "
+            "Só fale horários que estejam em livres_por_barbeiro."
+        )
+        como_falar = (
+            "Dia todo vago: diga que tem horário o dia todo (faixa) e pergunte "
+            "qual horário ele prefere — uma pergunta, sem listar tudo."
+        )
+    elif total_livres == 1:
+        unico = next((h for livres in livres_por.values() for h in livres), None)
+        mensagem = (
+            f"Só 1 horário livre: {unico}. Informe esse horário e pergunte se serve "
+            "(ou se prefere outro dia). Nunca invente outra vaga."
+        )
+        como_falar = (
+            "Só um vago: diga o horário e pergunte se quer esse."
+        )
     else:
         mensagem = (
-            f"{total_livres} horário(s) livre(s) reais. "
-            "Fale SOMENTE os de livres_por_barbeiro. Se o cliente pedir um horário que não "
-            "está na lista, diga que está marcado/indisponível (veja ocupados_por_barbeiro "
-            "e bloqueios_por_barbeiro) — nunca invente vaga."
+            f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
+            "Ofereça 2 ou 3 opções naturais de livres_por_barbeiro e PERGUNTE qual o cliente "
+            "prefere. Se pedir a lista completa, aí sim liste todos (manhã/tarde). "
+            "Horário fora da lista = marcado/indisponível — nunca invente vaga."
+        )
+        como_falar = (
+            "Tem alguns vagos: cite 2–3 e pergunte qual ele quer; "
+            "lista completa só se pedir."
         )
     return {
         "data": d.isoformat(),
@@ -428,11 +469,16 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         "ocupados_por_barbeiro": ocupados_por,
         "bloqueios_por_barbeiro": bloqueios_por,
         "total_livres": total_livres,
+        "total_ocupados": total_ocupados,
+        "dia_todo_vago": dia_todo_vago,
+        "faixa_livre": {"inicio": primeiro, "fim": ultimo} if primeiro else None,
         "mensagem": mensagem,
+        "como_falar": como_falar,
         "regra": (
             f"ÚNICA fonte de verdade: livres_por_barbeiro. "
             f"Só entram horários em que '{servico}' ({mins} min) cabe inteiro, "
             "sem bater em atendimento marcado, almoço ou ausência bloqueada. "
+            "Sempre informe a situação e pergunte o horário que o cliente quer. "
             "Se total_livres=0, diga que não tem vaga. NUNCA invente horário."
         ),
     }

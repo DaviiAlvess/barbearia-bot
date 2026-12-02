@@ -64,6 +64,21 @@ def test_almoco_e_folga():
     assert livres["Rafael"][0] == "08:00" and livres["Rafael"][-1] == "16:30"
 
 
+def test_dia_todo_vago_pede_horario_do_cliente():
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r["dia_todo_vago"] is True and r["total_ocupados"] == 0
+    assert r["total_livres"] > 1
+    assert r["faixa_livre"]["inicio"] == "08:00"
+    assert "todo livre" in r["mensagem"].lower() or "dia todo" in r["mensagem"].lower()
+    assert "pergunte" in r["mensagem"].lower()
+    assert "qual horário" in (r.get("como_falar") or "").lower()
+
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    r2 = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r2["dia_todo_vago"] is False and r2["total_ocupados"] >= 1
+    assert "2 ou 3" in r2["mensagem"] or "pergunte" in r2["mensagem"].lower()
+
+
 def test_hoje_nao_oferece_horario_passado():
     r = agenda.horarios_livres("2026-11-19", "Corte", "Rafael")
     assert r["livres_por_barbeiro"]["Rafael"][0] == "10:30"
