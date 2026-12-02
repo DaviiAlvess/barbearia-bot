@@ -1926,11 +1926,14 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
                   "Deixar pendente para eu aprovar")}
         </div>
         <label>Tom de voz / personalidade (como a pessoa responde)</label>
-        <textarea name=ia_tom maxlength=500 placeholder="Ex.: direto, leve, sem enrolação — fala como barbeiro de verdade">{e(ia.get("tom") or "")}</textarea>
+        <textarea name=ia_tom maxlength=500
+          placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
         <label>Base de conhecimento (fatos do salão)</label>
-        <textarea name=ia_conhecimento maxlength=4000 placeholder="Ex.: tem estacionamento, aceita Pix, kids até 12 anos…">{e(ia.get("conhecimento") or "")}</textarea>
+        <textarea name=ia_conhecimento maxlength=4000
+          placeholder="Ex.: estacionamento, Pix, kids…">{e(ia.get("conhecimento") or "")}</textarea>
         <label>Instruções extras (como se comportar)</label>
-        <textarea name=ia_extras maxlength=2000 placeholder="Ex.: não inventa promoção; se não souber, pergunta">{e(ia.get("instrucoes_extras") or "")}</textarea>
+        <textarea name=ia_extras maxlength=2000
+          placeholder="Ex.: não inventa promoção">{e(ia.get("instrucoes_extras") or "")}</textarea>
         <label>Se eu responder o cliente no WhatsApp, a IA fica quieta por quantos minutos?</label>
         <input name=ia_pausa_min type=number min=0 max=240 step=5
           value="{pausa_min}" aria-describedby="ajuda-pausa">
@@ -1956,7 +1959,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("lem_estilo", "fixo", lem.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia do lembrete</label>
-        <textarea name=lem_modelo maxlength=800 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{dia_semana}}, {{data}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
+        <textarea name=lem_modelo maxlength=800
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
         <p class=vazio>Em <b>fixo</b>, manda isso. Em <b>automático</b>, a IA usa como guia e reescreve natural.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
@@ -1970,9 +1974,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia “chamar próximo”</label>
-        <textarea name=fila_proximo maxlength=500 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
+        <textarea name=fila_proximo maxlength=500
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
         <label>Texto / guia “avisar atraso”</label>
-        <textarea name=fila_atraso maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
+        <textarea name=fila_atraso maxlength=500
+          placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
         <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
       <div class=card>
@@ -2021,7 +2027,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
         <label>Texto / guia pós-atendimento</label>
-        <textarea name=pos_modelo maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
+        <textarea name=pos_modelo maxlength=500
+          placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
         <h2>6. Clube de Assinatura</h2>
@@ -2042,7 +2049,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Chave Pix</label>
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
         <label>Texto / guia da cobrança</label>
-        <textarea name=clube_modelo maxlength=500 placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
+        <textarea name=clube_modelo maxlength=500
+          placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
       <button type=submit>Salvar automações</button>

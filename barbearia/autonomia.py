@@ -326,8 +326,9 @@ def cobrancas_clube_pendentes(
     cfg = clube()
     if not cfg.get("ativo") or cfg.get("cobranca_modo") != "automatico":
         return []
+    from datetime import timedelta
+
     from barbearia import agenda
-    from datetime import date, timedelta
     hoje = agenda.agora().date()
     dias_antes = int(cfg.get("dias_antes_cobranca") or 2)
     limite = (hoje + timedelta(days=dias_antes)).isoformat()
