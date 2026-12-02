@@ -399,6 +399,23 @@ def test_fallback_pronto_por_situacao():
     assert humanizar.em_baloes(txt)
 
 
+def test_garantir_conexao_nao_religar_em_connecting(monkeypatch):
+    """Em connecting o QR já está ativo — connect de novo invalida o código."""
+    from barbearia import operacao
+
+    chamadas = {"n": 0}
+
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "connecting")
+
+    def fake_conectar(instance=None):
+        chamadas["n"] += 1
+        return {}
+
+    monkeypatch.setattr(operacao.evo, "conectar", fake_conectar)
+    assert operacao.garantir_conexao("barbearia") == "connecting"
+    assert chamadas["n"] == 0
+
+
 def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
     """Mensagem que falhou vai pra fila; reenvio marca enviado; igual não duplica."""
     import time as _time

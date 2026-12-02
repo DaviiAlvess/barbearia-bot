@@ -402,7 +402,8 @@ def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
             st = estado_conexao(nome)
             log.warning("WhatsApp %s estado=%s — religando antes de reenviar", nome, st)
             try:
-                if st != "open":
+                # connecting = aguardando QR; connect de novo só atrapalha o scan.
+                if st not in ("open", "connecting"):
                     conectar(nome)
                     time.sleep(2.0)
             except Exception:  # noqa: BLE001

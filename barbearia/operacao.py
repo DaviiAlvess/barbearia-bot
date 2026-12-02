@@ -17,9 +17,15 @@ log = logging.getLogger("operacao")
 
 
 def garantir_conexao(instance: str) -> str:
-    """Garante estado open quando possível. Retorna o estado atual."""
+    """Garante estado open quando possível. Retorna o estado atual.
+
+    Em ``connecting`` NÃO chama connect de novo: o QR já está pedindo
+    leitura; religar a cada ciclo invalida o código antes do dono escanear.
+    """
     st = evo.estado_conexao(instance)
     if st == "open":
+        return st
+    if st == "connecting":
         return st
     if st == "missing":
         try:
