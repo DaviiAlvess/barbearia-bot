@@ -20,11 +20,59 @@ def _calendario():
 
 
 def _horarios():
+    try:
+        from barbearia import autonomia
+        mapa = autonomia.horarios_funcionamento()
+    except Exception:  # noqa: BLE001
+        mapa = config.HORARIO_FUNCIONAMENTO
     out = []
     for i, nome in enumerate(agenda.DIAS_SEMANA):
-        f = config.HORARIO_FUNCIONAMENTO.get(i)
+        f = mapa.get(i)
         out.append(f"{nome}: {f[0]} às {f[1]}" if f else f"{nome}: fechado")
     return "; ".join(out)
+
+
+def _bloco_autonomia_ia() -> str:
+    try:
+        from barbearia import autonomia
+        cfg = autonomia.ia()
+        clube = autonomia.clube()
+    except Exception:  # noqa: BLE001
+        return ""
+    partes = [
+        "TREINO DO DONO (obrigatório — vale mais que o estilo genérico):",
+        f"- Tom/personalidade: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
+    ]
+    if (cfg.get("conhecimento") or "").strip():
+        partes.append(f"- Base de conhecimento do salão:\n{(cfg['conhecimento']).strip()}")
+    if (cfg.get("instrucoes_extras") or "").strip():
+        partes.append(f"- Instruções extras:\n{(cfg['instrucoes_extras']).strip()}")
+    if cfg.get("confirmacao") == "manual":
+        partes.append(
+            "- Confirmação MANUAL: após agendar, diga que o horário ficou "
+            "pendente da aprovação do salão (não diga 'confirmado' definitivo)."
+        )
+    partes.append(
+        "- GUARDRAIL FINAL: responda APENAS assuntos da barbearia "
+        "(preços, serviços, agenda, endereço, pagamento, fidelidade, clube se ativo). "
+        "Fora disso, redirecione em uma frase."
+    )
+    if clube.get("ativo"):
+        try:
+            planos = db.listar_clube_planos()
+        except Exception:  # noqa: BLE001
+            planos = []
+        if planos:
+            linhas = [
+                f"• {p['nome']}: R$ {float(p['valor_mensal']):.2f}/mês"
+                + (f" — {p['beneficios']}" if p.get("beneficios") else "")
+                for p in planos
+            ]
+            partes.append(
+                "CLUBE DE ASSINATURA (ativo): explique só se o cliente perguntar "
+                "ou demonstrar interesse.\n" + "\n".join(linhas)
+            )
+    return "\n".join(partes)
 
 
 def _texto_almoco() -> str:
@@ -230,6 +278,9 @@ Serviços (única lista válida):
 Equipe:
 {equipe}
 Outras informações:{config.INFO_EXTRA}
+
+{_bloco_autonomia_ia()}
+
 SOBRE ESTE CLIENTE: {sobre}
 """
 
