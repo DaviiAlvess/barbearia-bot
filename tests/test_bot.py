@@ -426,7 +426,7 @@ def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
     assert n == 1
     assert db.contar_fila_envio() == 0
 
-    # falha → volta pra fila com tentativa
+    # falha de conexão → adia sem queimar tentativa (flap)
     db.enfileirar_envio(TEL, "segunda tentativa", instance="barbearia", erro="x", delay_seg=0)
     with db.conexao() as con:
         con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
@@ -438,7 +438,19 @@ def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
     assert operacao.drenar_fila(1, "barbearia") == 0
     assert db.contar_fila_envio() == 1
     pend = db.pendentes_envio(agora=_time.time() + 999)
-    assert pend and pend[0]["tentativas"] >= 1
+    assert pend and int(pend[0]["tentativas"]) == 0
+
+    # erro de negócio → incrementa tentativa
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
+
+    def falha_negocio(*a, **k):
+        raise ErroEnvio("400: invalid number")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha_negocio)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    pend2 = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend2 and int(pend2[0]["tentativas"]) >= 1
 
 
 def test_gemini_preserva_thought_signature():
@@ -1745,3 +1757,111 @@ def test_instance_evolution_nao_pode_colidir():
     sid2 = contas.criar_salao("loja-inst", "Loja Inst", "Rua Y", "5575990002222")
     with pytest.raises(ValueError, match="já está"):
         contas._assert_instance_livre(contas.instance_evolution(1), sid2)
+
+
+def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
+    """estado=connecting: enfileira na hora; garantir_conexao não chama connect."""
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    chamados = {"send": 0, "connect": 0}
+
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(
+        operacao.evo, "conectar",
+        lambda instance=None: chamados.__setitem__("connect", chamados["connect"] + 1) or {},
+    )
+
+    def boom(*a, **k):
+        chamados["send"] += 1
+        raise ErroEnvio("should not run")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", boom)
+
+    ok = operacao.enviar_ou_enfileirar(TEL, "Oi, fila connecting", instance="barbearia", salao_id=1)
+    assert ok is False
+    assert chamados["send"] == 0
+    assert db.contar_fila_envio(1) == 1
+    assert operacao.garantir_conexao("barbearia") == "connecting"
+    assert chamados["connect"] == 0
+    assert operacao.drenar_fila(1, "barbearia") == 0
+
+
+def test_drenar_flap_nao_queima_tentativa(monkeypatch):
+    """Erro de conexão na drenagem adia sem incrementar tentativas."""
+    import time as _time
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    eid = db.enfileirar_envio(TEL, "reenvio flap", instance="barbearia", erro="x", delay_seg=0)
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0, tentativas = 0 WHERE id = ?", (eid,))
+
+    monkeypatch.setattr(operacao, "garantir_conexao", lambda instance: "open")
+
+    def falha(*a, **k):
+        raise ErroEnvio("Connection Closed 1006")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    pend = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend and int(pend[0]["tentativas"]) == 0
+    assert db.contar_fila_envio(1) == 1
+
+
+def test_health_nao_enumera_saloes_nem_instances(monkeypatch):
+    """ /health redigido: sem lista de salão/instance (evita enumeração). """
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(
+        bot_whatsapp.contas, "listar_saloes",
+        lambda apenas_ativos=True: [{"id": 1, "nome": "X"}],
+    )
+    monkeypatch.setattr(bot_whatsapp.contas, "instance_evolution", lambda sid: "segredo-inst")
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(db, "contar_fila_envio", lambda salao_id=None: 3)
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "x")
+
+    body = bot_whatsapp.health()
+    assert set(body) <= {"ok", "saloes_ativos", "com_alerta", "webhook_protegido"}
+    blob = str(body)
+    assert "segredo-inst" not in blob
+    assert "salao_id" not in blob
+    assert body["ok"] is False and body["com_alerta"] == 1
+
+
+def test_reabre_programada_clube(monkeypatch):
+    """Falha após claim da cobrança do clube deve reabrir o dia."""
+    from barbearia import autonomia
+    from barbearia.atendente import Atendente
+
+    autonomia.salvar_clube({
+        "ativo": True, "cobranca_modo": "automatico", "dias_antes_cobranca": 5,
+        "estilo": "fixo", "modelo_cobranca": "Oi {nome} pague {valor}", "pix": "pix@x",
+    })
+    with db.conexao() as con:
+        cur = con.execute(
+            """INSERT INTO clube_planos (salao_id, nome, valor_mensal, ativo)
+               VALUES (1, 'Mensal', 50, 1)"""
+        )
+        pid = int(cur.lastrowid)
+        cur = con.execute(
+            """INSERT INTO clube_membros
+               (salao_id, telefone, nome, plano_id, valor, dia_cobranca, inicio,
+                proximo_vencimento, ativo)
+               VALUES (1, ?, 'Gui', ?, 50, 10, '2026-11-01', '2026-11-20', 1)""",
+            (TEL, pid),
+        )
+        mid = int(cur.lastrowid)
+
+    bot = Atendente(FakeIA([]), enviar=lambda t, x: (_ for _ in ()).throw(RuntimeError("down")))
+    # claim manual + reopen path
+    autonomia.marcar_cobranca_enviada(mid)
+    with db.conexao() as con:
+        row = dict(con.execute("SELECT ultima_cobranca_em FROM clube_membros WHERE id=?", (mid,)).fetchone())
+    assert row["ultima_cobranca_em"]
+    bot._reabrir_programada({"tipo": "clube", "id": mid})
+    with db.conexao() as con:
+        row2 = dict(con.execute("SELECT ultima_cobranca_em FROM clube_membros WHERE id=?", (mid,)).fetchone())
+    assert row2["ultima_cobranca_em"] in (None, "")

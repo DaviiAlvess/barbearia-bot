@@ -16,10 +16,32 @@ from barbearia.evolution import ErroEnvio
 log = logging.getLogger("operacao")
 
 
+def _estado_instavel(st: str) -> bool:
+    """Sessão ainda não serve para sendText (fila deve esperar)."""
+    return (st or "").lower() in {
+        "connecting", "close", "closed", "refused", "pairing",
+    }
+
+
+def _erro_conexao(exc: BaseException) -> bool:
+    baixo = str(exc).lower()
+    return any(
+        x in baixo
+        for x in ("connection", "1006", "not connected", "connecting", "closed")
+    ) or "close" in baixo
+
+
 def garantir_conexao(instance: str) -> str:
-    """Garante estado open quando possível. Retorna o estado atual."""
+    """Garante estado open quando possível. Retorna o estado atual.
+
+    Em ``connecting`` NÃO chama connect de novo: reiniciar a tentativa
+    invalida o QR / prolonga o flap e a outbox fica presa.
+    """
     st = evo.estado_conexao(instance)
     if st == "open":
+        return st
+    if (st or "").lower() == "connecting":
+        log.info("WhatsApp %s ainda connecting — não reinicia connect", instance)
         return st
     if st == "missing":
         try:
@@ -27,6 +49,9 @@ def garantir_conexao(instance: str) -> str:
         except Exception:  # noqa: BLE001
             log.exception("garantir_instancia %s", instance)
             return evo.estado_conexao(instance)
+        st = evo.estado_conexao(instance)
+        if st == "open" or (st or "").lower() == "connecting":
+            return st
     log.warning("WhatsApp %s em %s — tentando connect", instance, st)
     try:
         evo.conectar(instance)
@@ -44,6 +69,22 @@ def enviar_ou_enfileirar(
     salao_id: int,
 ) -> bool:
     """Tenta enviar agora; se falhar, coloca na fila e retorna False."""
+    # Em flap (connecting/close): enfileira na hora — evita 3 retries + connect()
+    # que piora a oscilação e atrasa a outbox.
+    try:
+        st = evo.estado_conexao(instance)
+    except Exception:  # noqa: BLE001
+        st = "unknown"
+    if _estado_instavel(st):
+        db.enfileirar_envio(
+            telefone, texto, instance=instance,
+            erro=f"estado={st}", salao_id=salao_id, delay_seg=4.0,
+        )
+        log.warning(
+            "Mensagem para %s enfileirada (salao %s): WhatsApp %s",
+            telefone, salao_id, st,
+        )
+        return False
     try:
         evo.enviar_texto(telefone, texto, instance=instance)
         return True
@@ -80,11 +121,12 @@ def drenar_fila(salao_id: int, instance: str) -> int:
             enviados += 1
             time.sleep(0.35)
         except ErroEnvio as exc:
-            db.marcar_envio_falha(int(item["id"]), str(exc))
-            # se caiu de novo, para este ciclo e deixa o watchdog religar
-            if "connection" in str(exc).lower() or "1006" in str(exc):
+            # Oscilação: adia sem queimar tentativa (senão a outbox morre em 12 flaps).
+            if _erro_conexao(exc):
+                db.adiar_envio(int(item["id"]), str(exc), delay_seg=8.0)
                 garantir_conexao(inst)
                 break
+            db.marcar_envio_falha(int(item["id"]), str(exc))
         except Exception as exc:  # noqa: BLE001
             db.marcar_envio_falha(int(item["id"]), str(exc))
             log.exception("Falha inesperada na fila id=%s", item.get("id"))

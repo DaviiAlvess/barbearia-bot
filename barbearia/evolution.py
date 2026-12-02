@@ -401,10 +401,15 @@ def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
         ):
             st = estado_conexao(nome)
             log.warning("WhatsApp %s estado=%s — religando antes de reenviar", nome, st)
+            # connecting: novo connect() piora o flap; deixa a outbox esperar.
+            if (st or "").lower() == "connecting":
+                raise ErroEnvio(ultimo or f"estado={st}")
             try:
                 if st != "open":
                     conectar(nome)
                     time.sleep(2.0)
+            except ErroEnvio:
+                raise
             except Exception:  # noqa: BLE001
                 log.exception("falha ao religar %s", nome)
             time.sleep(0.8 + tentativa)
