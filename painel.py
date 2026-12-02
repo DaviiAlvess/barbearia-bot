@@ -1504,15 +1504,12 @@ def cancelar(
         cancelado = agenda.cancelar(ag["telefone"], id)
         # UI promete aviso automático na lista de espera
         try:
-            from barbearia import ferramentas as _ferr, operacao as _op
-
-            def _env(tel: str, txt: str) -> None:
-                sid = int(tenancy.salao_id())
-                instance = contas.instance_evolution(sid)
-                _op.enviar_ou_enfileirar(tel, txt, instance=instance, salao_id=sid)
-
+            from barbearia import ferramentas as _ferr
             c = cancelado["cancelado"]
-            _ferr.avisar_lista_espera(c["inicio"][:10], c["barbeiro"], _env)
+            # lookup em runtime: _enviar_whats_cliente está no módulo
+            _ferr.avisar_lista_espera(
+                c["inicio"][:10], c["barbeiro"], _enviar_whats_cliente,
+            )
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).warning(
                 "Falha ao avisar lista de espera após cancelar #%s", id, exc_info=True,
