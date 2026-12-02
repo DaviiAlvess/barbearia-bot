@@ -559,6 +559,18 @@ def marcar_envio_falha(envio_id: int, erro: str, *, delay_seg: float = 15.0) -> 
         )
 
 
+def adiar_envio(envio_id: int, erro: str, *, delay_seg: float = 8.0) -> None:
+    """Adia reenvio sem incrementar tentativas (flap de conexão)."""
+    import time as _time
+    agora = _time.time()
+    with conexao() as con:
+        con.execute(
+            """UPDATE fila_envio SET proximo_em = ?, ultimo_erro = ?
+               WHERE id = ?""",
+            (agora + max(2.0, float(delay_seg)), (erro or "")[:300], int(envio_id)),
+        )
+
+
 def contar_fila_envio(salao_id: int | None = None) -> int:
     sid = int(salao_id if salao_id is not None else _sid())
     with conexao() as con:

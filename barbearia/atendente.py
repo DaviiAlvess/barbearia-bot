@@ -706,6 +706,9 @@ class Atendente:
                 agenda.reabrir_lembrete(int(item["id"]), item.get("lembrete_tipo"))
             elif item.get("tipo") == "avaliacao" and item.get("id"):
                 agenda.reabrir_avaliacao(int(item["id"]))
+            elif item.get("tipo") == "clube" and item.get("id"):
+                from barbearia import autonomia
+                autonomia.reabrir_cobranca(int(item["id"]))
         except Exception:  # noqa: BLE001
             log.exception("Falha ao reabrir programada %s", item)
 

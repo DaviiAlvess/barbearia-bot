@@ -430,6 +430,15 @@ def cobrancas_clube_pendentes(
     return saida
 
 
+def reabrir_cobranca(membro_id: int) -> None:
+    """Se o envio da cobrança falhar após o claim, libera novo disparo no dia."""
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clube_membros SET ultima_cobranca_em = NULL WHERE salao_id = ? AND id = ?",
+            (db._sid(), int(membro_id)),
+        )
+
+
 def marcar_cobranca_enviada(membro_id: int) -> None:
     from barbearia import agenda
     with db.conexao() as con:
