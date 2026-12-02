@@ -279,6 +279,21 @@ th,td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;
   vertical-align:top;font-size:13px}
 th{color:var(--muted);font-size:12px;font-weight:650}
 td small{color:var(--muted)}
+/* Equipe: cards no celular — tabela de 4 colunas esmagava Nome/Especialidade. */
+.equipe-lista{display:grid;gap:12px;margin:0}
+.equipe-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;min-width:0}
+.equipe-card label.campo{display:grid;gap:6px;margin:0;min-width:0;
+  text-transform:none;letter-spacing:0;font-size:12px;font-weight:650;color:var(--muted)}
+.equipe-card label.campo input{margin:0;width:100%;min-width:0}
+.equipe-folgas{display:grid;gap:8px;min-width:0}
+.equipe-folgas > span{font-size:12px;font-weight:650;color:var(--muted)}
+.equipe-folgas-dias{display:flex;flex-wrap:wrap;gap:8px 10px}
+.equipe-folgas-dias label{display:inline-flex;align-items:center;gap:6px;margin:0;
+  text-transform:none;letter-spacing:0;font-size:13px;font-weight:500;color:var(--ink);
+  white-space:nowrap}
+.equipe-folgas-dias input{width:auto;min-width:0;margin:0}
+.equipe-card .equipe-acoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .agenda-dia{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .agenda-dia > li{display:grid;gap:10px;padding:12px;border:1px solid var(--line);
   border-radius:12px;background:#f8fafc;min-width:0}
@@ -3103,13 +3118,12 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
         msg = f'<p class="erro">{e(erro)}</p>'
 
     forms_rm = ""
-    linhas = ""
+    cards = ""
     for i, (n, info) in enumerate(equipe):
         fid = f"rm-{i}"
         folgas = set(info.get("folgas") or [])
         checks = "".join(
-            f'<label style="display:inline;margin-right:8px;text-transform:none;letter-spacing:0">'
-            f'<input type=checkbox name="folga_{i}" value="{d}" form="equipe"'
+            f'<label><input type=checkbox name="folga_{i}" value="{d}" form="equipe"'
             f'{" checked" if d in folgas else ""}> {rot}</label>'
             for d, rot in DIAS_FOLGA
         )
@@ -3117,20 +3131,24 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
             f'<form id="{fid}" method=post action=/profissionais/remover style="display:none">'
             f'<input type=hidden name=nome value="{e(n)}"></form>'
         )
-        linhas += (
-            f'<tr><td><input name="nome" form="equipe" value="{e(n)}" required maxlength=60></td>'
-            f'<td><input name="especialidade" form="equipe" value="{e(info.get("especialidade") or "")}" '
-            f'maxlength=80 placeholder="Ex.: degradê"></td>'
-            f'<td>{checks}</td>'
-            f'<td><button class=perigo type=submit form="{fid}" '
-            f"onclick=\"return confirm('Remover {e(n)} da equipe?')\">Remover</button></td></tr>"
+        cards += (
+            f'<article class="equipe-card">'
+            f'<label class="campo">Nome'
+            f'<input name="nome" form="equipe" value="{e(n)}" required maxlength=60></label>'
+            f'<label class="campo">Especialidade'
+            f'<input name="especialidade" form="equipe" value="{e(info.get("especialidade") or "")}" '
+            f'maxlength=80 placeholder="Ex.: degradê e navalhado"></label>'
+            f'<div class="equipe-folgas"><span>Folgas</span>'
+            f'<div class="equipe-folgas-dias">{checks}</div></div>'
+            f'<div class="equipe-acoes"><button class=perigo type=submit form="{fid}" '
+            f"onclick=\"return confirm('Remover {e(n)} da equipe?')\">Remover</button></div>"
+            f"</article>"
         )
 
     if equipe:
         tabela = (
             f'{forms_rm}<form id="equipe" method=post action=/profissionais></form>'
-            f'<table><tr><th>Nome</th><th>Especialidade</th><th>Folgas</th><th></th></tr>'
-            f'{linhas}</table>'
+            f'<div class="equipe-lista">{cards}</div>'
             f'<p style="margin-top:14px"><button type=submit form="equipe">Salvar alterações</button></p>'
         )
     else:
@@ -3175,7 +3193,7 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
     <div class=card>
     <h3>Acesso ao painel (barbeiro)</h3>
     <p class=vazio>Com o login, o barbeiro marca horário na Agenda no próprio nome.</p>
-    <table><tr><th>Profissional</th><th>Usuário</th><th>Senha</th></tr>{"".join(acessos)}</table>
+    <div class="table-wrap"><table><tr><th>Profissional</th><th>Usuário</th><th>Senha</th></tr>{"".join(acessos)}</table></div>
     {form_novo}
     </div>"""
 
