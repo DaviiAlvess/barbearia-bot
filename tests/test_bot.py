@@ -1057,6 +1057,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     r = c.get("/whatsapp")
     assert r.status_code == 200
     assert "Escaneie o QR" in r.text and 'src="/whatsapp/qr.png' in r.text
+    assert "1 minuto" in r.text
     assert "conversa" not in r.text.lower()
     png = c.get("/whatsapp/qr.png")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
@@ -1464,3 +1465,24 @@ def test_almoco_salao_por_dia_e_desbloqueio_faixa():
     n = agenda.desbloquear(SABADO, "Rafael", hora_inicio="09:00", hora_fim="10:00")
     assert n >= 1
     assert "09:00" in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+
+
+def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
+    """Painel não deve pedir QR novo a cada reload — reusa até o TTL."""
+    from barbearia import evolution as evo
+
+    evo._qr_cache.clear()
+    chamados = {"n": 0}
+
+    def _fake_conectar(instance=None):
+        chamados["n"] += 1
+        return {"base64": f"data:image/png;base64,QUSE{chamados['n']}"}
+
+    monkeypatch.setattr(evo, "conectar", _fake_conectar)
+    b1, idade1 = evo.obter_qr_base64("salao-teste")
+    b2, idade2 = evo.obter_qr_base64("salao-teste")
+    assert chamados["n"] == 1
+    assert b1 == b2 and idade1 == 0 and idade2 is not None and idade2 >= 0
+
+    b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
+    assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
