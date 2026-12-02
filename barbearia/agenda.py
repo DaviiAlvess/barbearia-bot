@@ -1,4 +1,5 @@
 """Regras da agenda: dias abertos, horários livres por barbeiro, agendar e cancelar."""
+import contextlib
 import logging
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -177,7 +178,11 @@ def motivo_fechado(d: date):
 
 def expediente(d: date):
     """Retorna (abre, fecha) do dia ou None se fechado."""
-    faixa = config.HORARIO_FUNCIONAMENTO.get(d.weekday())
+    try:
+        from barbearia import autonomia
+        faixa = autonomia.horarios_funcionamento().get(d.weekday())
+    except Exception:  # noqa: BLE001
+        faixa = config.HORARIO_FUNCIONAMENTO.get(d.weekday())
     if not faixa or motivo_fechado(d):
         return None
     return _hm(d, faixa[0]), _hm(d, faixa[1])
@@ -251,12 +256,32 @@ def _faixas_bloqueadas(d: date, barbeiro: str | None) -> list[tuple[datetime, da
 
 
 def _ocupados(con, barbeiro, d: date):
+    """Confirmados + pendentes + pré-reservas em negociação ocupam o horário."""
     rows = con.execute(
         """SELECT inicio, fim FROM agendamentos
-           WHERE salao_id = ? AND barbeiro = ? AND status = 'confirmado' AND inicio LIKE ?""",
+           WHERE salao_id = ? AND barbeiro = ?
+             AND status IN ('confirmado', 'pendente') AND inicio LIKE ?""",
         (_sid(), barbeiro, d.isoformat() + "%"),
     ).fetchall()
-    return [(datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)) for r in rows]
+    faixa = [
+        (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT))
+        for r in rows
+    ]
+    try:
+        import time as _time
+        temps = con.execute(
+            """SELECT inicio, fim FROM reservas_temp
+               WHERE salao_id = ? AND barbeiro = ? AND expira_em >= ?
+                 AND inicio LIKE ?""",
+            (_sid(), barbeiro, _time.time(), d.isoformat() + "%"),
+        ).fetchall()
+        for r in temps:
+            faixa.append(
+                (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return faixa
 
 
 def _sobrepoe(inicio, fim, a1, a2) -> bool:
@@ -544,14 +569,22 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                 continue
             ocup = _ocupados(con, b, d)
             if _cabe(inicio, fim, d, ocup, b):
+                try:
+                    from barbearia import autonomia
+                    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+                except Exception:  # noqa: BLE001
+                    status = "confirmado"
                 cur = con.execute(
                     """INSERT INTO agendamentos
-                       (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (salao_id, telefone, nome_cliente, barbeiro, servico, preco,
+                        inicio, fim, status)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (_sid(), telefone, nome_cliente, b, servico, preco,
-                     inicio.strftime(FMT), fim.strftime(FMT)),
+                     inicio.strftime(FMT), fim.strftime(FMT), status),
                 )
                 novo_id = cur.lastrowid
+                with contextlib.suppress(Exception):
+                    db.liberar_reservas_telefone(telefone)
                 resultado = {
                     "ok": True,
                     "id": novo_id,
@@ -563,6 +596,8 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                     "preco": preco,
                     "duracao_min": minutos,
                     "salvo_no_app": True,
+                    "status": status,
+                    "aguarda_aprovacao": status == "pendente",
                 }
                 break
             motivo = por_que_nao_cabe(inicio, fim, d, ocup, b)
@@ -696,7 +731,15 @@ def fidelidade(telefone):
 
 # ---------- lembretes ----------
 def lembretes_pendentes():
-    """Agendamentos que precisam de lembrete (véspera às 18h+ e ~2h antes)."""
+    """Lembretes conforme autonomia: automático + antecedência configurável."""
+    try:
+        from barbearia import autonomia
+        cfg = autonomia.lembrete()
+        if cfg.get("modo") != "automatico":
+            return []
+        ant_min = int(cfg.get("antecedencia_min") or 120)
+    except Exception:  # noqa: BLE001
+        ant_min = 120
     n = agora()
     sid = _sid()
     saida = []
@@ -710,31 +753,48 @@ def lembretes_pendentes():
             ini = datetime.strptime(r["inicio"], FMT)
             falta = ini - n
             tipo = None
-            if not r["lembrete_proximo"] and falta <= timedelta(hours=2):
+            if not r["lembrete_proximo"] and falta <= timedelta(minutes=ant_min):
                 tipo = "proximo"
                 con.execute(
                     "UPDATE agendamentos SET lembrete_proximo = 1, lembrete_vespera = 1 WHERE salao_id = ? AND id = ?",
                     (sid, r["id"]),
                 )
             elif (not r["lembrete_vespera"] and ini.date() == n.date() + timedelta(days=1)
-                  and n.hour >= 18 and falta > timedelta(hours=2)):
+                  and n.hour >= 18 and falta > timedelta(minutes=ant_min)):
                 tipo = "vespera"
                 con.execute("UPDATE agendamentos SET lembrete_vespera = 1 WHERE salao_id = ? AND id = ?",
                             (sid, r["id"]))
             if tipo and db.aceita_mensagens(r["telefone"]) and not db.eh_sem_bot(r["telefone"]):
-                saida.append({"tipo": tipo, "telefone": r["telefone"], "nome": r["nome_cliente"],
-                              "servico": r["servico"], "barbeiro": r["barbeiro"],
-                              "hora": ini.strftime("%H:%M"), "data": ini.strftime("%d/%m"),
-                              "dia_semana": DIAS_SEMANA[ini.weekday()]})
+                saida.append({
+                    "tipo": tipo, "id": r["id"],
+                    "telefone": r["telefone"], "nome": r["nome_cliente"],
+                    "servico": r["servico"], "barbeiro": r["barbeiro"],
+                    "hora": ini.strftime("%H:%M"), "data": ini.strftime("%d/%m"),
+                    "dia_semana": DIAS_SEMANA[ini.weekday()],
+                })
     return saida
+
+
+def marcar_lembrete_enviado(agendamento_id: int) -> None:
+    with db.conexao() as con:
+        con.execute(
+            """UPDATE agendamentos
+               SET lembrete_proximo = 1, lembrete_vespera = 1
+               WHERE salao_id = ? AND id = ?""",
+            (_sid(), agendamento_id),
+        )
 
 
 # ---------- visão do dono ----------
 def agenda_do_dia(d: date):
     with db.conexao() as con:
         rows = con.execute(
-            """SELECT id, inicio, barbeiro, servico, nome_cliente, telefone, preco FROM agendamentos
-               WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ? ORDER BY barbeiro, inicio""",
+            """SELECT id, inicio, fim, barbeiro, servico, nome_cliente, telefone, preco,
+                      status, observacoes
+               FROM agendamentos
+               WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
+                 AND inicio LIKE ?
+               ORDER BY barbeiro, inicio""",
             (_sid(), d.isoformat() + "%"),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -869,7 +929,18 @@ def listar_bloqueios_futuros() -> list[dict]:
 
 # ---------- avaliação pós-atendimento ----------
 def avaliacoes_pendentes():
-    """Atendimentos que terminaram há 1h+ (até 2 dias) e ainda não pediram avaliação."""
+    """Pós-atendimento: usa minutos/modo de autonomia (ou ~1h padrão)."""
+    try:
+        from barbearia import autonomia
+        cfg = autonomia.pos()
+        if cfg.get("modo") == "off":
+            return []
+        # automático dispara no worker; manual só pela UI
+        if cfg.get("modo") == "manual":
+            return []
+        ant = timedelta(minutes=int(cfg.get("minutos_apos") or 30))
+    except Exception:  # noqa: BLE001
+        ant = timedelta(hours=1)
     n = agora()
     sid = _sid()
     saida = []
@@ -877,14 +948,24 @@ def avaliacoes_pendentes():
         rows = con.execute(
             """SELECT * FROM agendamentos WHERE salao_id = ? AND status = 'confirmado' AND pedido_avaliacao = 0
                AND fim <= ? AND fim >= ?""",
-            (sid, (n - timedelta(hours=1)).strftime(FMT), (n - timedelta(days=2)).strftime(FMT)),
+            (sid, (n - ant).strftime(FMT), (n - timedelta(days=2)).strftime(FMT)),
         ).fetchall()
         for r in rows:
             con.execute("UPDATE agendamentos SET pedido_avaliacao = 1 WHERE salao_id = ? AND id = ?",
                         (sid, r["id"]))
             if db.aceita_mensagens(r["telefone"]):
-                saida.append({"id": r["id"], "telefone": r["telefone"], "nome": r["nome_cliente"],
-                              "barbeiro": r["barbeiro"], "servico": r["servico"]})
+                item = {
+                    "id": r["id"], "telefone": r["telefone"], "nome": r["nome_cliente"],
+                    "barbeiro": r["barbeiro"], "servico": r["servico"],
+                }
+                try:
+                    from barbearia import autonomia
+                    item["link_google"] = (autonomia.pos().get("link_google") or "").strip()
+                    item["modelo_pos"] = autonomia.pos().get("modelo") or ""
+                except Exception:  # noqa: BLE001
+                    item["link_google"] = ""
+                    item["modelo_pos"] = ""
+                saida.append(item)
     return saida
 
 
@@ -920,3 +1001,133 @@ def resumo_avaliacoes(dias=30):
                ORDER BY inicio DESC LIMIT 10""", (sid, desde)).fetchall()
     return {"por_barbeiro": [dict(r) for r in por_barbeiro],
             "comentarios": [dict(r) for r in comentarios]}
+
+
+def confirmar_pendente(agendamento_id: int) -> dict:
+    with db.conexao(imediata=True) as con:
+        row = con.execute(
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND status = 'pendente'""",
+            (_sid(), agendamento_id),
+        ).fetchone()
+        if not row:
+            raise ErroAgenda("Agendamento pendente não encontrado.")
+        con.execute(
+            "UPDATE agendamentos SET status = 'confirmado' WHERE salao_id = ? AND id = ?",
+            (_sid(), agendamento_id),
+        )
+    try:
+        from barbearia import google_calendar as gcal
+        gcal.sincronizar_agendamento(agendamento_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "id": agendamento_id, "status": "confirmado"}
+
+
+def marcar_falta(agendamento_id: int) -> dict:
+    with db.conexao(imediata=True) as con:
+        row = con.execute(
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND status IN ('confirmado', 'pendente')""",
+            (_sid(), agendamento_id),
+        ).fetchone()
+        if not row:
+            raise ErroAgenda("Agendamento não encontrado.")
+        con.execute(
+            "UPDATE agendamentos SET status = 'falta' WHERE salao_id = ? AND id = ?",
+            (_sid(), agendamento_id),
+        )
+    n = db.registrar_falta_cliente(row["telefone"])
+    return {"ok": True, "id": agendamento_id, "telefone": row["telefone"],
+            "nome": row["nome_cliente"], "faltas": n, "servico": row["servico"],
+            "barbeiro": row["barbeiro"]}
+
+
+def trocar_horarios(id_a: int, id_b: int) -> dict:
+    """Troca início/fim/barbeiro entre dois agendamentos ativos."""
+    with db.conexao(imediata=True) as con:
+        a = con.execute(
+            "SELECT * FROM agendamentos WHERE salao_id = ? AND id = ?",
+            (_sid(), id_a),
+        ).fetchone()
+        b = con.execute(
+            "SELECT * FROM agendamentos WHERE salao_id = ? AND id = ?",
+            (_sid(), id_b),
+        ).fetchone()
+        if not a or not b:
+            raise ErroAgenda("Um dos horários não foi encontrado.")
+        if a["status"] not in ("confirmado", "pendente") or b["status"] not in ("confirmado", "pendente"):
+            raise ErroAgenda("Só dá para trocar horários ativos.")
+        con.execute(
+            """UPDATE agendamentos
+               SET inicio = ?, fim = ?, barbeiro = ?
+               WHERE salao_id = ? AND id = ?""",
+            (b["inicio"], b["fim"], b["barbeiro"], _sid(), id_a),
+        )
+        con.execute(
+            """UPDATE agendamentos
+               SET inicio = ?, fim = ?, barbeiro = ?
+               WHERE salao_id = ? AND id = ?""",
+            (a["inicio"], a["fim"], a["barbeiro"], _sid(), id_b),
+        )
+    for i in (id_a, id_b):
+        try:
+            from barbearia import google_calendar as gcal
+            gcal.sincronizar_agendamento(i, forcar=True)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "a": id_a, "b": id_b}
+
+
+def obter_agendamento(agendamento_id: int) -> dict | None:
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT * FROM agendamentos WHERE salao_id = ? AND id = ?",
+            (_sid(), agendamento_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def clientes_sumidos(dias: int = 20) -> list[dict]:
+    """Clientes cujo último atendimento confirmado foi há mais de N dias."""
+    limite = (agora() - timedelta(days=max(1, int(dias)))).strftime(FMT)
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT c.telefone, c.nome, c.faltas,
+                      MAX(a.inicio) AS ultimo
+               FROM clientes c
+               JOIN agendamentos a ON a.salao_id = c.salao_id AND a.telefone = c.telefone
+               WHERE c.salao_id = ? AND a.status = 'confirmado' AND a.inicio < ?
+               GROUP BY c.telefone
+               HAVING MAX(a.inicio) < ?
+               ORDER BY ultimo""",
+            (_sid(), limite, limite),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def proximo_do_dia(depois_de_id: int, d: date | None = None) -> dict | None:
+    atual = obter_agendamento(depois_de_id)
+    if not atual:
+        return None
+    dia = (d or datetime.strptime(atual["inicio"], FMT).date()).isoformat()
+    with db.conexao() as con:
+        row = con.execute(
+            """SELECT * FROM agendamentos
+               WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?
+                 AND barbeiro = ? AND inicio > ?
+               ORDER BY inicio LIMIT 1""",
+            (_sid(), dia + "%", atual["barbeiro"], atual["inicio"]),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def lista_espera_do_dia(d: date) -> list[dict]:
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT * FROM lista_espera
+               WHERE salao_id = ? AND data = ? AND avisado = 0
+               ORDER BY id""",
+            (_sid(), d.isoformat()),
+        ).fetchall()
+    return [dict(r) for r in rows]

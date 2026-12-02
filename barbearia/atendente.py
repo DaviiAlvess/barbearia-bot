@@ -214,6 +214,13 @@ class Atendente:
         if db.eh_sem_bot(telefone):
             log.info("Sem bot (particular): %s — não respondo", telefone)
             return []
+        try:
+            from barbearia import autonomia
+            if not autonomia.ia_automatica() and not _eh_dono(telefone):
+                log.info("IA em modo manual — não respondo %s", telefone)
+                return []
+        except Exception:  # noqa: BLE001
+            pass
         if _excedeu_limite(telefone, agora):
             log.warning("Limite de mensagens excedido por %s", telefone)
             return []
@@ -531,13 +538,27 @@ class Atendente:
         saida = [(lem["telefone"], self._texto_lembrete(lem)) for lem in agenda.lembretes_pendentes()]
         for a in agenda.avaliacoes_pendentes():
             nome = (a["nome"] or "").split(" ")[0]
+            if a.get("modelo_pos"):
+                try:
+                    from barbearia import autonomia
+                    txt = autonomia.render_modelo(
+                        a["modelo_pos"],
+                        nome=nome or "cliente",
+                        link_google=a.get("link_google") or "",
+                        barbeiro=a.get("barbeiro") or "",
+                        servico=a.get("servico") or "",
+                    )
+                    if txt.strip():
+                        saida.append((a["telefone"], txt.strip()))
+                        continue
+                except Exception:  # noqa: BLE001
+                    pass
             saud = f", {nome}" if nome else ""
-            saida.append((a["telefone"], random.choice([
-                f"Oi{saud}! Obrigado pela visita hoje 🙏 De 1 a 5, que nota você dá pro atendimento "
-                f"do {a['barbeiro']}? Se quiser, conta o que achou.",
-                f"E aí{saud}, curtiu o resultado? Se puder, dá uma nota de 1 a 5 pro atendimento "
-                f"do {a['barbeiro']}. Ajuda muito a gente a melhorar!",
-            ])))
+            extra = f"\n{a['link_google']}" if a.get("link_google") else ""
+            saida.append((a["telefone"], (
+                f"Oi{saud}! Obrigado pela visita. De 1 a 5, que nota você dá pro "
+                f"atendimento do {a['barbeiro']}?{extra}"
+            )))
         saida.extend(self._followups_esquecidos())
         return saida
 
@@ -630,18 +651,37 @@ class Atendente:
     @staticmethod
     def _texto_lembrete(lembrete: dict) -> str:
         nome = (lembrete["nome"] or "").split(" ")[0]
+        try:
+            from barbearia import autonomia
+            cfg = autonomia.lembrete()
+            txt = autonomia.render_modelo(
+                cfg.get("modelo") or "",
+                nome=nome or "cliente",
+                servico=lembrete.get("servico") or "",
+                barbeiro=lembrete.get("barbeiro") or "",
+                hora=lembrete.get("hora") or "",
+                data=lembrete.get("data") or "",
+                dia_semana=lembrete.get("dia_semana") or "",
+            )
+            extras = []
+            if cfg.get("incluir_endereco") and db.endereco():
+                extras.append(f"📍 {db.endereco()}")
+            if (cfg.get("maps_url") or "").strip():
+                extras.append((cfg.get("maps_url") or "").strip())
+            if extras:
+                txt = txt.rstrip() + "\n" + "\n".join(extras)
+            if txt.strip():
+                return txt.strip()
+        except Exception:  # noqa: BLE001
+            pass
         saud = f", {nome}" if nome else ""
         servico = lembrete["servico"].lower()
         if lembrete["tipo"] == "vespera":
-            return random.choice([
-                f"Oi{saud}, tudo bem? Passando pra lembrar do seu horário amanhã às {lembrete['hora']} "
-                f"com o {lembrete['barbeiro']} ({servico}). Podemos confirmar?",
-                f"Boa noite{saud}! Amanhã às {lembrete['hora']} tem {servico} com o {lembrete['barbeiro']}. "
-                f"Se precisar remarcar, é só me avisar por aqui 😉",
-            ])
-        return random.choice([
-            f"Oi{saud}! Seu horário com o {lembrete['barbeiro']} é hoje às {lembrete['hora']}. "
-            f"Estamos te esperando 💈",
-            f"Passando pra lembrar{saud}: hoje às {lembrete['hora']} com o {lembrete['barbeiro']}. "
-            f"Até daqui a pouco!",
-        ]) + f"\n📍 {db.endereco()}"
+            return (
+                f"Oi{saud}, tudo bem? Passando pra lembrar do seu horário amanhã às "
+                f"{lembrete['hora']} com o {lembrete['barbeiro']} ({servico})."
+            )
+        return (
+            f"Oi{saud}! Seu horário com o {lembrete['barbeiro']} é hoje às "
+            f"{lembrete['hora']}. Te espero!\n📍 {db.endereco()}"
+        )

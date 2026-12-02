@@ -30,7 +30,13 @@ from fastapi.staticfiles import StaticFiles
 load_dotenv()
 
 import config  # noqa: E402
-from barbearia import agenda, contas, db, tenancy  # noqa: E402
+from barbearia import (  # noqa: E402
+    agenda,
+    autonomia,  # noqa: E402
+    contas,
+    db,
+    tenancy,
+)
 from barbearia import evolution as evo  # noqa: E402
 from barbearia import google_calendar as gcal  # noqa: E402
 
@@ -192,7 +198,20 @@ td small{color:var(--muted)}
 .agenda-dia .preco{font-size:14px;font-weight:700;color:var(--ink)}
 .agenda-dia form{margin:0}
 .agenda-dia button.perigo{min-height:40px;padding:8px 14px}
+.agenda-acoes-card{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.agenda-acoes-card button{padding:8px 10px;font-size:12px;min-height:36px}
+.selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;
+  text-transform:uppercase;padding:2px 7px;border-radius:999px;margin-right:4px;
+  vertical-align:middle}
+.selo-pendente{background:#f7eee4;color:var(--warn)}
+.selo-clube{background:var(--navy-soft);color:var(--navy)}
+.selo-atraso{background:#f8e8e8;color:var(--danger)}
+.selo-falta{background:#eee;color:var(--muted)}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
+.toggle-row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:8px 0 12px}
+.toggle-row label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;
+  font-weight:650;color:var(--ink)}
+.toggle-row input[type=radio],.toggle-row input[type=checkbox]{width:auto;margin:0}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
 tr.estoque-baixo td{background:#f8e8e8}
@@ -522,6 +541,13 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav("/integracoes", "Agenda Google", caminho),
             _link_nav("/whatsapp", "WhatsApp", caminho),
             _link_nav("/sem-chat", "Sem chat", caminho),
+            '<span class="nav-grupo">Autonomia</span>',
+            _link_nav("/configuracoes", "Automações", caminho),
+            _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
+            *(
+                [_link_nav("/clube", "Clube", caminho)]
+                if autonomia.clube().get("ativo") else []
+            ),
             '<span class="nav-grupo">Conta</span>',
             _link_nav("/salao", "Perfil", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
@@ -929,24 +955,70 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     d = agenda.ler_data(data) if data else hoje
     itens = agenda.agenda_do_dia(d)
     # barbeiro vê a agenda toda do salão, mas marca no próprio nome
-    total = sum(i["preco"] or 0 for i in itens)
-    # Lista em cartões (mobile-first): tabela larga cortava Cancelar e Valor no celular.
-    linhas = "".join(
-        "<li>"
-        f'<div class="agenda-topo"><span class="hora">{e(i["inicio"][11:])}</span>'
-        f'<span class="barbeiro">{e(i["barbeiro"])}</span></div>'
-        f'<div><div class="servico">{e(i["servico"])}</div>'
-        f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
-        f'<small>{e(i["telefone"])}</small></span></div>'
-        f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
-        f'<form method=post action=/cancelar '
-        f"onsubmit=\"return confirm('Cancelar este horário?')\">"
-        f'<input type=hidden name=id value={i["id"]}>'
-        f'<input type=hidden name=data value={d.isoformat()}>'
-        f'<button class=perigo type=submit>Cancelar</button></form></div>'
-        "</li>"
-        for i in itens
-    )
+    total = sum(i["preco"] or 0 for i in itens if i.get("status") == "confirmado")
+    # Lista em cartões (mobile-first) + ações manuais de autonomia.
+    def _card_ag(i: dict) -> str:
+        tel = i.get("telefone") or ""
+        faltas = db.faltas_cliente(tel) if tel else 0
+        membro = db.membro_clube_por_telefone(tel) if autonomia.clube().get("ativo") and tel else None
+        selos = []
+        if i.get("status") == "pendente":
+            selos.append('<span class="selo selo-pendente">Pendente</span>')
+        if membro:
+            atr = (membro.get("status_pagamento") or "") == "atrasado"
+            selos.append(
+                '<span class="selo selo-clube">Clube</span>'
+                + ('<span class="selo selo-atraso">Atrasado</span>' if atr else "")
+            )
+        if faltas:
+            selos.append(f'<span class="selo selo-falta">{faltas} falta(s)</span>')
+        selos_html = (" ".join(selos) + " ") if selos else ""
+        aprovar = ""
+        if i.get("status") == "pendente":
+            aprovar = (
+                f'<form method=post action=/agenda/confirmar style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button type=submit>Aprovar</button></form>'
+            )
+        return (
+            "<li>"
+            f'<div class="agenda-topo"><span class="hora">{e(str(i["inicio"])[11:16])}</span>'
+            f'<span class="barbeiro">{e(i["barbeiro"])}</span></div>'
+            f'<div><div class="servico">{selos_html}{e(i["servico"])}</div>'
+            f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
+            f'<small>{e(tel)}</small></span></div>'
+            f'<div class="agenda-rodape"><span class="preco">R$ {i["preco"] or 0:.2f}</span>'
+            f'<div class="agenda-acoes-card">'
+            f'{aprovar}'
+            f'<form method=post action=/agenda/lembrete style="display:inline">'
+            f'<input type=hidden name=id value={i["id"]}>'
+            f'<input type=hidden name=data value={d.isoformat()}>'
+            f'<button type=submit>Lembrete</button></form>'
+            f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
+            f'<input type=hidden name=id value={i["id"]}>'
+            f'<input type=hidden name=data value={d.isoformat()}>'
+            f'<button type=submit>Chamar próximo</button></form>'
+            f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
+            f'<input type=hidden name=id value={i["id"]}>'
+            f'<input type=hidden name=data value={d.isoformat()}>'
+            f'<input type=hidden name=atraso_min value=15>'
+            f'<button type=submit>Atraso +15</button></form>'
+            f'<form method=post action=/agenda/falta style="display:inline" '
+            f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
+            f'<input type=hidden name=id value={i["id"]}>'
+            f'<input type=hidden name=data value={d.isoformat()}>'
+            f'<input type=hidden name=avisar value=1>'
+            f'<button class=perigo type=submit>Falta</button></form>'
+            f'<form method=post action=/cancelar style="display:inline" '
+            f"onsubmit=\"return confirm('Cancelar este horário?')\">"
+            f'<input type=hidden name=id value={i["id"]}>'
+            f'<input type=hidden name=data value={d.isoformat()}>'
+            f'<button class=perigo type=submit>Cancelar</button></form>'
+            f"</div></div></li>"
+        )
+
+    linhas = "".join(_card_ag(i) for i in itens)
     anterior, proximo = d - timedelta(days=1), d + timedelta(days=1)
     # Faixa da semana: 3 dias antes … 10 dias depois do dia aberto (fácil pular)
     inicio_faixa = d - timedelta(days=3)
@@ -1024,6 +1096,40 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
      "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
     {form_marcar}"""
+    if len(itens) >= 2:
+        ops = "".join(
+            f'<option value="{i["id"]}">{e(str(i["inicio"])[11:16])} · '
+            f'{e(i.get("nome_cliente") or i["telefone"])}</option>'
+            for i in itens
+        )
+        corpo += f"""
+        <div class=card>
+          <h3>Trocar dois horários</h3>
+          <form method=post action=/agenda/trocar class=stack-form>
+            <input type=hidden name=data value="{d.isoformat()}">
+            <div class=form-row>
+              <div><label>Cliente A</label><select name=id_a required>{ops}</select></div>
+              <div><label>Cliente B</label><select name=id_b required>{ops}</select></div>
+            </div>
+            <label class=toggle-row><input type=checkbox name=avisar value=1 checked>
+              Avisar os dois no WhatsApp</label>
+            <button type=submit>Trocar horários</button>
+          </form>
+        </div>"""
+    espera = agenda.lista_espera_do_dia(d)
+    if espera:
+        lis = "".join(
+            f"<li>{e(x.get('telefone'))} · {e(x.get('servico') or '')}"
+            f"{(' · ' + e(x['barbeiro'])) if x.get('barbeiro') else ''}</li>"
+            for x in espera
+        )
+        corpo += f"""
+        <div class=card>
+          <h3>Lista de espera</h3>
+          <ul class=gcal-lista>{lis}</ul>
+          <p class=vazio>Quando abrir vaga (cancelamento), o bot avisa automaticamente.
+          Você também pode chamar pelo WhatsApp.</p>
+        </div>"""
     if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
         corpo = (
             '<div class="card"><p class="aviso">Defina o nome do seu salão em '
@@ -1076,6 +1182,136 @@ def cancelar(id: int = Form(...), data: str = Form(...)):
     if row:
         agenda.cancelar(row["telefone"], id)
     return RedirectResponse(f"/?data={data}", status_code=303)
+
+
+def _enviar_whats_cliente(telefone: str, texto: str) -> None:
+    from barbearia import operacao
+    sid = int(tenancy.salao_id())
+    instance = contas.instance_evolution(sid)
+    operacao.enviar_ou_enfileirar(telefone, texto, instance=instance, salao_id=sid)
+
+
+@app.post("/agenda/confirmar", dependencies=[Depends(autenticar)])
+def agenda_confirmar(id: int = Form(...), data: str = Form(...)):
+    try:
+        agenda.confirmar_pendente(id)
+    except agenda.ErroAgenda as exc:
+        return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/lembrete", dependencies=[Depends(autenticar)])
+def agenda_lembrete_manual(id: int = Form(...), data: str = Form(...)):
+    ag = agenda.obter_agendamento(id)
+    if not ag or ag.get("status") not in ("confirmado", "pendente"):
+        return RedirectResponse(f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."), status_code=303)
+    ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
+    cfg = autonomia.lembrete()
+    txt = autonomia.render_modelo(
+        cfg.get("modelo") or "",
+        nome=(ag.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        servico=ag.get("servico") or "",
+        barbeiro=ag.get("barbeiro") or "",
+        hora=ini.strftime("%H:%M"),
+        data=ini.strftime("%d/%m"),
+        dia_semana=agenda.DIAS_SEMANA[ini.weekday()],
+    )
+    extras = []
+    if cfg.get("incluir_endereco") and db.endereco():
+        extras.append(f"📍 {db.endereco()}")
+    if (cfg.get("maps_url") or "").strip():
+        extras.append((cfg.get("maps_url") or "").strip())
+    if extras:
+        txt = txt.rstrip() + "\n" + "\n".join(extras)
+    _enviar_whats_cliente(ag["telefone"], txt)
+    agenda.marcar_lembrete_enviado(id)
+    return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/chamar-proximo", dependencies=[Depends(autenticar)])
+def agenda_chamar_proximo(id: int = Form(...), data: str = Form(...)):
+    nxt = agenda.proximo_do_dia(id)
+    if not nxt:
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Não há próximo cliente neste barbeiro."),
+            status_code=303,
+        )
+    cfg = autonomia.fila()
+    ini = datetime.strptime(nxt["inicio"], "%Y-%m-%d %H:%M")
+    txt = autonomia.render_modelo(
+        cfg.get("modelo_proximo") or "",
+        nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        servico=nxt.get("servico") or "",
+        barbeiro=nxt.get("barbeiro") or "",
+        hora=ini.strftime("%H:%M"),
+    )
+    _enviar_whats_cliente(nxt["telefone"], txt)
+    return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/avisar-atraso", dependencies=[Depends(autenticar)])
+def agenda_avisar_atraso(
+    id: int = Form(...), data: str = Form(...), atraso_min: int = Form(15),
+):
+    nxt = agenda.proximo_do_dia(id)
+    if not nxt:
+        return RedirectResponse(
+            f"/?data={quote(data)}&erro=" + quote("Não há próximo para avisar."),
+            status_code=303,
+        )
+    cfg = autonomia.fila()
+    txt = autonomia.render_modelo(
+        cfg.get("modelo_atraso") or "",
+        nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        barbeiro=nxt.get("barbeiro") or "",
+        atraso_min=str(int(atraso_min) or 15),
+        servico=nxt.get("servico") or "",
+    )
+    _enviar_whats_cliente(nxt["telefone"], txt)
+    return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/falta", dependencies=[Depends(autenticar)])
+def agenda_falta(id: int = Form(...), data: str = Form(...), avisar: str = Form("0")):
+    try:
+        r = agenda.marcar_falta(id)
+    except agenda.ErroAgenda as exc:
+        return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
+    if avisar in ("1", "on", "true", "sim"):
+        cfg = autonomia.falta()
+        txt = autonomia.render_modelo(
+            cfg.get("modelo") or "",
+            nome=(r.get("nome") or "").split(" ")[0] or "cliente",
+            servico=r.get("servico") or "",
+            barbeiro=r.get("barbeiro") or "",
+        )
+        _enviar_whats_cliente(r["telefone"], txt)
+    return RedirectResponse(f"/?data={quote(data)}", status_code=303)
+
+
+@app.post("/agenda/trocar", dependencies=[Depends(autenticar)])
+def agenda_trocar(
+    id_a: int = Form(...), id_b: int = Form(...), data: str = Form(...),
+    avisar: str = Form("0"),
+):
+    try:
+        agenda.trocar_horarios(id_a, id_b)
+    except agenda.ErroAgenda as exc:
+        return RedirectResponse(f"/?data={quote(data)}&erro=" + quote(str(exc)), status_code=303)
+    if avisar in ("1", "on", "true", "sim"):
+        for aid in (id_a, id_b):
+            ag = agenda.obter_agendamento(aid)
+            if not ag:
+                continue
+            ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
+            txt = (
+                f"Fala {(ag.get('nome_cliente') or '').split(' ')[0] or 'cliente'}! "
+                f"Seu horário foi ajustado para {agenda.DIAS_SEMANA[ini.weekday()]} "
+                f"{ini.strftime('%d/%m')} às {ini.strftime('%H:%M')} "
+                f"com {ag.get('barbeiro')}."
+            )
+            _enviar_whats_cliente(ag["telefone"], txt)
+    return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
 def _html_almoco_bloco(prefix: str, bloco: dict | None) -> str:
@@ -1561,6 +1797,13 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       — conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
       <button type=submit>Salvar perfil</button>
     </form>
+    </div>
+    <div class=card>
+      <h2>Autonomia do salão</h2>
+      <p class=vazio>Treino da IA, lembretes, fila, retenção, faltas, pós-atendimento e Clube.</p>
+      <p><a class=text-link href="/configuracoes"
+        style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
+        border-radius:12px;font-weight:650;text-decoration:none">Abrir Automações</a></p>
     </div>"""
     return pagina("Perfil", corpo)
 
@@ -1589,6 +1832,432 @@ def salvar_salao(
     except ValueError as exc:
         return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/salao?ok=1", status_code=303)
+
+
+def _radio(nome: str, valor: str, atual: str, rotulo: str) -> str:
+    chk = " checked" if atual == valor else ""
+    return (
+        f'<label><input type=radio name="{e(nome)}" value="{e(valor)}"{chk}> '
+        f"{e(rotulo)}</label>"
+    )
+
+
+@app.get("/configuracoes", dependencies=[Depends(autenticar_dono)])
+def ver_configuracoes(ok: str | None = None, erro: str | None = None):
+    ia = autonomia.ia()
+    lem = autonomia.lembrete()
+    fila = autonomia.fila()
+    ret = autonomia.retencao()
+    pos = autonomia.pos()
+    fal = autonomia.falta()
+    clube = autonomia.clube()
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+    dias_h = ""
+    for i, nome in enumerate(agenda.DIAS_SEMANA):
+        atual = (ia.get("horarios") or {}).get(str(i), "")
+        if not atual and str(i) not in (ia.get("horarios") or {}):
+            faixa = config.HORARIO_FUNCIONAMENTO.get(i)
+            atual = f"{faixa[0]}-{faixa[1]}" if faixa else "fechado"
+        elif not atual:
+            atual = "fechado"
+        dias_h += (
+            f'<div><label>{e(nome)}</label>'
+            f'<input name="hora_{i}" value="{e(str(atual))}" '
+            f'placeholder="09:00-19:00 ou fechado"></div>'
+        )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">AUTONOMIA</span>
+      <h1>Automações</h1>
+      <p>Ligue/desligue o que a IA e o WhatsApp fazem sozinhos. O manual fica na Agenda.</p>
+    </section>
+    {msg}
+    <form method=post action=/configuracoes class=stack-form>
+      <div class=card>
+        <h2>1. IA no WhatsApp</h2>
+        <div class=toggle-row>
+          {_radio("ia_modo", "automatico", ia.get("modo") or "automatico", "Automático")}
+          {_radio("ia_modo", "manual", ia.get("modo") or "automatico", "Manual (pausa IA)")}
+        </div>
+        <div class=toggle-row>
+          {_radio("ia_confirmacao", "automatica", ia.get("confirmacao") or "automatica",
+                  "Confirmar horário automaticamente")}
+          {_radio("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
+                  "Deixar pendente para eu aprovar")}
+        </div>
+        <label>Tom de voz / personalidade</label>
+        <textarea name=ia_tom maxlength=500>{e(ia.get("tom") or "")}</textarea>
+        <label>Base de conhecimento (treinamento)</label>
+        <textarea name=ia_conhecimento maxlength=4000>{e(ia.get("conhecimento") or "")}</textarea>
+        <label>Instruções extras</label>
+        <textarea name=ia_extras maxlength=2000>{e(ia.get("instrucoes_extras") or "")}</textarea>
+        <label>Pausa automática ao responder no zap (minutos, 0=off)</label>
+        <input name=ia_pausa_min type=number min=0 max=240
+          value="{int(ia.get('pausa_ao_responder_min') or 0)}">
+        <h3>Horários que a IA usa</h3>
+        <p class=vazio>Formato <code>09:00-19:00</code> ou <code>fechado</code>.</p>
+        <div class=form-row>{dias_h}</div>
+      </div>
+      <div class=card>
+        <h2>2. Lembretes</h2>
+        <div class=toggle-row>
+          {_radio("lem_modo", "automatico", lem.get("modo") or "automatico", "Automático")}
+          {_radio("lem_modo", "manual", lem.get("modo") or "automatico", "Só manual na Agenda")}
+        </div>
+        <label>Antecedência (minutos)</label>
+        <input name=lem_min type=number min=5 max=1440 value="{int(lem.get('antecedencia_min') or 120)}">
+        <label>Modelo da mensagem</label>
+        <textarea name=lem_modelo maxlength=800>{e(lem.get("modelo") or "")}</textarea>
+        <label>Link do Google Maps (opcional)</label>
+        <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
+        <label class=toggle-row><input type=checkbox name=lem_end value=1
+          {"checked" if lem.get("incluir_endereco") else ""}> Incluir endereço</label>
+      </div>
+      <div class=card>
+        <h2>3. Fila (próximo / atraso)</h2>
+        <label>Modelo “chamar próximo”</label>
+        <textarea name=fila_proximo maxlength=500>{e(fila.get("modelo_proximo") or "")}</textarea>
+        <label>Modelo “avisar atraso”</label>
+        <textarea name=fila_atraso maxlength=500>{e(fila.get("modelo_atraso") or "")}</textarea>
+      </div>
+      <div class=card>
+        <h2>4. Clientes sumidos (retenção)</h2>
+        <div class=toggle-row>
+          {_radio("ret_modo", "off", ret.get("modo") or "manual", "Desligado")}
+          {_radio("ret_modo", "manual", ret.get("modo") or "manual", "Só manual")}
+          {_radio("ret_modo", "automatico", ret.get("modo") or "manual", "Automático")}
+        </div>
+        <label>Dias sem corte</label>
+        <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
+        <label>Modelo do convite</label>
+        <textarea name=ret_modelo maxlength=500>{e(ret.get("modelo") or "")}</textarea>
+      </div>
+      <div class=card>
+        <h2>5. Faltas e pós-atendimento</h2>
+        <label>Exigir confirmação manual após N faltas</label>
+        <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
+        <label>Modelo mensagem de falta</label>
+        <textarea name=fal_modelo maxlength=500>{e(fal.get("modelo") or "")}</textarea>
+        <div class=toggle-row>
+          {_radio("pos_modo", "off", pos.get("modo") or "automatico", "Pós off")}
+          {_radio("pos_modo", "manual", pos.get("modo") or "automatico", "Pós manual")}
+          {_radio("pos_modo", "automatico", pos.get("modo") or "automatico", "Pós automático")}
+        </div>
+        <label>Minutos após o horário para pedir avaliação / Google</label>
+        <input name=pos_min type=number min=5 max=1440 value="{int(pos.get('minutos_apos') or 30)}">
+        <label>Link Google (avaliações)</label>
+        <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
+        <label>Modelo pós-atendimento</label>
+        <textarea name=pos_modelo maxlength=500>{e(pos.get("modelo") or "")}</textarea>
+      </div>
+      <div class=card>
+        <h2>6. Clube de Assinatura</h2>
+        <label class=toggle-row><input type=checkbox name=clube_ativo value=1
+          {"checked" if clube.get("ativo") else ""}> Ativar Clube (padrão: desligado)</label>
+        <div class=toggle-row>
+          {_radio("clube_cob", "manual", clube.get("cobranca_modo") or "manual", "Cobrança manual")}
+          {_radio("clube_cob", "automatico", clube.get("cobranca_modo") or "manual", "Cobrança automática")}
+        </div>
+        <label>Dias antes do vencimento para avisar</label>
+        <input name=clube_dias type=number min=0 max=14
+          value="{int(clube.get('dias_antes_cobranca') or 2)}">
+        <label>Chave Pix</label>
+        <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
+        <label>Modelo cobrança</label>
+        <textarea name=clube_modelo maxlength=500>{e(clube.get("modelo_cobranca") or "")}</textarea>
+        <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
+      </div>
+      <button type=submit>Salvar automações</button>
+    </form>
+    """
+    return pagina("Automações", corpo)
+
+
+@app.post("/configuracoes", dependencies=[Depends(autenticar_dono)])
+async def salvar_configuracoes(request: Request):
+    form = await request.form()
+    horarios = {}
+    for i in range(7):
+        v = (form.get(f"hora_{i}") or "").strip()
+        if v:
+            horarios[str(i)] = None if v.lower() in ("fechado", "null", "none", "-") else v
+    autonomia.salvar_ia({
+        "modo": form.get("ia_modo") or "automatico",
+        "confirmacao": form.get("ia_confirmacao") or "automatica",
+        "tom": form.get("ia_tom") or "",
+        "conhecimento": form.get("ia_conhecimento") or "",
+        "instrucoes_extras": form.get("ia_extras") or "",
+        "pausa_ao_responder_min": form.get("ia_pausa_min") or 30,
+        "horarios": horarios,
+    })
+    autonomia.salvar_lembrete({
+        "modo": form.get("lem_modo") or "automatico",
+        "antecedencia_min": form.get("lem_min") or 120,
+        "modelo": form.get("lem_modelo") or "",
+        "maps_url": form.get("lem_maps") or "",
+        "incluir_endereco": form.get("lem_end") in ("1", "on"),
+    })
+    autonomia.salvar_fila({
+        "modelo_proximo": form.get("fila_proximo") or "",
+        "modelo_atraso": form.get("fila_atraso") or "",
+    })
+    autonomia.salvar_retencao({
+        "modo": form.get("ret_modo") or "manual",
+        "dias_sem_corte": form.get("ret_dias") or 20,
+        "modelo": form.get("ret_modelo") or "",
+    })
+    autonomia.salvar_falta({
+        "exigir_confirmacao_apos": form.get("fal_n") or 2,
+        "modelo": form.get("fal_modelo") or "",
+    })
+    autonomia.salvar_pos({
+        "modo": form.get("pos_modo") or "automatico",
+        "minutos_apos": form.get("pos_min") or 30,
+        "link_google": form.get("pos_link") or "",
+        "modelo": form.get("pos_modelo") or "",
+    })
+    autonomia.salvar_clube({
+        "ativo": form.get("clube_ativo") in ("1", "on"),
+        "cobranca_modo": form.get("clube_cob") or "manual",
+        "dias_antes_cobranca": form.get("clube_dias") or 2,
+        "pix": form.get("clube_pix") or "",
+        "modelo_cobranca": form.get("clube_modelo") or "",
+    })
+    return RedirectResponse("/configuracoes?ok=" + quote("Automações salvas."), status_code=303)
+
+
+@app.get("/clientes-sumidos", dependencies=[Depends(autenticar_dono)])
+def ver_clientes_sumidos(ok: str | None = None):
+    cfg = autonomia.retencao()
+    dias = int(cfg.get("dias_sem_corte") or 20)
+    lista = agenda.clientes_sumidos(dias)
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
+    linhas = "".join(
+        "<li>"
+        f'<span class="titulo">{e(c.get("nome") or c["telefone"])}</span> '
+        f'<small>último {e((c.get("ultimo") or "")[:16])}</small> '
+        f'<form method=post action=/clientes-sumidos/convidar style="display:inline;margin-left:8px">'
+        f'<input type=hidden name=telefone value="{e(c["telefone"])}">'
+        f'<button type=submit>Convidar no WhatsApp</button></form></li>'
+        for c in lista
+    ) or '<p class="vazio">Ninguém sumido neste critério.</p>'
+    return pagina("Clientes sumidos", f"""
+    <section class="page-head">
+      <span class="eyebrow">RETENÇÃO</span>
+      <h1>Clientes sumidos</h1>
+      <p>Sem corte há mais de {dias} dias. Ajuste em
+      <a class=text-link href="/configuracoes">Automações</a>.</p>
+    </section>
+    {msg}
+    <div class=card><ul class=gcal-lista>{linhas}</ul></div>
+    """)
+
+
+@app.post("/clientes-sumidos/convidar", dependencies=[Depends(autenticar_dono)])
+def convidar_cliente_sumido(telefone: str = Form(...)):
+    cfg = autonomia.retencao()
+    cli = db.obter_cliente(telefone) or {}
+    txt = autonomia.render_modelo(
+        cfg.get("modelo") or "",
+        nome=(cli.get("nome") or "").split(" ")[0] or "cliente",
+    )
+    _enviar_whats_cliente(telefone, txt)
+    return RedirectResponse(
+        "/clientes-sumidos?ok=" + quote("Convite enviado."), status_code=303,
+    )
+
+
+@app.get("/clube", dependencies=[Depends(autenticar_dono)])
+def ver_clube(ok: str | None = None, erro: str | None = None):
+    if not autonomia.clube().get("ativo"):
+        return RedirectResponse(
+            "/configuracoes?erro=" + quote("Ative o Clube em Automações primeiro."),
+            status_code=303,
+        )
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+    planos = db.listar_clube_planos(so_ativos=False)
+    membros = db.listar_clube_membros()
+    cfg = autonomia.clube()
+    pl_html = "".join(
+        f"<li><b>{e(p['nome'])}</b> — R$ {float(p['valor_mensal']):.2f}/mês "
+        f"(dia {int(p['dia_cobranca'])}) "
+        f"<small>{e(p.get('beneficios') or '')}</small></li>"
+        for p in planos
+    ) or '<p class="vazio">Nenhum plano ainda.</p>'
+    op_planos = "".join(
+        f'<option value="{p["id"]}">{e(p["nome"])}</option>' for p in planos if p.get("ativo")
+    )
+    mb_html = "".join(
+        "<li>"
+        f'<span class="titulo">{e(m.get("nome") or m["telefone"])}</span> · '
+        f'{e(m.get("plano_nome") or "")} · R$ {float(m["valor"]):.2f} · '
+        f'vence {e(m.get("proximo_vencimento") or "")} · '
+        f'<b>{e(m.get("status_pagamento") or "")}</b> '
+        f'<form method=post action=/clube/pagar style="display:inline">'
+        f'<input type=hidden name=membro_id value="{m["id"]}">'
+        f'<button type=submit>Marcar pago</button></form> '
+        f'<form method=post action=/clube/cobrar style="display:inline">'
+        f'<input type=hidden name=membro_id value="{m["id"]}">'
+        f'<button type=submit>Cobrar no WhatsApp</button></form></li>'
+        for m in membros
+    ) or '<p class="vazio">Nenhum membro.</p>'
+    return pagina("Clube", f"""
+    <section class="page-head">
+      <span class="eyebrow">ASSINATURA</span>
+      <h1>Clube</h1>
+      <p>Planos e membros. Pix: <code>{e(cfg.get("pix") or "(não cadastrado)")}</code></p>
+    </section>
+    {msg}
+    <div class=card>
+      <h2>Planos</h2>
+      <ul class=gcal-lista>{pl_html}</ul>
+      <form method=post action=/clube/plano class=stack-form>
+        <div class=form-row>
+          <div><label>Nome</label><input name=nome required maxlength=80></div>
+          <div><label>Valor mensal</label><input name=valor required inputmode=decimal></div>
+        </div>
+        <div class=form-row>
+          <div><label>Dia cobrança</label><input name=dia type=number min=1 max=28 value=10></div>
+          <div><label>Benefícios</label><input name=beneficios maxlength=500></div>
+        </div>
+        <button type=submit>Criar plano</button>
+      </form>
+    </div>
+    <div class=card>
+      <h2>Membros</h2>
+      <ul class=gcal-lista>{mb_html}</ul>
+      <form method=post action=/clube/membro class=stack-form>
+        <div class=form-row>
+          <div><label>WhatsApp</label><input name=telefone required maxlength=20></div>
+          <div><label>Nome</label><input name=nome maxlength=80></div>
+        </div>
+        <div class=form-row>
+          <div><label>Plano</label><select name=plano_id required>{op_planos}</select></div>
+          <div><label>Valor (opcional)</label><input name=valor inputmode=decimal
+            placeholder="usa o do plano"></div>
+        </div>
+        <button type=submit>Adicionar membro</button>
+      </form>
+    </div>
+    """)
+
+
+@app.post("/clube/plano", dependencies=[Depends(autenticar_dono)])
+def clube_criar_plano(
+    nome: str = Form(...), valor: str = Form(...), dia: int = Form(10),
+    beneficios: str = Form(""),
+):
+    if not autonomia.clube().get("ativo"):
+        return RedirectResponse("/configuracoes", status_code=303)
+    try:
+        db.salvar_clube_plano(
+            nome=nome, valor_mensal=float(str(valor).replace(",", ".")),
+            beneficios=beneficios, dia_cobranca=dia,
+        )
+    except (ValueError, TypeError) as exc:
+        return RedirectResponse("/clube?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/clube?ok=" + quote("Plano salvo."), status_code=303)
+
+
+@app.post("/clube/membro", dependencies=[Depends(autenticar_dono)])
+def clube_add_membro(
+    telefone: str = Form(...), nome: str = Form(""), plano_id: int = Form(...),
+    valor: str = Form(""),
+):
+    if not autonomia.clube().get("ativo"):
+        return RedirectResponse("/configuracoes", status_code=303)
+    tel = db.normalizar_telefone(telefone) or telefone.strip()
+    planos = {p["id"]: p for p in db.listar_clube_planos()}
+    plano = planos.get(int(plano_id))
+    if not plano:
+        return RedirectResponse("/clube?erro=" + quote("Plano inválido."), status_code=303)
+    try:
+        v = float(str(valor).replace(",", ".")) if (valor or "").strip() else float(plano["valor_mensal"])
+    except ValueError:
+        return RedirectResponse("/clube?erro=" + quote("Valor inválido."), status_code=303)
+    hoje = agenda.agora().date()
+    dia = int(plano["dia_cobranca"])
+    prox = hoje.replace(day=min(dia, 28))
+    if prox <= hoje:
+        mes = hoje.month + 1
+        ano = hoje.year + (1 if mes > 12 else 0)
+        mes = 1 if mes > 12 else mes
+        prox = hoje.replace(year=ano, month=mes, day=min(dia, 28))
+    with db.conexao() as con:
+        con.execute(
+            """INSERT INTO clube_membros
+               (salao_id, telefone, nome, plano_id, valor, dia_cobranca, inicio,
+                proximo_vencimento, status_pagamento)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'em_dia')""",
+            (
+                db._sid(), tel, (nome or "").strip()[:80], int(plano_id), v,
+                dia, hoje.isoformat(), prox.isoformat(),
+            ),
+        )
+    db.salvar_cliente(tel, nome=(nome or "").strip()[:80] or None)
+    return RedirectResponse("/clube?ok=" + quote("Membro adicionado."), status_code=303)
+
+
+@app.post("/clube/pagar", dependencies=[Depends(autenticar_dono)])
+def clube_pagar(membro_id: int = Form(...)):
+    with db.conexao() as con:
+        m = con.execute(
+            "SELECT * FROM clube_membros WHERE salao_id = ? AND id = ?",
+            (db._sid(), membro_id),
+        ).fetchone()
+        if not m:
+            return RedirectResponse("/clube?erro=" + quote("Membro não encontrado."), status_code=303)
+        hoje = agenda.agora().date()
+        con.execute(
+            """INSERT INTO clube_pagamentos
+               (salao_id, membro_id, competencia, valor, pago_em)
+               VALUES (?, ?, ?, ?, ?)""",
+            (db._sid(), membro_id, hoje.isoformat()[:7], m["valor"], hoje.isoformat()),
+        )
+        dia = int(m["dia_cobranca"])
+        mes = hoje.month + 1
+        ano = hoje.year + (1 if mes > 12 else 0)
+        mes = 1 if mes > 12 else mes
+        prox = hoje.replace(year=ano, month=mes, day=min(dia, 28))
+        con.execute(
+            """UPDATE clube_membros
+               SET status_pagamento = 'em_dia', proximo_vencimento = ?
+               WHERE salao_id = ? AND id = ?""",
+            (prox.isoformat(), db._sid(), membro_id),
+        )
+    return RedirectResponse("/clube?ok=" + quote("Pagamento registrado."), status_code=303)
+
+
+@app.post("/clube/cobrar", dependencies=[Depends(autenticar_dono)])
+def clube_cobrar(membro_id: int = Form(...)):
+    cfg = autonomia.clube()
+    with db.conexao() as con:
+        m = con.execute(
+            """SELECT m.*, p.nome AS plano_nome FROM clube_membros m
+               JOIN clube_planos p ON p.id = m.plano_id
+               WHERE m.salao_id = ? AND m.id = ?""",
+            (db._sid(), membro_id),
+        ).fetchone()
+    if not m:
+        return RedirectResponse("/clube?erro=" + quote("Membro não encontrado."), status_code=303)
+    txt = autonomia.render_modelo(
+        cfg.get("modelo_cobranca") or "",
+        nome=(m["nome"] or "").split(" ")[0] or "cliente",
+        plano=m["plano_nome"],
+        valor=f"{float(m['valor']):.2f}",
+        pix=cfg.get("pix") or "",
+    )
+    _enviar_whats_cliente(m["telefone"], txt)
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clube_membros SET ultima_cobranca_em = ? WHERE salao_id = ? AND id = ?",
+            (agenda.agora().date().isoformat(), db._sid(), membro_id),
+        )
+    return RedirectResponse("/clube?ok=" + quote("Cobrança enviada."), status_code=303)
 
 
 @app.get("/sem-chat", dependencies=[Depends(autenticar_dono)])

@@ -80,12 +80,14 @@ CREATE TABLE IF NOT EXISTS agendamentos (
     preco REAL,
     inicio TEXT NOT NULL,   -- 'AAAA-MM-DD HH:MM'
     fim TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'confirmado',  -- confirmado | cancelado
+    status TEXT NOT NULL DEFAULT 'confirmado',  -- confirmado | pendente | cancelado | falta
     lembrete_vespera INTEGER NOT NULL DEFAULT 0,
     lembrete_proximo INTEGER NOT NULL DEFAULT 0,
     pedido_avaliacao INTEGER NOT NULL DEFAULT 0,
     nota INTEGER,
     comentario TEXT,
+    observacoes TEXT,
+    faltas_cliente INTEGER NOT NULL DEFAULT 0,
     criado_em TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_ag_salao_barbeiro_inicio ON agendamentos (salao_id, barbeiro, inicio);
@@ -153,6 +155,58 @@ CREATE INDEX IF NOT EXISTS idx_fila_envio_pendente
     ON fila_envio (salao_id, enviado_em, proximo_em);
 
 {_DDL_CONFIGURACOES};
+
+CREATE TABLE IF NOT EXISTS reservas_temp (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    barbeiro TEXT NOT NULL,
+    inicio TEXT NOT NULL,
+    fim TEXT NOT NULL,
+    expira_em REAL NOT NULL,
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_reservas_temp_salao_exp
+    ON reservas_temp (salao_id, expira_em);
+
+CREATE TABLE IF NOT EXISTS clube_planos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    nome TEXT NOT NULL,
+    valor_mensal REAL NOT NULL,
+    beneficios TEXT NOT NULL DEFAULT '',
+    dia_cobranca INTEGER NOT NULL DEFAULT 10,
+    ativo INTEGER NOT NULL DEFAULT 1,
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS clube_membros (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    nome TEXT,
+    plano_id INTEGER NOT NULL,
+    valor REAL NOT NULL,
+    dia_cobranca INTEGER NOT NULL,
+    inicio TEXT NOT NULL,
+    proximo_vencimento TEXT NOT NULL,
+    status_pagamento TEXT NOT NULL DEFAULT 'em_dia',
+    ativo INTEGER NOT NULL DEFAULT 1,
+    ultima_cobranca_em TEXT,
+    FOREIGN KEY (plano_id) REFERENCES clube_planos(id)
+);
+CREATE INDEX IF NOT EXISTS idx_clube_membros_salao ON clube_membros (salao_id, ativo);
+
+CREATE TABLE IF NOT EXISTS clube_pagamentos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    membro_id INTEGER NOT NULL,
+    competencia TEXT NOT NULL,
+    valor REAL NOT NULL,
+    pago_em TEXT,
+    cobranca_enviada INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 # colunas adicionadas depois da primeira versão (para quem já tem o banco criado)
@@ -161,12 +215,18 @@ MIGRACOES = {
         "avisos": "TEXT NOT NULL DEFAULT '[]'",
         "followup_em": "REAL NOT NULL DEFAULT 0",  # último toque de conversa esquecida
     },
-    "clientes": {"aceita_mensagens": "INTEGER NOT NULL DEFAULT 1"},
+    "clientes": {
+        "aceita_mensagens": "INTEGER NOT NULL DEFAULT 1",
+        "faltas": "INTEGER NOT NULL DEFAULT 0",
+        "ultimo_resgate_em": "TEXT",
+    },
     "agendamentos": {"lembrete_vespera": "INTEGER NOT NULL DEFAULT 0",
                      "lembrete_proximo": "INTEGER NOT NULL DEFAULT 0",
                      "pedido_avaliacao": "INTEGER NOT NULL DEFAULT 0",
                      "nota": "INTEGER", "comentario": "TEXT",
-                     "google_event_id": "TEXT"},
+                     "google_event_id": "TEXT",
+                     "observacoes": "TEXT",
+                     "finalizado_em": "TEXT"},
     "saloes": {
         "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
         "evolution_instance": "TEXT NOT NULL DEFAULT ''",
@@ -1175,3 +1235,146 @@ def estoque_baixo() -> list[dict[str, Any]]:
         i for i in listar_estoque()
         if float(i["minimo"] or 0) > 0 and float(i["quantidade"] or 0) <= float(i["minimo"])
     ]
+
+
+# ---------- autonomia: reservas temporárias / faltas / clube ----------
+def limpar_reservas_expiradas() -> None:
+    import time
+    with conexao() as con:
+        con.execute(
+            "DELETE FROM reservas_temp WHERE salao_id = ? AND expira_em < ?",
+            (_sid(), time.time()),
+        )
+
+
+def reservar_horario_temp(
+    telefone: str, barbeiro: str, inicio: str, fim: str, *, ttl_seg: int = 180,
+) -> int:
+    """Pré-reserva (negociação) — some dos livres até expirar ou confirmar."""
+    import time
+    limpar_reservas_expiradas()
+    sid = _sid()
+    expira = time.time() + max(30, min(int(ttl_seg), 900))
+    with conexao() as con:
+        # uma reserva ativa por telefone
+        con.execute(
+            "DELETE FROM reservas_temp WHERE salao_id = ? AND telefone = ?",
+            (sid, telefone),
+        )
+        cur = con.execute(
+            """INSERT INTO reservas_temp
+               (salao_id, telefone, barbeiro, inicio, fim, expira_em)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (sid, telefone, barbeiro, inicio, fim, expira),
+        )
+        return int(cur.lastrowid)
+
+
+def liberar_reservas_telefone(telefone: str) -> None:
+    with conexao() as con:
+        con.execute(
+            "DELETE FROM reservas_temp WHERE salao_id = ? AND telefone = ?",
+            (_sid(), telefone),
+        )
+
+
+def reservas_ativas(barbeiro: str | None = None) -> list[dict[str, Any]]:
+    limpar_reservas_expiradas()
+    import time
+    q = """SELECT * FROM reservas_temp
+           WHERE salao_id = ? AND expira_em >= ?"""
+    args: list[Any] = [_sid(), time.time()]
+    if barbeiro:
+        q += " AND barbeiro = ?"
+        args.append(barbeiro)
+    with conexao() as con:
+        return [dict(r) for r in con.execute(q, args).fetchall()]
+
+
+def registrar_falta_cliente(telefone: str) -> int:
+    sid = _sid()
+    with conexao() as con:
+        con.execute("INSERT OR IGNORE INTO clientes (salao_id, telefone) VALUES (?, ?)", (sid, telefone))
+        con.execute(
+            "UPDATE clientes SET faltas = COALESCE(faltas, 0) + 1 WHERE salao_id = ? AND telefone = ?",
+            (sid, telefone),
+        )
+        row = con.execute(
+            "SELECT faltas FROM clientes WHERE salao_id = ? AND telefone = ?",
+            (sid, telefone),
+        ).fetchone()
+        return int(row["faltas"] if row else 0)
+
+
+def faltas_cliente(telefone: str) -> int:
+    with conexao() as con:
+        row = con.execute(
+            "SELECT faltas FROM clientes WHERE salao_id = ? AND telefone = ?",
+            (_sid(), telefone),
+        ).fetchone()
+        return int(row["faltas"] or 0) if row else 0
+
+
+def listar_clube_planos(*, so_ativos: bool = True) -> list[dict[str, Any]]:
+    q = "SELECT * FROM clube_planos WHERE salao_id = ?"
+    if so_ativos:
+        q += " AND ativo = 1"
+    q += " ORDER BY nome"
+    with conexao() as con:
+        return [dict(r) for r in con.execute(q, (_sid(),)).fetchall()]
+
+
+def salvar_clube_plano(
+    *,
+    plano_id: int | None = None,
+    nome: str,
+    valor_mensal: float,
+    beneficios: str = "",
+    dia_cobranca: int = 10,
+) -> int:
+    sid = _sid()
+    nome = (nome or "").strip()[:80]
+    if not nome:
+        raise ValueError("Nome do plano obrigatório.")
+    dia = max(1, min(int(dia_cobranca), 28))
+    with conexao() as con:
+        if plano_id:
+            con.execute(
+                """UPDATE clube_planos
+                   SET nome = ?, valor_mensal = ?, beneficios = ?, dia_cobranca = ?
+                   WHERE salao_id = ? AND id = ?""",
+                (nome, float(valor_mensal), (beneficios or "")[:500], dia, sid, plano_id),
+            )
+            return int(plano_id)
+        cur = con.execute(
+            """INSERT INTO clube_planos
+               (salao_id, nome, valor_mensal, beneficios, dia_cobranca)
+               VALUES (?, ?, ?, ?, ?)""",
+            (sid, nome, float(valor_mensal), (beneficios or "")[:500], dia),
+        )
+        return int(cur.lastrowid)
+
+
+def listar_clube_membros(*, so_ativos: bool = True) -> list[dict[str, Any]]:
+    q = """SELECT m.*, p.nome AS plano_nome
+           FROM clube_membros m
+           JOIN clube_planos p ON p.id = m.plano_id
+           WHERE m.salao_id = ?"""
+    if so_ativos:
+        q += " AND m.ativo = 1"
+    q += " ORDER BY m.proximo_vencimento, m.nome"
+    with conexao() as con:
+        return [dict(r) for r in con.execute(q, (_sid(),)).fetchall()]
+
+
+def membro_clube_por_telefone(telefone: str) -> dict[str, Any] | None:
+    with conexao() as con:
+        row = con.execute(
+            """SELECT m.*, p.nome AS plano_nome
+               FROM clube_membros m
+               JOIN clube_planos p ON p.id = m.plano_id
+               WHERE m.salao_id = ? AND m.telefone = ? AND m.ativo = 1
+               LIMIT 1""",
+            (_sid(), telefone),
+        ).fetchone()
+        return dict(row) if row else None
