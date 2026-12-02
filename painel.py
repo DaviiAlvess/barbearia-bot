@@ -915,6 +915,46 @@ def _html_almoco_bloco(prefix: str, bloco: dict | None) -> str:
     )
 
 
+def _btn_remover_bloqueio(r: dict) -> str:
+    return (
+        f"<form method=post action=/desbloquear style='margin:0'>"
+        f"<input type=hidden name=bloqueio_id value={int(r['id'])}>"
+        f"<input type=hidden name=data value={e(r['data'])}>"
+        f"<input type=hidden name=barbeiro value=\"{e(r['barbeiro'] or '')}\">"
+        f"<input type=hidden name=hora_inicio value=\"{e(r.get('hora_inicio') or '')}\">"
+        f"<input type=hidden name=hora_fim value=\"{e(r.get('hora_fim') or '')}\">"
+        f"<button type=submit class=perigo>Tirar</button></form>"
+    )
+
+
+def _linhas_almoco_por_dia(
+    por_dia: dict,
+    *,
+    action_tirar: str,
+    extra_hidden: str = "",
+) -> str:
+    """Tabela do que está personalizado por dia + botão Tirar."""
+    linhas = ""
+    for i, nome_dia in enumerate(agenda.DIAS_SEMANA):
+        if str(i) not in (por_dia or {}):
+            continue
+        bloco = por_dia.get(str(i))
+        txt = "sem almoço" if bloco is None else f"{bloco['inicio']}–{bloco['fim']}"
+        linhas += (
+            f"<tr><td>{e(nome_dia)}</td><td>{e(txt)}</td>"
+            f"<td><form method=post action={action_tirar} style='margin:0'>"
+            f"{extra_hidden}"
+            f"<input type=hidden name=weekday value={i}>"
+            f"<button type=submit class=perigo>Tirar</button></form></td></tr>"
+        )
+    if not linhas:
+        return "<p class=vazio>Nenhum dia personalizado. Vale o almoço fixo.</p>"
+    return (
+        "<table><tr><th>Dia</th><th>Almoço</th><th></th></tr>"
+        + linhas + "</table>"
+    )
+
+
 @app.get("/bloqueios")
 def ver_bloqueios(
     user: dict[str, Any] = Depends(autenticar),
@@ -931,10 +971,10 @@ def ver_bloqueios(
             f'<div><label>Quem</label><select name=barbeiro>'
             f'<option selected value="{e(nome_fix)}">{e(nome_fix)}</option></select></div>'
         )
-        titulo = "Minha agenda (folga e ausência)"
+        titulo = "Bloquear ou liberar horário"
         ajuda = (
-            "Dia inteiro = folga. Com início e fim = você não estará na barbearia "
-            "naquele pedaço e ninguém marca. Também dá para configurar seu almoço."
+            "Pode ser <b>dia inteiro</b> (folga) ou <b>só um pedaço</b> "
+            "(fora da barbearia). Depois dá para tirar na lista abaixo."
         )
     else:
         opcoes = "".join(f"<option>{e(b)}</option>" for b in equipe)
@@ -942,10 +982,10 @@ def ver_bloqueios(
             f'<div><label>Quem</label><select name=barbeiro>'
             f'<option value="">Barbearia toda</option>{opcoes}</select></div>'
         )
-        titulo = "Fechar dia, folga ou ausência"
+        titulo = "Bloquear ou liberar horário"
         ajuda = (
-            "Deixe início/fim vazios para fechar o dia inteiro. "
-            "Preencha os dois para bloquear só aquele horário (ninguém marca)."
+            "Escolha <b>dia inteiro</b> (fecha / folga) ou <b>só um horário</b> "
+            "(ninguém marca naquele pedaço). Na lista, use <b>Tirar</b> para liberar de novo."
         )
 
     def _faixa(r) -> str:
@@ -957,13 +997,7 @@ def ver_bloqueios(
     linhas = "".join(
         f"<tr><td>{e(r['data'])}</td><td>{e(r['barbeiro'] or 'Barbearia toda')}</td>"
         f"<td>{e(_faixa(r))}</td><td>{e(r['motivo'] or '')}</td>"
-        f"<td><form method=post action=/desbloquear>"
-        f"<input type=hidden name=bloqueio_id value={int(r['id'])}>"
-        f"<input type=hidden name=data value={e(r['data'])}>"
-        f"<input type=hidden name=barbeiro value=\"{e(r['barbeiro'] or '')}\">"
-        f"<input type=hidden name=hora_inicio value=\"{e(r.get('hora_inicio') or '')}\">"
-        f"<input type=hidden name=hora_fim value=\"{e(r.get('hora_fim') or '')}\">"
-        f"<button type=submit class=perigo>Remover</button></form></td></tr>"
+        f"<td>{_btn_remover_bloqueio(r)}</td></tr>"
         for r in rows
     )
     aviso = ""
@@ -972,50 +1006,50 @@ def ver_bloqueios(
     if erro:
         aviso = f"<p class=erro>{e(erro)}</p>"
 
-    # --- almoço ---
     alm_salao = db.almoco_salao()
-    modo_fixo = "selected" if alm_salao.get("modo") != "por_dia" else ""
-    modo_dia = "selected" if alm_salao.get("modo") == "por_dia" else ""
     dias_opts = "".join(
         f"<option value={i}>{e(agenda.DIAS_SEMANA[i])}</option>" for i in range(7)
     )
-    por_dia_linhas = ""
-    for i, nome_dia in enumerate(agenda.DIAS_SEMANA):
-        bloco = (alm_salao.get("por_dia") or {}).get(str(i))
-        if bloco is None and str(i) not in (alm_salao.get("por_dia") or {}):
-            continue
-        txt = "sem almoço" if bloco is None else f"{bloco['inicio']}–{bloco['fim']}"
-        por_dia_linhas += f"<li>{e(nome_dia)}: {e(txt)}</li>"
+    fixo_txt = (
+        f"{alm_salao['fixo']['inicio']}–{alm_salao['fixo']['fim']}"
+        if alm_salao.get("fixo") else "não definido (usa o padrão do sistema)"
+    )
+    modo_atual = "por dia" if alm_salao.get("modo") == "por_dia" else "fixo"
 
     card_almoco_salao = ""
     if not so_eu:
         card_almoco_salao = f"""
         <div class=card><h3>Almoço do salão</h3>
-        <p class=vazio>Horário em que ninguém marca. Pode ser fixo todos os dias ou personalizado por dia.</p>
+        <p class=vazio>Horário em que ninguém marca. Agora: <b>{e(modo_atual)}</b>
+        — fixo {e(fixo_txt)}. Dá para colocar e tirar.</p>
         <form method=post action=/bloqueios/almoco-salao class=form-row>
-          <div><label>Modo</label>
-            <select name=modo>
-              <option value=fixo {modo_fixo}>Fixo (mesmo horário)</option>
-              <option value=por_dia {modo_dia}>Personalizado por dia</option>
-            </select>
-          </div>
+          <input type=hidden name=acao value=salvar_fixo>
           {_html_almoco_bloco("fixo", alm_salao.get("fixo"))}
-          <button type=submit>Salvar almoço fixo / modo</button>
+          <button type=submit>Salvar almoço fixo</button>
         </form>
-        <form method=post action=/bloqueios/almoco-salao-dia class=form-row style="margin-top:12px">
+        <form method=post action=/bloqueios/almoco-salao class=form-row style="margin-top:8px">
+          <input type=hidden name=acao value=usar_fixo>
+          <button type=submit>Usar modo fixo</button>
+        </form>
+        <form method=post action=/bloqueios/almoco-salao class=form-row style="margin-top:8px">
+          <input type=hidden name=acao value=limpar_fixo>
+          <button type=submit class=perigo>Tirar almoço fixo</button>
+        </form>
+        <h4 style="margin:18px 0 8px">Por dia da semana</h4>
+        <form method=post action=/bloqueios/almoco-salao-dia class=form-row>
           <div><label>Dia</label><select name=weekday>{dias_opts}</select></div>
           <div><label>Início</label><input type=time name=inicio value="12:00"></div>
           <div><label>Fim</label><input type=time name=fim value="13:00"></div>
-          <div><label><input type=checkbox name=sem_almoco value=1> Sem almoço nesse dia</label></div>
-          <button type=submit>Definir almoço do dia</button>
+          <button type=submit name=acao value=definir>Colocar almoço nesse dia</button>
+          <button type=submit name=acao value=sem_almoco>Sem almoço nesse dia</button>
         </form>
-        {"<ul>" + por_dia_linhas + "</ul>" if por_dia_linhas else "<p class=vazio>Nenhum dia personalizado ainda.</p>"}
+        {_linhas_almoco_por_dia(alm_salao.get("por_dia") or {}, action_tirar="/bloqueios/almoco-salao-dia-tirar")}
         </div>"""
 
-    # almoço do barbeiro (próprio ou escolha do dono)
     if so_eu:
         alvo_alm = nome_fix
         select_prof = f'<input type=hidden name=barbeiro value="{e(nome_fix)}">'
+        opts_prof = ""
     else:
         alvo_alm = next(iter(equipe), "")
         select_prof = (
@@ -1023,31 +1057,41 @@ def ver_bloqueios(
             + "".join(f'<option>{e(b)}</option>' for b in equipe)
             + "</select></div>"
         )
+        opts_prof = select_prof
     info_alm = (equipe.get(alvo_alm) or {}) if alvo_alm else {}
     alm_b = info_alm.get("almoco")
+    alm_b_txt = (
+        f"{alm_b['inicio']}–{alm_b['fim']}" if alm_b else "herda o do salão"
+    )
     card_almoco_barbeiro = f"""
     <div class=card><h3>Almoço do profissional</h3>
-    <p class=vazio>Se configurar aqui, vale no lugar do almoço do salão. Deixe limpo para herdar o do salão.</p>
+    <p class=vazio>Personalizado sobrescreve o do salão. Agora
+    ({e(alvo_alm or '—')}): <b>{e(alm_b_txt)}</b>. Dá para colocar e tirar.</p>
     <form method=post action=/bloqueios/almoco-barbeiro class=form-row>
-      {select_prof}
-      <div><label>Modo</label>
-        <select name=modo>
-          <option value=fixo>Fixo</option>
-          <option value=por_dia>Por dia da semana</option>
-          <option value=herdar>Herdar do salão (limpar)</option>
-        </select>
-      </div>
+      {opts_prof if not so_eu else select_prof}
+      <input type=hidden name=acao value=salvar_fixo>
       {_html_almoco_bloco("fixo", alm_b or alm_salao.get("fixo"))}
-      <button type=submit>Salvar almoço</button>
+      <button type=submit>Salvar almoço fixo dele</button>
     </form>
-    <form method=post action=/bloqueios/almoco-barbeiro-dia class=form-row style="margin-top:12px">
-      {select_prof}
+    <form method=post action=/bloqueios/almoco-barbeiro class=form-row style="margin-top:8px">
+      {opts_prof if not so_eu else select_prof}
+      <input type=hidden name=acao value=herdar>
+      <button type=submit class=perigo>Tirar (voltar a herdar o salão)</button>
+    </form>
+    <h4 style="margin:18px 0 8px">Por dia (dele)</h4>
+    <form method=post action=/bloqueios/almoco-barbeiro-dia class=form-row>
+      {opts_prof if not so_eu else select_prof}
       <div><label>Dia</label><select name=weekday>{dias_opts}</select></div>
       <div><label>Início</label><input type=time name=inicio value="12:00"></div>
       <div><label>Fim</label><input type=time name=fim value="13:00"></div>
-      <div><label><input type=checkbox name=sem_almoco value=1> Sem almoço nesse dia</label></div>
-      <button type=submit>Definir almoço do dia</button>
+      <button type=submit name=acao value=definir>Colocar nesse dia</button>
+      <button type=submit name=acao value=sem_almoco>Sem almoço nesse dia</button>
     </form>
+    {_linhas_almoco_por_dia(
+        info_alm.get("almoco_por_dia") or {},
+        action_tirar="/bloqueios/almoco-barbeiro-dia-tirar",
+        extra_hidden=f'<input type=hidden name=barbeiro value="{e(alvo_alm)}">',
+    )}
     </div>"""
 
     corpo = f"""{aviso}
@@ -1056,15 +1100,23 @@ def ver_bloqueios(
     <form method=post action=/bloquear class=form-row>
     <div><label>Data</label><input type=date name=data required></div>
     {quem}
-    <div><label>Início (opcional)</label><input type=time name=hora_inicio></div>
-    <div><label>Fim (opcional)</label><input type=time name=hora_fim></div>
+    <div><label>Tipo</label>
+      <select name=tipo id=tipo-bloqueio>
+        <option value=dia>Dia inteiro (folga / fechado)</option>
+        <option value=faixa>Só um horário (ausência)</option>
+      </select>
+    </div>
+    <div><label>Início</label><input type=time name=hora_inicio id=hora-inicio></div>
+    <div><label>Fim</label><input type=time name=hora_fim id=hora-fim></div>
     <div><label>Motivo</label><input name=motivo placeholder="Folga, dentista, fora…"></div>
-    <button type=submit>Bloquear</button></form></div>
+    <button type=submit>Colocar bloqueio</button></form>
+    <p class=vazio>Em “só um horário”, preencha início e fim. Em “dia inteiro”, os horários são ignorados.</p>
+    </div>
     {card_almoco_salao}
     {card_almoco_barbeiro}
-    <div class=card><h3>Próximos bloqueios</h3>
+    <div class=card><h3>O que está bloqueado (pode tirar)</h3>
     {"<table><tr><th>Data</th><th>Quem</th><th>Horário</th><th>Motivo</th><th></th></tr>"
-    + linhas + "</table>" if rows else "<p class=vazio>Nenhum bloqueio à frente.</p>"}
+    + linhas + "</table>" if rows else "<p class=vazio>Nada bloqueado à frente.</p>"}
     </div>"""
     return pagina("Folgas e feriados", corpo)
 
@@ -1074,6 +1126,7 @@ def bloquear(
     data: str = Form(...),
     barbeiro: str = Form(""),
     motivo: str = Form(""),
+    tipo: str = Form("dia"),
     hora_inicio: str = Form(""),
     hora_fim: str = Form(""),
     user: dict[str, Any] = Depends(autenticar),
@@ -1083,17 +1136,26 @@ def bloquear(
         if not fixo:
             raise HTTPException(403, "Conta de barbeiro sem profissional ligado.")
         barbeiro = fixo
+    hi = hora_inicio or None
+    hf = hora_fim or None
+    if (tipo or "dia") != "faixa":
+        hi, hf = None, None
+    elif not hi or not hf:
+        return RedirectResponse(
+            "/bloqueios?erro=" + quote("Para bloquear só um horário, informe início e fim."),
+            status_code=303,
+        )
     try:
         afetados = agenda.bloquear(
             data, barbeiro or None, motivo or None,
-            hora_inicio=hora_inicio or None, hora_fim=hora_fim or None,
+            hora_inicio=hi, hora_fim=hf,
         )
     except agenda.ErroAgenda as exc:
         return RedirectResponse(
             "/bloqueios?erro=" + quote(str(exc)), status_code=303,
         )
     if not afetados:
-        return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio salvo."), status_code=303)
+        return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio colocado."), status_code=303)
     lista = "".join(f"<li>{e(a['inicio'])} - {e(a['barbeiro'])} - {e(a['nome_cliente'] or '')} "
                     f"({e(a['telefone'])})</li>" for a in afetados)
     return pagina("Atenção", f"<div class=card><h3>Bloqueado, mas já tinha gente marcada</h3>"
@@ -1128,24 +1190,32 @@ def desbloquear(
         hora_inicio=hora_inicio or None, hora_fim=hora_fim or None,
         bloqueio_id=bid,
     )
-    return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio removido."), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote("Bloqueio tirado."), status_code=303)
 
 
 @app.post("/bloqueios/almoco-salao")
 def salvar_almoco_salao_rota(
-    modo: str = Form("fixo"),
+    acao: str = Form("salvar_fixo"),
     fixo_inicio: str = Form(""),
     fixo_fim: str = Form(""),
     user: dict[str, Any] = Depends(autenticar_dono),
 ):
     del user
     atual = db.almoco_salao()
+    por = atual.get("por_dia") or {}
+    if acao == "limpar_fixo":
+        db.salvar_almoco_salao(modo="fixo", fixo=None, por_dia=por)
+        return RedirectResponse("/bloqueios?ok=" + quote("Almoço fixo tirado."), status_code=303)
+    if acao == "usar_fixo":
+        db.salvar_almoco_salao(modo="fixo", fixo=atual.get("fixo"), por_dia=por)
+        return RedirectResponse("/bloqueios?ok=" + quote("Modo fixo ativado."), status_code=303)
+    # salvar_fixo
     db.salvar_almoco_salao(
-        modo=modo,
+        modo="fixo",
         fixo={"inicio": fixo_inicio, "fim": fixo_fim} if fixo_inicio and fixo_fim else None,
-        por_dia=atual.get("por_dia") or {},
+        por_dia=por,
     )
-    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do salão salvo."), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote("Almoço fixo salvo."), status_code=303)
 
 
 @app.post("/bloqueios/almoco-salao-dia")
@@ -1153,25 +1223,39 @@ def salvar_almoco_salao_dia(
     weekday: int = Form(...),
     inicio: str = Form(""),
     fim: str = Form(""),
-    sem_almoco: str = Form(""),
+    acao: str = Form("definir"),
     user: dict[str, Any] = Depends(autenticar_dono),
 ):
     del user
     atual = db.almoco_salao()
     por = dict(atual.get("por_dia") or {})
     chave = str(int(weekday))
-    if sem_almoco:
+    if acao == "sem_almoco":
         por[chave] = None
     else:
         por[chave] = {"inicio": inicio, "fim": fim}
     db.salvar_almoco_salao(modo="por_dia", fixo=atual.get("fixo"), por_dia=por)
-    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do dia salvo."), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do dia colocado."), status_code=303)
+
+
+@app.post("/bloqueios/almoco-salao-dia-tirar")
+def tirar_almoco_salao_dia(
+    weekday: int = Form(...),
+    user: dict[str, Any] = Depends(autenticar_dono),
+):
+    del user
+    atual = db.almoco_salao()
+    por = dict(atual.get("por_dia") or {})
+    por.pop(str(int(weekday)), None)
+    modo = "por_dia" if por else "fixo"
+    db.salvar_almoco_salao(modo=modo, fixo=atual.get("fixo"), por_dia=por)
+    return RedirectResponse("/bloqueios?ok=" + quote("Personalização do dia tirada."), status_code=303)
 
 
 @app.post("/bloqueios/almoco-barbeiro")
 def salvar_almoco_barbeiro_rota(
     barbeiro: str = Form(...),
-    modo: str = Form("fixo"),
+    acao: str = Form("salvar_fixo"),
     fixo_inicio: str = Form(""),
     fixo_fim: str = Form(""),
     user: dict[str, Any] = Depends(autenticar),
@@ -1182,16 +1266,18 @@ def salvar_almoco_barbeiro_rota(
             raise HTTPException(403, "Só o próprio almoço.")
         barbeiro = fixo
     try:
-        if modo == "herdar":
+        if acao == "herdar":
             db.salvar_almoco_barbeiro(barbeiro, limpar=True)
+            msg = "Almoço personalizado tirado (herda o salão)."
         else:
             db.salvar_almoco_barbeiro(
                 barbeiro,
                 almoco={"inicio": fixo_inicio, "fim": fixo_fim},
             )
+            msg = "Almoço fixo do profissional salvo."
     except ValueError as exc:
         return RedirectResponse("/bloqueios?erro=" + quote(str(exc)), status_code=303)
-    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do profissional salvo."), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote(msg), status_code=303)
 
 
 @app.post("/bloqueios/almoco-barbeiro-dia")
@@ -1200,7 +1286,7 @@ def salvar_almoco_barbeiro_dia(
     weekday: int = Form(...),
     inicio: str = Form(""),
     fim: str = Form(""),
-    sem_almoco: str = Form(""),
+    acao: str = Form("definir"),
     user: dict[str, Any] = Depends(autenticar),
 ):
     if user.get("papel") == "barbeiro":
@@ -1214,7 +1300,7 @@ def salvar_almoco_barbeiro_dia(
         return RedirectResponse("/bloqueios?erro=" + quote("Profissional não encontrado."), status_code=303)
     por = dict(equipe[chave].get("almoco_por_dia") or {})
     k = str(int(weekday))
-    if sem_almoco:
+    if acao == "sem_almoco":
         por[k] = None
     else:
         por[k] = {"inicio": inicio, "fim": fim}
@@ -1222,7 +1308,31 @@ def salvar_almoco_barbeiro_dia(
         db.salvar_almoco_barbeiro(chave, almoco_por_dia=por)
     except ValueError as exc:
         return RedirectResponse("/bloqueios?erro=" + quote(str(exc)), status_code=303)
-    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do dia salvo."), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote("Almoço do dia colocado."), status_code=303)
+
+
+@app.post("/bloqueios/almoco-barbeiro-dia-tirar")
+def tirar_almoco_barbeiro_dia(
+    barbeiro: str = Form(...),
+    weekday: int = Form(...),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    if user.get("papel") == "barbeiro":
+        fixo = (user.get("barbeiro_nome") or "").strip()
+        if not fixo or fixo.lower() != (barbeiro or "").strip().lower():
+            raise HTTPException(403, "Só o próprio almoço.")
+        barbeiro = fixo
+    equipe = db.listar_barbeiros()
+    chave = next((k for k in equipe if k.lower() == barbeiro.lower()), None)
+    if not chave:
+        return RedirectResponse("/bloqueios?erro=" + quote("Profissional não encontrado."), status_code=303)
+    por = dict(equipe[chave].get("almoco_por_dia") or {})
+    por.pop(str(int(weekday)), None)
+    try:
+        db.salvar_almoco_barbeiro(chave, almoco_por_dia=por)
+    except ValueError as exc:
+        return RedirectResponse("/bloqueios?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/bloqueios?ok=" + quote("Personalização do dia tirada."), status_code=303)
 
 
 @app.get("/salao", dependencies=[Depends(autenticar_dono)])

@@ -1323,22 +1323,46 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     marcado = [i for i in itens if i["nome_cliente"] == "Cliente do Rafael"]
     assert len(marcado) == 1 and marcado[0]["barbeiro"] == "Rafael"
 
-    # folga só no próprio nome
+    # folga só no próprio nome — colocar e tirar
     folgas = barb.get("/bloqueios")
-    assert folgas.status_code == 200 and "Minha agenda" in folgas.text
+    assert folgas.status_code == 200 and "Bloquear ou liberar" in folgas.text
     assert "Almoço do profissional" in folgas.text
+    assert "Dia inteiro" in folgas.text and "Só um horário" in folgas.text
     r = barb.post(
         "/bloquear",
-        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio"},
+        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio", "tipo": "dia"},
         follow_redirects=False,
     )
     assert r.status_code == 303
     with db.conexao() as con:
         row = con.execute(
-            "SELECT barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
+            "SELECT id, barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
             (QUARTA,),
         ).fetchone()
     assert row and row["barbeiro"] == "Rafael"
+    # ausência só por horário
+    r = barb.post(
+        "/bloquear",
+        data={
+            "data": SABADO, "barbeiro": "Rafael", "motivo": "dentista",
+            "tipo": "faixa", "hora_inicio": "15:00", "hora_fim": "16:00",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert "15:00" not in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    # tirar o bloqueio do dia (folga)
+    r = barb.post(
+        "/desbloquear",
+        data={"bloqueio_id": str(row["id"]), "data": QUARTA, "barbeiro": "Rafael"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with db.conexao() as con:
+        ainda = con.execute(
+            "SELECT id FROM bloqueios WHERE salao_id = 1 AND id = ?", (row["id"],),
+        ).fetchone()
+    assert ainda is None
 
 
 def test_almoco_personalizado_e_bloqueio_faixa():
