@@ -28,6 +28,11 @@ WEBHOOK_EVENTS = [
     "QRCODE_UPDATED",
 ]
 
+# Baileys/WhatsApp QR costuma valer ~40–60s. Sem cache, cada reload do painel
+# pedia QR novo (antes a cada 4s) e o código expirava antes de escanear.
+_QR_TTL_SEG = 55
+_qr_cache: dict[str, dict[str, Any]] = {}
+
 
 def _inst(instance: str | None = None) -> str:
     nome = (instance or INSTANCE or "").strip()
@@ -197,8 +202,42 @@ def conectar(instance: str | None = None) -> dict:
     return r.json() if r.content else {}
 
 
+def _limpar_qr_cache(instance: str | None = None) -> None:
+    nome = _inst(instance)
+    _qr_cache.pop(nome, None)
+
+
+def _extrair_b64(data: dict | None) -> str:
+    b64 = (data or {}).get("base64") or ""
+    return b64 if isinstance(b64, str) else ""
+
+
+def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tuple[str, int | None]:
+    """Devolve (base64, idade_em_segundos). Reusa o mesmo QR até ~55s."""
+    nome = _inst(instance)
+    agora = time.time()
+    cached = _qr_cache.get(nome)
+    if (
+        not forcar
+        and cached
+        and cached.get("b64")
+        and (agora - float(cached["ts"])) < _QR_TTL_SEG
+    ):
+        idade = int(agora - float(cached["ts"]))
+        return str(cached["b64"]), idade
+
+    data = conectar(nome)
+    b64 = _extrair_b64(data)
+    if not b64:
+        _qr_cache.pop(nome, None)
+        return "", None
+    _qr_cache[nome] = {"b64": b64, "ts": agora}
+    return b64, 0
+
+
 def logout(instance: str | None = None) -> None:
     nome = _inst(instance)
+    _limpar_qr_cache(nome)
     try:
         r = _req("DELETE", f"/instance/logout/{nome}", timeout=30)
         if r.status_code >= 300:
@@ -212,11 +251,20 @@ def logout(instance: str | None = None) -> None:
 def reiniciar_qr(instance: str | None = None) -> dict:
     """Desconecta e pede QR novo."""
     nome = _inst(instance)
+    _limpar_qr_cache(nome)
     if estado_conexao(nome) == "missing":
         garantir_instancia(nome)
-        return conectar(nome)
+        data = conectar(nome)
+        b64 = _extrair_b64(data)
+        if b64:
+            _qr_cache[nome] = {"b64": b64, "ts": time.time()}
+        return data
     logout(nome)
-    return conectar(nome)
+    data = conectar(nome)
+    b64 = _extrair_b64(data)
+    if b64:
+        _qr_cache[nome] = {"b64": b64, "ts": time.time()}
+    return data
 
 
 def status_para_painel(instance: str | None = None) -> dict:
@@ -235,6 +283,7 @@ def status_para_painel(instance: str | None = None) -> dict:
             return {"conectado": False, "temQr": False, "erro": str(exc)}
 
     if st == "open":
+        _limpar_qr_cache(nome)
         return {
             "conectado": True,
             "temQr": False,
@@ -246,20 +295,18 @@ def status_para_painel(instance: str | None = None) -> dict:
     if st == "unknown":
         return {"conectado": False, "temQr": False, "erro": f"Evolution sem resposta em {URL}"}
 
-    data = conectar(nome)
-    b64 = (data or {}).get("base64") or ""
+    b64, idade = obter_qr_base64(nome)
     return {
         "conectado": False,
         "temQr": bool(b64),
         "estado": st,
-        "idadeQrSegundos": 0 if b64 else None,
+        "idadeQrSegundos": idade,
         "instance": nome,
     }
 
 
 def qr_png_bytes(instance: str | None = None) -> bytes | None:
-    data = conectar(instance)
-    b64 = (data or {}).get("base64") or ""
+    b64, _idade = obter_qr_base64(instance)
     if not b64:
         return None
     if "," in b64:
