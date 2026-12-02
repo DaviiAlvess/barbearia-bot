@@ -3193,7 +3193,9 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
     <div class=card>
     <h3>Acesso ao painel (barbeiro)</h3>
     <p class=vazio>Com o login, o barbeiro marca horário na Agenda no próprio nome.</p>
-    <div class="table-wrap"><table><tr><th>Profissional</th><th>Usuário</th><th>Senha</th></tr>{"".join(acessos)}</table></div>
+    <div class="table-wrap"><table>
+    <tr><th>Profissional</th><th>Usuário</th><th>Senha</th></tr>
+    {"".join(acessos)}</table></div>
     {form_novo}
     </div>"""
 
