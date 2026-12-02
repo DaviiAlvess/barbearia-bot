@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from barbearia import agenda, atendente, autonomia, db, tenancy  # noqa: E402
-from tests.test_bot import AGORA, SABADO, TEL, _login_painel  # noqa: E402
+from tests.test_bot import AGORA, SABADO, TEL, _login_painel, _post  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +30,7 @@ def test_clube_desligado_por_padrao():
 def test_ia_e_lembrete_defaults_e_persistencia():
     autonomia.salvar_ia({
         "modo": "manual",
+        "personalidade": "custom",
         "tom": "direto",
         "conhecimento": "Tem café e estacionamento.",
         "confirmacao": "manual",
@@ -37,11 +38,55 @@ def test_ia_e_lembrete_defaults_e_persistencia():
     ia = autonomia.ia()
     assert ia["modo"] == "manual" and ia["confirmacao"] == "manual"
     assert "café" in ia["conhecimento"]
+    assert ia["personalidade"] == "custom" and ia["tom"] == "direto"
     autonomia.salvar_ia({"modo": "automatico", "confirmacao": "automatica"})
     autonomia.salvar_lembrete({"modo": "manual", "antecedencia_min": 15})
     assert autonomia.lembrete()["modo"] == "manual"
     assert autonomia.lembrete()["antecedencia_min"] == 15
     autonomia.salvar_lembrete({"modo": "automatico", "antecedencia_min": 120})
+
+
+def test_personalidade_preset_aplica_tom_e_flags():
+    autonomia.salvar_ia({"personalidade": "vip"})
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "vip"
+    assert "VIP" in ia["tom"] or "vip" in ia["tom"].lower() or "refinada" in ia["tom"]
+    assert ia["formalidade"] == "respeitoso"
+    assert ia["usar_emoji"] is False
+    assert ia["tamanho_resposta"] == "completa"
+
+    autonomia.salvar_ia({
+        "personalidade": "parceiro",
+        "formalidade": "equilibrado",
+        "usar_emoji": True,
+        "tamanho_resposta": "media",
+        "nome_assistente": "Rafa",
+    })
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "parceiro"
+    assert ia["formalidade"] == "equilibrado"
+    assert ia["usar_emoji"] is True
+    assert ia["tamanho_resposta"] == "media"
+    assert ia["nome_assistente"] == "Rafa"
+    assert "parceiro" in ia["tom"].lower() or "barbearia" in ia["tom"].lower()
+
+
+def test_persona_inclui_formalidade_e_emoji():
+    from barbearia import persona
+
+    autonomia.salvar_ia({
+        "personalidade": "profissional",
+        "formalidade": "respeitoso",
+        "usar_emoji": False,
+        "tamanho_resposta": "media",
+        "nome_assistente": "Lucas",
+        "conhecimento": "Tem Pix na hora.",
+    })
+    txt = persona.montar()
+    assert "Formalidade" in txt or "formalidade" in txt.lower() or "sem gíria" in txt.lower()
+    assert "não use emoji" in txt.lower() or "Emoji: não" in txt
+    assert "Lucas" in txt
+    assert "Pix" in txt
 
 
 def test_agendar_pode_ficar_pendente(monkeypatch):
@@ -91,10 +136,60 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     _login_painel(c)
     r = c.get("/configuracoes")
     assert r.status_code == 200 and "Automações" in r.text and "Base de conhecimento" in r.text
+    assert "Personalidade" in r.text
+    assert "Parceiro da casa" in r.text and "Atendimento VIP" in r.text
+    assert "ia_personalidade" in r.text and "ia_formalidade" in r.text
     assert "com quantos minutos de antecedência" in r.text
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
-    assert "Automático (IA humaniza)" in r.text and "Texto fixo" in r.text
+    assert "IA humaniza" in r.text and "Texto fixo" in r.text
     assert "responde como pessoa" in r.text
+    # Salva personalidade + chips via POST
+    post = _post(
+        c,
+        "/configuracoes",
+        data={
+            "ia_modo": "automatico",
+            "ia_confirmacao": "automatica",
+            "ia_personalidade": "descontraido",
+            "ia_formalidade": "leve",
+            "ia_emoji": "1",
+            "ia_tamanho": "media",
+            "ia_nome_assistente": "João",
+            "ia_tom": "",
+            "ia_conhecimento": "Tem café.",
+            "ia_extras": "",
+            "ia_pausa_min": "30",
+            "lem_modo": "automatico",
+            "lem_estilo": "ia",
+            "lem_min": "120",
+            "lem_modelo": "Oi {nome}",
+            "fila_estilo": "ia",
+            "fila_proximo": "Vem {nome}",
+            "fila_atraso": "Atraso {atraso_min}",
+            "ret_modo": "manual",
+            "ret_estilo": "ia",
+            "ret_dias": "20",
+            "ret_modelo": "Volta {nome}",
+            "fal_estilo": "ia",
+            "fal_n": "2",
+            "fal_modelo": "Falta {nome}",
+            "pos_modo": "automatico",
+            "pos_estilo": "ia",
+            "pos_min": "30",
+            "pos_modelo": "Nota {nome}",
+            "clube_cob": "manual",
+            "clube_estilo": "ia",
+            "clube_dias": "2",
+        },
+        follow_redirects=False,
+    )
+    assert post.status_code == 303
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "descontraido"
+    assert ia["nome_assistente"] == "João"
+    assert ia["usar_emoji"] is True
+    assert ia["tamanho_resposta"] == "media"
+    assert "café" in ia["conhecimento"].lower() or "café" in ia["conhecimento"]
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
     try:

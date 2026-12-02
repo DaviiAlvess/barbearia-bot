@@ -43,6 +43,30 @@ def _bloco_autonomia_ia() -> str:
         "TREINO DO DONO (obrigatório — vale mais que o estilo genérico):",
         f"- Tom/personalidade: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
     ]
+    form = (cfg.get("formalidade") or "leve").strip().lower()
+    if form == "respeitoso":
+        partes.append("- Formalidade: linguagem cuidada, sem gíria; trate por você/senhor conforme o cliente.")
+    elif form == "equilibrado":
+        partes.append("- Formalidade: educado e claro, sem excesso de informalidade.")
+    else:
+        partes.append("- Formalidade: leve e próxima, como papo de barbearia.")
+    if cfg.get("usar_emoji"):
+        partes.append("- Emoji: pode usar 1 emoji no máximo por mensagem, só se couber natural.")
+    else:
+        partes.append("- Emoji: não use emoji.")
+    tam = (cfg.get("tamanho_resposta") or "curta").strip().lower()
+    if tam == "completa":
+        partes.append("- Tamanho: pode explicar com calma (até ~4 frases curtas).")
+    elif tam == "media":
+        partes.append("- Tamanho: 1–3 frases; vá direto ao ponto.")
+    else:
+        partes.append("- Tamanho: respostas CURTAS (1–2 frases). WhatsApp, não e-mail.")
+    nome_ass = (cfg.get("nome_assistente") or "").strip()
+    if nome_ass:
+        partes.append(
+            f"- Se precisar se apresentar, use o nome \"{nome_ass}\" "
+            "(nunca diga que é robô/IA salvo se perguntarem)."
+        )
     if (cfg.get("conhecimento") or "").strip():
         partes.append(f"- Base de conhecimento do salão:\n{(cfg['conhecimento']).strip()}")
     if (cfg.get("instrucoes_extras") or "").strip():

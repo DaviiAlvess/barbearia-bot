@@ -12,11 +12,60 @@ from typing import Any
 import config
 from barbearia import db
 
+# Presets de personalidade (primeiro nível no painel). "custom" = tom livre.
+PERSONALIDADES: dict[str, dict[str, Any]] = {
+    "parceiro": {
+        "rotulo": "Parceiro da casa",
+        "dica": "Leve, direto, sem firula — o clássico de barbearia.",
+        "tom": "parceiro de barbearia: simpático, firme, leve — resolve sem enrolação",
+        "formalidade": "leve",
+        "usar_emoji": True,
+        "tamanho_resposta": "curta",
+    },
+    "descontraido": {
+        "rotulo": "Descontraído",
+        "dica": "Mais papo, humor leve, pode usar emoji.",
+        "tom": "descontraído e próximo: humor leve, fala como amigo, sem perder o foco em marcar",
+        "formalidade": "leve",
+        "usar_emoji": True,
+        "tamanho_resposta": "media",
+    },
+    "profissional": {
+        "rotulo": "Profissional",
+        "dica": "Objetivo e educado, sem gíria.",
+        "tom": "profissional e objetivo: educado, claro, sem gíria nem enrolação",
+        "formalidade": "respeitoso",
+        "usar_emoji": False,
+        "tamanho_resposta": "media",
+    },
+    "vip": {
+        "rotulo": "Atendimento VIP",
+        "dica": "Acolhedor, premium, linguagem mais fina.",
+        "tom": "atendimento VIP: acolhedor, cuidadoso, linguagem refinada sem ser frio",
+        "formalidade": "respeitoso",
+        "usar_emoji": False,
+        "tamanho_resposta": "completa",
+    },
+    "custom": {
+        "rotulo": "Personalizado",
+        "dica": "Você escreve o tom do jeito que quiser.",
+        "tom": None,
+        "formalidade": "equilibrado",
+        "usar_emoji": True,
+        "tamanho_resposta": "media",
+    },
+}
+
 # ---------- defaults ----------
 _IA = {
     "modo": "automatico",  # automatico | manual (pausa IA no WhatsApp)
     "conhecimento": "",
     "tom": "simpático, firme, leve — resolve sem enrolação",
+    "personalidade": "parceiro",  # chave em PERSONALIDADES
+    "formalidade": "leve",  # leve | equilibrado | respeitoso
+    "usar_emoji": True,
+    "tamanho_resposta": "curta",  # curta | media | completa
+    "nome_assistente": "",  # opcional: como a IA se apresenta
     "instrucoes_extras": "",
     "confirmacao": "automatica",  # automatica | manual (pendente no painel)
     "pausa_ao_responder_min": 30,  # IA pausa o número se o dono responder no zap
@@ -122,6 +171,27 @@ def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
         atual["modo"] = "automatico"
     if atual.get("confirmacao") not in ("automatica", "manual"):
         atual["confirmacao"] = "automatica"
+    pers = str(atual.get("personalidade") or "parceiro").strip().lower()
+    if pers not in PERSONALIDADES:
+        pers = "custom"
+    atual["personalidade"] = pers
+    preset = PERSONALIDADES[pers]
+    if pers != "custom" and preset.get("tom"):
+        # Preset manda no tom; chips do form ainda permitem afinar formalidade/emoji/tamanho.
+        atual["tom"] = preset["tom"]
+        if "formalidade" not in dados:
+            atual["formalidade"] = preset.get("formalidade") or "leve"
+        if "usar_emoji" not in dados:
+            atual["usar_emoji"] = bool(preset.get("usar_emoji"))
+        if "tamanho_resposta" not in dados:
+            atual["tamanho_resposta"] = preset.get("tamanho_resposta") or "curta"
+    if atual.get("formalidade") not in ("leve", "equilibrado", "respeitoso"):
+        atual["formalidade"] = "leve"
+    if atual.get("tamanho_resposta") not in ("curta", "media", "completa"):
+        atual["tamanho_resposta"] = "curta"
+    atual["usar_emoji"] = bool(atual.get("usar_emoji"))
+    atual["nome_assistente"] = str(atual.get("nome_assistente") or "").strip()[:40]
+    atual["tom"] = str(atual.get("tom") or "").strip()[:500]
     try:
         atual["pausa_ao_responder_min"] = max(0, min(int(atual.get("pausa_ao_responder_min") or 0), 240))
     except (TypeError, ValueError):

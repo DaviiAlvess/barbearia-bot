@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import hmac
 import html
+import json
 import os
 import re
 import secrets
@@ -223,6 +224,35 @@ td small{color:var(--muted)}
 .toggle-row label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;
   font-weight:650;color:var(--ink)}
 .toggle-row input[type=radio],.toggle-row input[type=checkbox]{width:auto;margin:0}
+.status-strip{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;
+  border:1px solid var(--line);background:var(--white);font-size:12px;font-weight:650;color:var(--muted)}
+.status-pill.on{border-color:#b9c7de;background:var(--navy-soft);color:var(--navy)}
+.status-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status-pill.on .dot{background:var(--ok)}
+.choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0 14px}
+.choice-card{position:relative;display:block;margin:0;padding:14px 12px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;cursor:pointer;min-height:100%;transition:border-color .15s,background .15s}
+.choice-card:hover{border-color:#b9c7de;background:var(--white)}
+.choice-card:has(input:checked){border-color:var(--navy);background:var(--navy-soft);
+  box-shadow:inset 0 0 0 1px var(--navy)}
+.choice-card input{position:absolute;opacity:0;pointer-events:none}
+.choice-card strong{display:block;font-size:14px;font-weight:700;color:var(--ink);margin-bottom:4px}
+.choice-card span{display:block;font-size:12px;line-height:1.4;color:var(--muted);font-weight:500}
+.chip-row{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.chip-row label{display:inline-flex;align-items:center;gap:6px;margin:0;padding:8px 12px;
+  border:1px solid var(--line);border-radius:999px;background:var(--white);font-size:13px;
+  font-weight:650;color:var(--ink);cursor:pointer}
+.chip-row label:has(input:checked){border-color:var(--navy);background:var(--navy);color:#fff}
+.chip-row input{width:auto;margin:0;accent-color:var(--navy)}
+.auto-sec{scroll-margin-top:16px}
+.auto-sec h2{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.auto-sec h2 .tag{font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted)}
+.sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
+  display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
+  background:linear-gradient(180deg,transparent,#eef1f5 35%)}
+.sticky-save button{min-width:min(100%,220px)}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
 tr.estoque-baixo td{background:#f8e8e8}
@@ -2026,6 +2056,27 @@ def _radio(nome: str, valor: str, atual: str, rotulo: str) -> str:
     )
 
 
+def _choice(nome: str, valor: str, atual: str, titulo: str, dica: str) -> str:
+    chk = " checked" if atual == valor else ""
+    return (
+        f'<label class="choice-card"><input type=radio name="{e(nome)}" value="{e(valor)}"{chk}>'
+        f"<strong>{e(titulo)}</strong><span>{e(dica)}</span></label>"
+    )
+
+
+def _chip(nome: str, valor: str, atual: str, rotulo: str) -> str:
+    chk = " checked" if str(atual) == str(valor) else ""
+    return (
+        f'<label><input type=radio name="{e(nome)}" value="{e(valor)}"{chk}> '
+        f"{e(rotulo)}</label>"
+    )
+
+
+def _pill(ligado: bool, texto: str) -> str:
+    cls = "status-pill on" if ligado else "status-pill"
+    return f'<span class="{cls}"><span class=dot aria-hidden=true></span>{e(texto)}</span>'
+
+
 def _fmt_minutos(n: int) -> str:
     """Ex.: 30 → '30 min (meia hora)'; 120 → '120 min (2 h)'."""
     try:
@@ -2075,33 +2126,91 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     pausa_min = int(ia.get("pausa_ao_responder_min") or 30)
     lem_min = int(lem.get("antecedencia_min") or 120)
     pos_min = int(pos.get("minutos_apos") or 30)
+    pers_atual = str(ia.get("personalidade") or "parceiro")
+    if pers_atual not in autonomia.PERSONALIDADES:
+        pers_atual = "custom"
+    cards_pers = "".join(
+        _choice("ia_personalidade", chave, pers_atual, meta["rotulo"], meta["dica"])
+        for chave, meta in autonomia.PERSONALIDADES.items()
+    )
+    form_atual = str(ia.get("formalidade") or "leve")
+    tam_atual = str(ia.get("tamanho_resposta") or "curta")
+    emoji_on = "1" if ia.get("usar_emoji") else "0"
+    status = (
+        _pill(ia.get("modo") != "manual", "IA no Zap")
+        + _pill(lem.get("modo") == "automatico", "Lembretes")
+        + _pill(ret.get("modo") == "automatico", "Clientes sumidos")
+        + _pill(pos.get("modo") == "automatico", "Pós-atendimento")
+        + _pill(bool(clube.get("ativo")), "Clube")
+    )
+    presets_json = json.dumps(
+        {
+            k: {
+                "formalidade": v.get("formalidade"),
+                "usar_emoji": bool(v.get("usar_emoji")),
+                "tamanho_resposta": v.get("tamanho_resposta"),
+            }
+            for k, v in autonomia.PERSONALIDADES.items()
+        },
+        ensure_ascii=False,
+    )
     corpo = f"""
     <section class="page-head">
-      <span class="eyebrow">AUTONOMIA</span>
+      <span class="eyebrow">DIFERENCIAL</span>
       <h1>Automações</h1>
-      <p>Ligue/desligue o que a IA e o WhatsApp fazem sozinhos. O manual fica na Agenda.</p>
+      <p>Escolha a personalidade em um toque, ligue o que roda sozinho e ajuste o resto só se quiser.
+      O manual continua na Agenda.</p>
     </section>
     {msg}
+    <div class="status-strip" aria-label="Resumo do que está ligado">{status}</div>
     <form method=post action=/configuracoes class=stack-form>
-      <div class=card>
-        <h2>1. IA no WhatsApp (conversa)</h2>
-        <p class=vazio>Aqui a IA <b>responde como pessoa</b> no papo.
-        Nas seções abaixo, escolha por mensagem:
-        <b>Automático</b> (IA escreve humanizado) ou <b>Texto fixo</b> (manda o que você escreveu).
-        Em ambos os casos o tom desta seção puxa o jeito de falar.</p>
-        <div class=toggle-row>
-          {_radio("ia_modo", "automatico", ia.get("modo") or "automatico", "Automático")}
-          {_radio("ia_modo", "manual", ia.get("modo") or "automatico", "Manual (pausa IA)")}
+      <div class="card auto-sec" id="personalidade">
+        <h2>1. Personalidade <span class=tag>primeiro passo</span></h2>
+        <p class=vazio>Esse é o jeito da casa no WhatsApp. Um clique define tom, formalidade e tamanho.
+        Depois você ainda pode afinar.</p>
+        <div class=choice-grid>{cards_pers}</div>
+        <label>Nome do assistente (opcional)</label>
+        <input name=ia_nome_assistente maxlength=40
+          value="{e(ia.get('nome_assistente') or '')}"
+          placeholder="Ex.: Rafa, João, Atendimento da casa">
+        <p class=vazio>Se preencher, a IA se apresenta com esse nome.</p>
+        <label>Formalidade</label>
+        <div class=chip-row>
+          {_chip("ia_formalidade", "leve", form_atual, "Leve")}
+          {_chip("ia_formalidade", "equilibrado", form_atual, "Equilibrado")}
+          {_chip("ia_formalidade", "respeitoso", form_atual, "Respeitoso")}
         </div>
-        <div class=toggle-row>
-          {_radio("ia_confirmacao", "automatica", ia.get("confirmacao") or "automatica",
-                  "Confirmar horário automaticamente")}
-          {_radio("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
-                  "Deixar pendente para eu aprovar")}
+        <label>Tamanho das respostas</label>
+        <div class=chip-row>
+          {_chip("ia_tamanho", "curta", tam_atual, "Curtas")}
+          {_chip("ia_tamanho", "media", tam_atual, "Médias")}
+          {_chip("ia_tamanho", "completa", tam_atual, "Completas")}
         </div>
-        <label>Tom de voz / personalidade (como a pessoa responde)</label>
+        <label>Emoji</label>
+        <div class=chip-row>
+          {_chip("ia_emoji", "1", emoji_on, "Pode usar")}
+          {_chip("ia_emoji", "0", emoji_on, "Sem emoji")}
+        </div>
+        <label>Tom livre (só se escolher Personalizado, ou para reforçar)</label>
         <textarea name=ia_tom maxlength=500
           placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
+      </div>
+      <div class="card auto-sec" id="ia-conversa">
+        <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
+        <p class=vazio>A IA <b>responde como pessoa</b>. Nas mensagens programadas abaixo,
+        escolha <b>Automático</b> (IA humaniza) ou <b>Texto fixo</b> — o tom desta seção puxa o jeito.</p>
+        <div class=choice-grid>
+          {_choice("ia_modo", "automatico", ia.get("modo") or "automatico",
+                   "IA ligada", "Responde o cliente sozinha no WhatsApp.")}
+          {_choice("ia_modo", "manual", ia.get("modo") or "automatico",
+                   "IA pausada", "Você atende; a IA fica quieta.")}
+        </div>
+        <div class=choice-grid>
+          {_choice("ia_confirmacao", "automatica", ia.get("confirmacao") or "automatica",
+                   "Confirma sozinha", "Horário fica confirmado na hora.")}
+          {_choice("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
+                   "Eu aprovo", "Fica pendente até você liberar na Agenda.")}
+        </div>
         <label>Base de conhecimento (fatos do salão)</label>
         <textarea name=ia_conhecimento maxlength=4000
           placeholder="Ex.: estacionamento, Pix, kids…">{e(ia.get("conhecimento") or "")}</textarea>
@@ -2117,35 +2226,37 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <p class=vazio>Formato <code>09:00-19:00</code> ou <code>fechado</code>.</p>
         <div class=form-row>{dias_h}</div>
       </div>
-      <div class=card>
-        <h2>2. Lembretes</h2>
-        <div class=toggle-row>
-          {_radio("lem_modo", "automatico", lem.get("modo") or "automatico", "Automático")}
-          {_radio("lem_modo", "manual", lem.get("modo") or "automatico", "Só manual na Agenda")}
+      <div class="card auto-sec" id="lembretes">
+        <h2>3. Lembretes</h2>
+        <div class=choice-grid>
+          {_choice("lem_modo", "automatico", lem.get("modo") or "automatico",
+                   "Manda sozinho", "Avisa o cliente antes do horário.")}
+          {_choice("lem_modo", "manual", lem.get("modo") or "automatico",
+                   "Só na Agenda", "Você dispara quando quiser.")}
         </div>
         <label>Avisar o cliente com quantos minutos de antecedência?</label>
         <input name=lem_min type=number min=5 max=1440 step=5
           value="{lem_min}" aria-describedby="ajuda-lem">
         <p class=vazio id=ajuda-lem>Agora: <b>{e(_fmt_minutos(lem_min))}</b> antes do horário.
         Ex.: 120 = 2 horas antes · 60 = 1 hora antes.</p>
-        <div class=toggle-row>
-          {_radio("lem_estilo", "ia", lem.get("estilo") or "ia", "Automático (IA humaniza)")}
-          {_radio("lem_estilo", "fixo", lem.get("estilo") or "ia", "Texto fixo")}
+        <div class=chip-row>
+          {_chip("lem_estilo", "ia", lem.get("estilo") or "ia", "IA humaniza")}
+          {_chip("lem_estilo", "fixo", lem.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia do lembrete</label>
         <textarea name=lem_modelo maxlength=800
           placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
-        <p class=vazio>Em <b>fixo</b>, manda isso. Em <b>automático</b>, a IA usa como guia e reescreve natural.</p>
+        <p class=vazio>Em <b>texto fixo</b>, manda isso. Em <b>IA</b>, usa como guia e reescreve natural.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
         <label class=toggle-row><input type=checkbox name=lem_end value=1
           {"checked" if lem.get("incluir_endereco") else ""}> Incluir endereço</label>
       </div>
-      <div class=card>
-        <h2>3. Fila (próximo / atraso)</h2>
-        <div class=toggle-row>
-          {_radio("fila_estilo", "ia", fila.get("estilo") or "ia", "Automático (IA humaniza)")}
-          {_radio("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
+      <div class="card auto-sec" id="fila">
+        <h2>4. Fila (próximo / atraso)</h2>
+        <div class=chip-row>
+          {_chip("fila_estilo", "ia", fila.get("estilo") or "ia", "IA humaniza")}
+          {_chip("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia “chamar próximo”</label>
         <textarea name=fila_proximo maxlength=500
@@ -2155,48 +2266,54 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
         <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
-      <div class=card>
-        <h2>4. Clientes sumidos (retenção)</h2>
-        <div class=toggle-row>
-          {_radio("ret_modo", "off", ret.get("modo") or "manual", "Desligado")}
-          {_radio("ret_modo", "manual", ret.get("modo") or "manual", "Só manual")}
-          {_radio("ret_modo", "automatico", ret.get("modo") or "manual", "Automático")}
+      <div class="card auto-sec" id="retencao">
+        <h2>5. Clientes sumidos</h2>
+        <div class=choice-grid>
+          {_choice("ret_modo", "off", ret.get("modo") or "manual",
+                   "Desligado", "Não mexe em clientes sumidos.")}
+          {_choice("ret_modo", "manual", ret.get("modo") or "manual",
+                   "Só manual", "Você escolhe quem convidar.")}
+          {_choice("ret_modo", "automatico", ret.get("modo") or "manual",
+                   "Automático", "Convida quem sumiu sozinho.")}
         </div>
         <label>Quantos dias sem corte para considerar sumido?</label>
         <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
         <p class=vazio>Ex.: 20 = cliente que não corta há 20 dias ou mais.</p>
-        <div class=toggle-row>
-          {_radio("ret_estilo", "ia", ret.get("estilo") or "ia", "Automático (IA humaniza)")}
-          {_radio("ret_estilo", "fixo", ret.get("estilo") or "ia", "Texto fixo")}
+        <div class=chip-row>
+          {_chip("ret_estilo", "ia", ret.get("estilo") or "ia", "IA humaniza")}
+          {_chip("ret_estilo", "fixo", ret.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia do convite</label>
         <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(ret.get("modelo") or "")}</textarea>
       </div>
-      <div class=card>
-        <h2>5. Faltas e pós-atendimento</h2>
+      <div class="card auto-sec" id="faltas-pos">
+        <h2>6. Faltas e pós-atendimento</h2>
         <label>Após quantas faltas passar a exigir sua aprovação no próximo horário?</label>
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
         <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
         0 = não usa esse critério.</p>
-        <div class=toggle-row>
-          {_radio("fal_estilo", "ia", fal.get("estilo") or "ia", "Falta: IA humaniza")}
-          {_radio("fal_estilo", "fixo", fal.get("estilo") or "ia", "Falta: texto fixo")}
+        <div class=chip-row>
+          {_chip("fal_estilo", "ia", fal.get("estilo") or "ia", "Falta: IA")}
+          {_chip("fal_estilo", "fixo", fal.get("estilo") or "ia", "Falta: texto fixo")}
         </div>
         <label>Texto / guia da mensagem de falta</label>
         <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
-        <div class=toggle-row>
-          {_radio("pos_modo", "off", pos.get("modo") or "automatico", "Pós off")}
-          {_radio("pos_modo", "manual", pos.get("modo") or "automatico", "Pós manual")}
-          {_radio("pos_modo", "automatico", pos.get("modo") or "automatico", "Pós automático")}
+        <div class=choice-grid>
+          {_choice("pos_modo", "off", pos.get("modo") or "automatico",
+                   "Pós off", "Não pede avaliação.")}
+          {_choice("pos_modo", "manual", pos.get("modo") or "automatico",
+                   "Pós manual", "Você dispara na Agenda.")}
+          {_choice("pos_modo", "automatico", pos.get("modo") or "automatico",
+                   "Pós automático", "Pede nota / Google sozinho.")}
         </div>
         <label>Quantos minutos depois do horário pedir avaliação / Google?</label>
         <input name=pos_min type=number min=5 max=1440 step=5
           value="{pos_min}" aria-describedby="ajuda-pos">
         <p class=vazio id=ajuda-pos>Agora: <b>{e(_fmt_minutos(pos_min))}</b> depois do fim do corte.
         Ex.: 30 = meia hora depois · 60 = 1 hora depois.</p>
-        <div class=toggle-row>
-          {_radio("pos_estilo", "ia", pos.get("estilo") or "ia", "Pós: IA humaniza")}
-          {_radio("pos_estilo", "fixo", pos.get("estilo") or "ia", "Pós: texto fixo")}
+        <div class=chip-row>
+          {_chip("pos_estilo", "ia", pos.get("estilo") or "ia", "Pós: IA")}
+          {_chip("pos_estilo", "fixo", pos.get("estilo") or "ia", "Pós: texto fixo")}
         </div>
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
@@ -2204,17 +2321,19 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <textarea name=pos_modelo maxlength=500
           placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
       </div>
-      <div class=card>
-        <h2>6. Clube de Assinatura</h2>
+      <div class="card auto-sec" id="clube">
+        <h2>7. Clube de Assinatura</h2>
         <label class=toggle-row><input type=checkbox name=clube_ativo value=1
           {"checked" if clube.get("ativo") else ""}> Ativar Clube (padrão: desligado)</label>
-        <div class=toggle-row>
-          {_radio("clube_cob", "manual", clube.get("cobranca_modo") or "manual", "Cobrança manual")}
-          {_radio("clube_cob", "automatico", clube.get("cobranca_modo") or "manual", "Cobrança automática")}
+        <div class=choice-grid>
+          {_choice("clube_cob", "manual", clube.get("cobranca_modo") or "manual",
+                   "Cobrança manual", "Você manda o Pix quando quiser.")}
+          {_choice("clube_cob", "automatico", clube.get("cobranca_modo") or "manual",
+                   "Cobrança automática", "Avisa antes do vencimento sozinho.")}
         </div>
-        <div class=toggle-row>
-          {_radio("clube_estilo", "ia", clube.get("estilo") or "ia", "Texto: IA humaniza")}
-          {_radio("clube_estilo", "fixo", clube.get("estilo") or "ia", "Texto fixo")}
+        <div class=chip-row>
+          {_chip("clube_estilo", "ia", clube.get("estilo") or "ia", "IA humaniza")}
+          {_chip("clube_estilo", "fixo", clube.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Avisar quantos dias antes do vencimento?</label>
         <input name=clube_dias type=number min=0 max=14
@@ -2227,8 +2346,28 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
-      <button type=submit>Salvar automações</button>
+      <div class=sticky-save>
+        <button type=submit>Salvar automações</button>
+      </div>
     </form>
+    <script>
+    (function () {{
+      var presets = {presets_json};
+      function marcar(nome, valor) {{
+        var el = document.querySelector('input[name="' + nome + '"][value="' + valor + '"]');
+        if (el) el.checked = true;
+      }}
+      document.querySelectorAll('input[name="ia_personalidade"]').forEach(function (radio) {{
+        radio.addEventListener('change', function () {{
+          var p = presets[radio.value];
+          if (!p) return;
+          marcar('ia_formalidade', p.formalidade || 'leve');
+          marcar('ia_tamanho', p.tamanho_resposta || 'curta');
+          marcar('ia_emoji', p.usar_emoji ? '1' : '0');
+        }});
+      }});
+    }})();
+    </script>
     """
     return pagina("Automações", corpo)
 
@@ -2244,6 +2383,11 @@ async def salvar_configuracoes(request: Request):
     autonomia.salvar_ia({
         "modo": form.get("ia_modo") or "automatico",
         "confirmacao": form.get("ia_confirmacao") or "automatica",
+        "personalidade": form.get("ia_personalidade") or "parceiro",
+        "formalidade": form.get("ia_formalidade") or "leve",
+        "usar_emoji": (form.get("ia_emoji") or "1") in ("1", "on", "true", "True"),
+        "tamanho_resposta": form.get("ia_tamanho") or "curta",
+        "nome_assistente": form.get("ia_nome_assistente") or "",
         "tom": form.get("ia_tom") or "",
         "conhecimento": form.get("ia_conhecimento") or "",
         "instrucoes_extras": form.get("ia_extras") or "",
