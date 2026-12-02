@@ -2291,6 +2291,12 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         ou no painel continua no app e também aparece na agenda primary dessa conta.</p>
         <p class="vazio">Permissões pedidas: só eventos da agenda + ver o e-mail da conta
         (gratuito, dentro da cota do Google Cloud).</p>
+        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b> /
+        “fase de testes”: no
+        <a class="text-link" href="https://console.cloud.google.com/apis/credentials/consent"
+          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>,
+        em <b>Usuários de teste</b>, adicione o Gmail que vai conectar
+        (ex.: o da conta do dono). Salve e tente de novo.</p>
         <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
           style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
           border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
@@ -2350,8 +2356,16 @@ def google_conectar():
 def google_callback(request: Request, code: str | None = None, state: str | None = None,
                     error: str | None = None):
     if error:
+        if error == "access_denied":
+            msg = (
+                "Google bloqueou (app em fase de testes). No Cloud Console → "
+                "Tela de consentimento OAuth → Usuários de teste, adicione o "
+                "mesmo Gmail que você usa para conectar. Depois tente de novo."
+            )
+        else:
+            msg = f"Google recusou: {error}"
         return RedirectResponse(
-            "/integracoes?erro=" + quote(f"Google recusou: {error}"),
+            "/integracoes?erro=" + quote(msg),
             status_code=303,
         )
     # precisa estar logado como dono do salão do state
