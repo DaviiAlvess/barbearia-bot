@@ -1501,7 +1501,19 @@ def cancelar(
 ):
     ag = _agendamento_permitido(user, id)
     if ag:
-        agenda.cancelar(ag["telefone"], id)
+        cancelado = agenda.cancelar(ag["telefone"], id)
+        # UI promete aviso automático na lista de espera
+        try:
+            from barbearia import ferramentas as _ferr
+            c = cancelado["cancelado"]
+            # lookup em runtime: _enviar_whats_cliente está no módulo
+            _ferr.avisar_lista_espera(
+                c["inicio"][:10], c["barbeiro"], _enviar_whats_cliente,
+            )
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Falha ao avisar lista de espera após cancelar #%s", id, exc_info=True,
+            )
     return RedirectResponse(f"/?data={data}", status_code=303)
 
 

@@ -101,6 +101,9 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     assert "16:00" not in livres["livres_por_barbeiro"]["Rafael"]
     fut = agenda.agendamentos_futuros(TEL)
     assert any(x["id"] == r["id"] and x.get("aguarda_aprovacao") for x in fut)
+    # chips da semana contam pendente (senão o dia parece vazio no painel)
+    chip = agenda.resumo_dias(inicio=datetime.strptime(SABADO, "%Y-%m-%d").date(), dias=1)[0]
+    assert chip["quantidade"] >= 1
     agenda.cancelar(TEL, r["id"])
     assert agenda.obter_agendamento(r["id"])["status"] == "cancelado"
 
@@ -109,6 +112,23 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     agenda.confirmar_pendente(r2["id"])
     ag = agenda.obter_agendamento(r2["id"])
     assert ag and ag["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+
+
+def test_confirmar_pendente_rejeita_mesmo_horario_de_outro():
+    """Exclusão por horário (não por id) liberava double-book no mesmo slot."""
+    autonomia.salvar_ia({"confirmacao": "manual"})
+    pend = agenda.agendar(TEL, "Pendente", SABADO, "11:00", "Corte", "Rafael")
+    with db.conexao() as con:
+        con.execute(
+            """INSERT INTO agendamentos
+               (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim, status)
+               VALUES (1, '5575222222222', 'Outro', 'Rafael', 'Corte', 30, ?, ?, 'confirmado')""",
+            (f"{SABADO} 11:00", f"{SABADO} 11:30"),
+        )
+    with pytest.raises(agenda.ErroAgenda, match="já marcado|Não dá para confirmar"):
+        agenda.confirmar_pendente(pend["id"])
+    assert agenda.obter_agendamento(pend["id"])["status"] == "pendente"
     autonomia.salvar_ia({"confirmacao": "automatica"})
 
 
@@ -309,6 +329,33 @@ def test_painel_pedir_avaliacao_manual(monkeypatch):
     )
     assert r.status_code == 303
     assert int(agenda.obter_agendamento(ag["id"])["pedido_avaliacao"] or 0) == 1
+
+
+def test_painel_cancelar_avisa_lista_espera(monkeypatch):
+    """Cancelar na Agenda deve avisar lista de espera (UI promete isso)."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    agenda.entrar_lista_espera("5575999990099", SABADO, "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+
+    def fake_enviar(telefone, texto):
+        enviados.append((telefone, texto))
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", fake_enviar)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/cancelar",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert enviados and enviados[0][0] == "5575999990099"
+    assert "vaga" in enviados[0][1].lower() or "abriu" in enviados[0][1].lower()
+    assert agenda.quem_esperava(SABADO, "Diego") == []
 
 
 def test_estilo_fixo_e_ia_no_aviso():

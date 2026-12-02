@@ -79,6 +79,17 @@ def test_dia_todo_vago_pede_horario_do_cliente():
     assert "2 ou 3" in r2["mensagem"] or "pergunte" in r2["mensagem"].lower()
 
 
+def test_dia_todo_vago_falso_com_reserva_temp():
+    """Pré-reserva ativa ocupa faixa: não pode dizer 'dia todo livre'."""
+    db.reservar_horario_temp(
+        "5575111111111", "Rafael", f"{SABADO} 14:00", f"{SABADO} 14:30", ttl_seg=120,
+    )
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r["dia_todo_vago"] is False
+    assert "14:00" not in r["livres_por_barbeiro"]["Rafael"]
+    db.liberar_reservas_telefone("5575111111111")
+
+
 def test_hoje_nao_oferece_horario_passado():
     r = agenda.horarios_livres("2026-11-19", "Corte", "Rafael")
     assert r["livres_por_barbeiro"]["Rafael"][0] == "10:30"
