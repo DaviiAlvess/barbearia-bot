@@ -1323,18 +1323,91 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     marcado = [i for i in itens if i["nome_cliente"] == "Cliente do Rafael"]
     assert len(marcado) == 1 and marcado[0]["barbeiro"] == "Rafael"
 
-    # folga só no próprio nome
+    # folga só no próprio nome — colocar e tirar
     folgas = barb.get("/bloqueios")
-    assert folgas.status_code == 200 and "Minha folga" in folgas.text
+    assert folgas.status_code == 200 and "Bloquear ou liberar" in folgas.text
+    assert "Almoço do profissional" in folgas.text
+    assert "Dia inteiro" in folgas.text and "Só um horário" in folgas.text
     r = barb.post(
         "/bloquear",
-        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio"},
+        data={"data": QUARTA, "barbeiro": "", "motivo": "passeio", "tipo": "dia"},
         follow_redirects=False,
     )
     assert r.status_code == 303
     with db.conexao() as con:
         row = con.execute(
-            "SELECT barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
+            "SELECT id, barbeiro FROM bloqueios WHERE salao_id = 1 AND data = ?",
             (QUARTA,),
         ).fetchone()
     assert row and row["barbeiro"] == "Rafael"
+    # ausência só por horário
+    r = barb.post(
+        "/bloquear",
+        data={
+            "data": SABADO, "barbeiro": "Rafael", "motivo": "dentista",
+            "tipo": "faixa", "hora_inicio": "15:00", "hora_fim": "16:00",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert "15:00" not in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    # tirar o bloqueio do dia (folga)
+    r = barb.post(
+        "/desbloquear",
+        data={"bloqueio_id": str(row["id"]), "data": QUARTA, "barbeiro": "Rafael"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with db.conexao() as con:
+        ainda = con.execute(
+            "SELECT id FROM bloqueios WHERE salao_id = 1 AND id = ?", (row["id"],),
+        ).fetchone()
+    assert ainda is None
+
+
+def test_almoco_personalizado_e_bloqueio_faixa():
+    """Almoço do barbeiro e ausência por horário tiram a vaga; IA só vê livres reais."""
+    # almoço personalizado 13:00–14:00 no Rafael (em vez do 12:00–13:00 do salão)
+    db.salvar_almoco_barbeiro("Rafael", almoco={"inicio": "13:00", "fim": "14:00"})
+    livres = agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    assert "12:00" in livres and "12:30" in livres
+    assert "13:00" not in livres and "13:30" not in livres
+
+    # ausência 15:00–16:00: ninguém marca
+    agenda.bloquear(SABADO, "Rafael", "dentista", hora_inicio="15:00", hora_fim="16:00")
+    livres2 = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert "15:00" not in livres2["livres_por_barbeiro"]["Rafael"]
+    assert "15:30" not in livres2["livres_por_barbeiro"]["Rafael"]
+    assert "14:30" in livres2["livres_por_barbeiro"]["Rafael"]
+    assert livres2["bloqueios_por_barbeiro"]["Rafael"]["ausencias"]
+    with pytest.raises(agenda.ErroAgenda) as exc:
+        agenda.agendar(TEL, "Ana", SABADO, "15:00", "Corte", "Rafael")
+    assert "dentista" in str(exc.value).lower() or "15:00" in str(exc.value)
+
+    # horário ocupado → mensagem clara; sem inventar
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    chk = agenda.checar_horario_pedido(SABADO, "10:00", "Corte", "Rafael")
+    assert chk["livre"] is False and "NÃO está livre" in chk["mensagem"]
+
+    # dia de folga do barbeiro: mensagem explícita (sem inventar vaga)
+    agenda.bloquear(SABADO, "Rafael", "folga total")
+    vazio = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert "folga" in (vazio.get("mensagem") or "").lower()
+    assert "livres_por_barbeiro" not in vazio or not vazio.get("livres_por_barbeiro")
+
+
+def test_almoco_salao_por_dia_e_desbloqueio_faixa():
+    db.salvar_almoco_salao(
+        modo="por_dia",
+        fixo={"inicio": "12:00", "fim": "13:00"},
+        por_dia={"5": {"inicio": "11:30", "fim": "12:30"}},  # sábado
+    )
+    livres = agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    assert "11:30" not in livres and "12:00" not in livres
+    assert "12:30" in livres  # almoço até 12:30
+
+    agenda.bloquear(SABADO, "Rafael", "saída", hora_inicio="09:00", hora_fim="10:00")
+    assert "09:00" not in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    n = agenda.desbloquear(SABADO, "Rafael", hora_inicio="09:00", hora_fim="10:00")
+    assert n >= 1
+    assert "09:00" in agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
