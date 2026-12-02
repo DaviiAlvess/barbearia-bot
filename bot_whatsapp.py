@@ -352,7 +352,8 @@ async def lifespan(_app: FastAPI):
                 evo.garantir_instancia(instance)
                 st = evo.estado_conexao(instance)
                 log.info("Salão %s instance=%s estado=%s", sid, instance, st)
-                if st != "open":
+                # connecting = QR já ativo; connect de novo troca o código.
+                if st not in ("open", "connecting"):
                     evo.conectar(instance)
             except Exception:  # noqa: BLE001
                 log.exception("Falha ao preparar instância do salão %s (%s)", sid, instance)
