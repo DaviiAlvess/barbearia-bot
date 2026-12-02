@@ -2,6 +2,7 @@
 bloqueios, configurações, salões e usuários. Tudo de negócio é filtrado por salao_id."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -338,6 +339,14 @@ def criar_tabelas() -> None:
             for nome, tipo in colunas.items():
                 if nome not in existentes:
                     con.execute(f"ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}")
+        # uma Evolution instance por salão (ignora string vazia)
+        with contextlib.suppress(Exception):
+            con.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS uq_saloes_evolution_instance
+                   ON saloes (lower(evolution_instance))
+                   WHERE evolution_instance IS NOT NULL
+                     AND trim(evolution_instance) != ''"""
+            )
     from barbearia import contas
     contas.garantir_plataforma()
 

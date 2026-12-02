@@ -55,11 +55,32 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
 
 
 def test_trocar_horarios_entre_clientes():
+    from datetime import datetime, timedelta
+
     a = agenda.agendar(TEL, "A", SABADO, "09:30", "Corte", "Rafael")
     b = agenda.agendar("5575999990001", "B", SABADO, "10:00", "Barba", "Rafael")
+    mins_corte = agenda._minutos_do_servico("Corte")
+    mins_barba = agenda._minutos_do_servico("Barba")
     agenda.trocar_horarios(a["id"], b["id"])
     aa, bb = agenda.obter_agendamento(a["id"]), agenda.obter_agendamento(b["id"])
     assert aa["inicio"].endswith("10:00") and bb["inicio"].endswith("09:30")
+    # fim recalculado pela duração do serviço (não herda o fim do outro)
+    assert datetime.strptime(aa["fim"], agenda.FMT) == (
+        datetime.strptime(aa["inicio"], agenda.FMT) + timedelta(minutes=mins_corte)
+    )
+    assert datetime.strptime(bb["fim"], agenda.FMT) == (
+        datetime.strptime(bb["inicio"], agenda.FMT) + timedelta(minutes=mins_barba)
+    )
+
+
+def test_trocar_horarios_rejeita_cruzamento_de_duracao():
+    # Barba 30min @10:00 + Corte+Barba 60min @10:30. Trocar → longo em 10:00 cruza o curto.
+    barba = agenda.agendar(TEL, "B", SABADO, "10:00", "Barba", "Rafael")
+    longo = agenda.agendar("5575999990001", "C", SABADO, "10:30", "Corte + Barba", "Rafael")
+    with pytest.raises(agenda.ErroAgenda, match="cruzam|não cabe"):
+        agenda.trocar_horarios(barba["id"], longo["id"])
+    assert agenda.obter_agendamento(barba["id"])["inicio"].endswith("10:00")
+    assert agenda.obter_agendamento(longo["id"])["inicio"].endswith("10:30")
 
 
 def test_painel_configuracoes_e_clube(monkeypatch):

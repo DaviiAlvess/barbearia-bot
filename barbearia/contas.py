@@ -152,6 +152,22 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
     return sid
 
 
+def _assert_instance_livre(nome: str, salao_id: int) -> None:
+    nome_l = (nome or "").strip().lower()
+    if not nome_l:
+        return
+    with db.conexao() as con:
+        row = con.execute(
+            """SELECT id FROM saloes
+               WHERE lower(evolution_instance) = ? AND id != ? AND ativo = 1""",
+            (nome_l, int(salao_id)),
+        ).fetchone()
+        if row:
+            raise ValueError(
+                f"Instância WhatsApp '{nome}' já está ligada ao salão {int(row['id'])}."
+            )
+
+
 def instance_evolution(salao_id: int | None = None) -> str:
     """Nome da instância WhatsApp do salão (fallback: EVOLUTION_INSTANCE no salão 1)."""
     sid = int(salao_id if salao_id is not None else tenancy.salao_id())
@@ -165,6 +181,7 @@ def instance_evolution(salao_id: int | None = None) -> str:
     # garante um nome estável e grava
     slug = (salao or {}).get("slug") or f"s{sid}"
     nome = _nome_instance(str(slug), sid)
+    _assert_instance_livre(nome, sid)
     with db.conexao() as con:
         con.execute(
             "UPDATE saloes SET evolution_instance = ? WHERE id = ? AND "
@@ -179,12 +196,16 @@ def salao_da_instance(instance: str) -> int | None:
     if not nome:
         return None
     with db.conexao() as con:
-        row = con.execute(
-            "SELECT id FROM saloes WHERE lower(evolution_instance) = ? AND ativo = 1",
+        rows = con.execute(
+            "SELECT id FROM saloes WHERE lower(evolution_instance) = ? AND ativo = 1 "
+            "ORDER BY id",
             (nome,),
-        ).fetchone()
-        if row:
-            return int(row["id"])
+        ).fetchall()
+        if len(rows) > 1:
+            # não deveria ocorrer com índice único; evita misturar salões
+            return None
+        if rows:
+            return int(rows[0]["id"])
     # fallback salão 1 → instância do .env
     env_inst = (os.getenv("EVOLUTION_INSTANCE") or "barbearia").strip().lower()
     if nome == env_inst:

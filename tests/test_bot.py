@@ -1680,3 +1680,46 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
 
     b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
+
+
+def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
+    """Webhook do bot exige apikey; eco fromMe do sendText não pausa a IA."""
+    from starlette.requests import Request
+
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "chave-teste-webhook")
+
+    def _req(query: str = "", headers: list | None = None) -> Request:
+        return Request({
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "path": "/webhook",
+            "raw_path": b"/webhook",
+            "root_path": "",
+            "scheme": "http",
+            "query_string": query.encode(),
+            "headers": headers or [],
+            "client": ("127.0.0.1", 123),
+            "server": ("test", 80),
+        })
+
+    assert bot_whatsapp._webhook_autorizado(_req()) is False
+    assert bot_whatsapp._webhook_autorizado(_req("apikey=chave-teste-webhook")) is True
+    assert bot_whatsapp._webhook_autorizado(
+        _req(headers=[(b"apikey", b"chave-teste-webhook")]),
+    ) is True
+
+    evo.registrar_envio(TEL, "Oi! Quer marcar um horário?")
+    assert evo.eh_eco_envio(TEL, "Oi! Quer marcar um horário?")
+    assert not evo.eh_eco_envio(TEL, "mensagem do dono diferente")
+
+
+def test_instance_evolution_nao_pode_colidir():
+    from barbearia import contas
+    sid2 = contas.criar_salao("loja-inst", "Loja Inst", "Rua Y", "5575990002222")
+    with pytest.raises(ValueError, match="já está"):
+        contas._assert_instance_livre(contas.instance_evolution(1), sid2)

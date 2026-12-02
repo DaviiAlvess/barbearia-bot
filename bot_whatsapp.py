@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -77,15 +78,33 @@ def _fromme_marcacao_dono(texto: str, destino: str) -> bool:
     return bool(hist and _FROME_CURTO.match(t))
 
 
-def _lembrar(mid: str) -> bool:
+def _lembrar(mid: str, instance: str = "") -> bool:
     if not mid:
         return False
-    if mid in _vistos:
+    chave = f"{(instance or '').strip().lower()}:{mid}" if instance else mid
+    if chave in _vistos:
         return True
-    _vistos[mid] = None
+    _vistos[chave] = None
     while len(_vistos) > _VISTOS_MAX:
         _vistos.popitem(last=False)
     return False
+
+
+def _webhook_autorizado(request: Request) -> bool:
+    """Exige apikey/token quando EVOLUTION_WEBHOOK_SECRET ou EVOLUTION_API_KEY está setado."""
+    esperado = (evo.WEBHOOK_SECRET or "").strip()
+    if not esperado:
+        log.warning("Webhook sem segredo configurado — aceitando (defina EVOLUTION_API_KEY)")
+        return True
+    q = (request.query_params.get("apikey") or request.query_params.get("token") or "").strip()
+    h = (
+        request.headers.get("apikey")
+        or request.headers.get("x-api-key")
+        or request.headers.get("x-webhook-token")
+        or ""
+    ).strip()
+    got = q or h
+    return bool(got) and secrets.compare_digest(got, esperado)
 
 
 def _enviar_salao(salao_id: int, instance: str):
@@ -257,7 +276,7 @@ def tratar_mensagem(payload: dict) -> None:
             numero = evo.extrair_telefone(str(alt))
 
         mid = key.get("id") or data.get("id") or ""
-        if _lembrar(str(mid)):
+        if _lembrar(str(mid), instance):
             return
 
         message = data.get("message") or {}
@@ -272,6 +291,10 @@ def tratar_mensagem(payload: dict) -> None:
         token = tenancy.definir_salao(salao_id)
         try:
             if from_me:
+                # Eco do sendText da API — não pausa nem trata como dono
+                if numero and evo.eh_eco_envio(numero, texto):
+                    log.debug("fromMe eco ignorado (%s): %s", numero, texto[:60])
+                    return
                 # Dono respondeu no chat do cliente → pausa a IA nesse número
                 if numero and not _eh_dono(numero):
                     try:
@@ -382,6 +405,8 @@ def health():
 
 @app.post("/webhook")
 async def webhook(request: Request, tarefas: BackgroundTasks):
+    if not _webhook_autorizado(request):
+        return Response(status_code=401)
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001

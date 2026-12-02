@@ -1043,8 +1043,43 @@ def marcar_falta(agendamento_id: int) -> dict:
             "barbeiro": row["barbeiro"]}
 
 
+def _minutos_do_servico(nome_servico: str) -> int:
+    servico = achar_servico(nome_servico)
+    return int(servicos()[servico][1])
+
+
+def _ocupados_exceto(con, barbeiro: str, d: date, exceto_ids: set[int]):
+    """Como `_ocupados`, mas ignora os IDs da troca (e pré-reservas)."""
+    rows = con.execute(
+        """SELECT id, inicio, fim FROM agendamentos
+           WHERE salao_id = ? AND barbeiro = ?
+             AND status IN ('confirmado', 'pendente') AND inicio LIKE ?""",
+        (_sid(), barbeiro, d.isoformat() + "%"),
+    ).fetchall()
+    faixa = [
+        (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT))
+        for r in rows
+        if int(r["id"]) not in exceto_ids
+    ]
+    try:
+        import time as _time
+        temps = con.execute(
+            """SELECT inicio, fim FROM reservas_temp
+               WHERE salao_id = ? AND barbeiro = ? AND expira_em >= ?
+                 AND inicio LIKE ?""",
+            (_sid(), barbeiro, _time.time(), d.isoformat() + "%"),
+        ).fetchall()
+        for r in temps:
+            faixa.append(
+                (datetime.strptime(r["inicio"], FMT), datetime.strptime(r["fim"], FMT)),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return faixa
+
+
 def trocar_horarios(id_a: int, id_b: int) -> dict:
-    """Troca início/fim/barbeiro entre dois agendamentos ativos."""
+    """Troca o horário de início (e barbeiro) entre dois ativos; recalcula o fim pela duração do serviço."""
     with db.conexao(imediata=True) as con:
         a = con.execute(
             "SELECT * FROM agendamentos WHERE salao_id = ? AND id = ?",
@@ -1058,17 +1093,43 @@ def trocar_horarios(id_a: int, id_b: int) -> dict:
             raise ErroAgenda("Um dos horários não foi encontrado.")
         if a["status"] not in ("confirmado", "pendente") or b["status"] not in ("confirmado", "pendente"):
             raise ErroAgenda("Só dá para trocar horários ativos.")
+        mins_a = _minutos_do_servico(a["servico"])
+        mins_b = _minutos_do_servico(b["servico"])
+        ini_a = datetime.strptime(a["inicio"], FMT)
+        ini_b = datetime.strptime(b["inicio"], FMT)
+        # A vai para o começo (e barbeiro) de B, mantendo a duração do serviço de A
+        novo_a_ini, novo_a_barb = ini_b, b["barbeiro"]
+        novo_a_fim = novo_a_ini + timedelta(minutes=mins_a)
+        novo_b_ini, novo_b_barb = ini_a, a["barbeiro"]
+        novo_b_fim = novo_b_ini + timedelta(minutes=mins_b)
+        # os dois novos slots não podem se cruzar
+        if novo_a_barb == novo_b_barb and _sobrepoe(novo_a_ini, novo_a_fim, novo_b_ini, novo_b_fim):
+            raise ErroAgenda(
+                "Essa troca não cabe: as durações dos serviços se cruzam no novo horário."
+            )
+        exceto = {int(id_a), int(id_b)}
+        for inicio, fim, barb in (
+            (novo_a_ini, novo_a_fim, novo_a_barb),
+            (novo_b_ini, novo_b_fim, novo_b_barb),
+        ):
+            d = inicio.date()
+            ocup = _ocupados_exceto(con, barb, d, exceto)
+            if not _cabe(inicio, fim, d, ocup, barb):
+                raise ErroAgenda(
+                    f"Não dá para colocar {barb} em {inicio.strftime('%H:%M')}—"
+                    f"{fim.strftime('%H:%M')} (almoço, bloqueio ou outro horário)."
+                )
         con.execute(
             """UPDATE agendamentos
                SET inicio = ?, fim = ?, barbeiro = ?
                WHERE salao_id = ? AND id = ?""",
-            (b["inicio"], b["fim"], b["barbeiro"], _sid(), id_a),
+            (novo_a_ini.strftime(FMT), novo_a_fim.strftime(FMT), novo_a_barb, _sid(), id_a),
         )
         con.execute(
             """UPDATE agendamentos
                SET inicio = ?, fim = ?, barbeiro = ?
                WHERE salao_id = ? AND id = ?""",
-            (a["inicio"], a["fim"], a["barbeiro"], _sid(), id_b),
+            (novo_b_ini.strftime(FMT), novo_b_fim.strftime(FMT), novo_b_barb, _sid(), id_b),
         )
     for i in (id_a, id_b):
         try:
