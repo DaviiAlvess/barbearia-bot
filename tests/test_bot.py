@@ -1027,6 +1027,40 @@ def test_painel(monkeypatch):
     assert "Conectar Google Agenda" in integ2.text
     r = c.get("/integracoes/google/conectar", follow_redirects=False)
     assert r.status_code == 303 and "accounts.google.com" in r.headers["location"]
+
+    # Conectado: mostra calendário embutido + lista (não a tela só de setup)
+    from barbearia import google_calendar as gcal
+
+    monkeypatch.setattr(
+        gcal, "status_conexao",
+        lambda: {
+            "configurado": True,
+            "conectado": True,
+            "email": "dono@exemplo.com",
+            "escopos": "",
+            "ultimo_sync": "2026-12-02T10:00:00",
+            "cota": "",
+        },
+    )
+    monkeypatch.setattr(
+        gcal, "listar_eventos",
+        lambda dias=14, limite=40: [{
+            "id": "evt1",
+            "titulo": "Corte · Rafael",
+            "inicio": "2026-12-03T14:00:00-03:00",
+            "fim": "2026-12-03T14:30:00-03:00",
+            "dia_inteiro": False,
+            "html_link": "https://calendar.google.com/event?eid=x",
+            "local": "",
+        }],
+    )
+    integ3 = c.get("/integracoes")
+    assert integ3.status_code == 200
+    assert "calendar/embed" in integ3.text
+    assert "Corte · Rafael" in integ3.text
+    assert "Abrir no Google Agenda" in integ3.text
+    assert "Conectar Google Agenda" not in integ3.text
+
     ics = c.get("/calendario/1/tokensecreto123.ics")
     assert ics.status_code == 200 and "BEGIN:VCALENDAR" in ics.text and "Corte" in ics.text
     assert c.get("/calendario/1/errado.ics").status_code == 404
@@ -1034,6 +1068,34 @@ def test_painel(monkeypatch):
                follow_redirects=False)
     assert r.status_code == 303 and agenda.horarios_livres(QUARTA, "Corte")["fechado"]
     assert "Data inválida" in c.get("/?data=xx").text
+
+
+def test_google_url_embed_e_listar_eventos(monkeypatch):
+    from barbearia import google_calendar as gcal
+
+    assert gcal.url_embed_calendario("davialves.300920@gmail.com")
+    assert "src=davialves.300920%40gmail.com" in gcal.url_embed_calendario("davialves.300920@gmail.com")
+    assert gcal.url_abrir_google().startswith("https://calendar.google.com/")
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "items": [{
+                    "id": "1",
+                    "summary": "Barba",
+                    "htmlLink": "https://calendar.google.com/event?eid=1",
+                    "start": {"dateTime": "2026-12-04T10:00:00-03:00"},
+                    "end": {"dateTime": "2026-12-04T10:30:00-03:00"},
+                    "location": "Salão",
+                }],
+            }
+
+    monkeypatch.setattr(gcal, "_access_token", lambda: "tok")
+    monkeypatch.setattr(gcal.requests, "get", lambda *a, **k: _Resp())
+    evs = gcal.listar_eventos(7)
+    assert len(evs) == 1 and evs[0]["titulo"] == "Barba" and evs[0]["local"] == "Salão"
 
 
 

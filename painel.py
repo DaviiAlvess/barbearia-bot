@@ -178,6 +178,21 @@ td small{color:var(--muted)}
 tr.estoque-baixo td{background:#f8e8e8}
 .qr{display:block;margin:18px auto;max-width:300px;width:100%;background:var(--white);
   border:1px solid var(--line);border-radius:12px;padding:10px}
+.gcal-frame-wrap{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
+  background:var(--white);margin:0 0 14px;min-height:420px}
+.gcal-frame{display:block;width:100%;height:min(70vh,560px);border:0;background:#fff}
+.gcal-lista{list-style:none;margin:0;padding:0}
+.gcal-lista li{padding:12px 0;border-bottom:1px solid var(--line)}
+.gcal-lista li:last-child{border-bottom:0}
+.gcal-lista .quando{display:block;font-size:12px;font-weight:650;color:var(--navy-mid);
+  margin-bottom:4px}
+.gcal-lista .titulo{font-size:15px;font-weight:650;color:var(--ink)}
+.gcal-lista .local{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.gcal-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 0}
+details.setup-google{margin-bottom:14px;border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--white);padding:12px 16px}
+details.setup-google summary{cursor:pointer;font-weight:650;color:var(--ink);font-size:14px}
+details.setup-google[open] summary{margin-bottom:10px}
 .passos{line-height:1.65;padding-left:1.2rem;color:var(--ink)}
 .text-link{color:var(--navy-mid);font-weight:650;font-size:13px}
 .text-link:hover{text-decoration:underline}
@@ -2357,6 +2372,32 @@ def _ler_state_google(state: str | None) -> int | None:
         return None
 
 
+def _fmt_quando_google(inicio: str, fim: str, *, dia_inteiro: bool) -> str:
+    """Texto curto para lista de eventos (America/Bahia)."""
+    if not inicio:
+        return "—"
+    try:
+        if dia_inteiro or "T" not in inicio:
+            d = datetime.strptime(inicio[:10], "%Y-%m-%d")
+            return d.strftime("%d/%m/%Y") + " · dia inteiro"
+        ini = datetime.fromisoformat(inicio.replace("Z", "+00:00"))
+        fim_dt = datetime.fromisoformat(fim.replace("Z", "+00:00")) if fim else None
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(config.FUSO_HORARIO)
+            ini = ini.astimezone(tz)
+            if fim_dt:
+                fim_dt = fim_dt.astimezone(tz)
+        except Exception:  # noqa: BLE001
+            pass
+        base = ini.strftime("%d/%m/%Y · %H:%M")
+        if fim_dt:
+            base += "–" + fim_dt.strftime("%H:%M")
+        return base
+    except ValueError:
+        return inicio[:16]
+
+
 @app.get("/integracoes", dependencies=[Depends(autenticar_dono)])
 def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str | None = None):
     st = gcal.status_conexao()
@@ -2374,55 +2415,12 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         msg = f'<p class="erro">{e(erro)}</p>'
 
     ultimo = e(st.get("ultimo_sync") or "")
-    if not st["configurado"]:
-        bloco_oauth = (
-            '<p class="aviso">OAuth ainda não está no servidor. No .env: '
-            '<b>GOOGLE_CLIENT_ID</b>, <b>GOOGLE_CLIENT_SECRET</b> e '
-            '<b>GOOGLE_REDIRECT_URI</b>.</p>'
-            '<p class="vazio">No Google Cloud (plano gratuito): ative '
-            '<b>Google Calendar API</b>, crie OAuth “Aplicativo da Web” e coloque o '
-            'redirect exatamente igual ao do .env. Em testes, adicione seu e-mail como '
-            'usuário de teste na tela de consentimento.</p>'
-        )
-    elif st["conectado"]:
-        bloco_oauth = f"""
-        <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st['email'] else ''}.</p>
-        <p class="vazio">A agenda <b>deste painel</b> é a fonte da verdade. O Google só espelha
-        (criar, remarcar, cancelar). Escopos: eventos + e-mail — sem acesso total à conta.</p>
-        {"<p class=vazio>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
-        <p class="vazio">{e(st.get("cota") or "")}</p>
-        <form method=post action=/integracoes/google/sincronizar style="display:inline;margin-right:8px">
-          <button type=submit>Sincronizar próximos 60 dias</button>
-        </form>
-        <form method=post action=/integracoes/google/desconectar style="display:inline"
-          onsubmit="return confirm('Desconectar o Google Agenda deste salão?')">
-          <button class=perigo type=submit>Desconectar</button>
-        </form>
-        """
-    else:
-        bloco_oauth = """
-        <p class="vazio">Faça login na <b>sua</b> conta Google. Cada horário marcado no WhatsApp
-        ou no painel continua no app e também aparece na agenda primary dessa conta.</p>
-        <p class="vazio">Permissões pedidas: só eventos da agenda + ver o e-mail da conta
-        (gratuito, dentro da cota do Google Cloud).</p>
-        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b>:
-        o app OAuth está em <b>teste</b>. Para <b>qualquer</b> Gmail conectar, no
-        <a class="text-link" href="https://console.cloud.google.com/apis/credentials/consent"
-          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>
-        mude o status para <b>Em produção</b> (Publicar app). Enquanto estiver em teste,
-        só entram os e-mails de <b>Usuários de teste</b>.
-        Na 1ª vez pode aparecer “app não verificado” → Avançado → Ir para o app
-        (normal no plano gratuito até pedir verificação ao Google).</p>
-        <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
-          style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
-          border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
-        """
+    base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
 
     token = _token_calendario()
     if token:
         sid = tenancy.salao_id()
-        base = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
-        url = f"{base}/calendario/{sid}/{quote(token)}.ics"
+        url = f"{base_pub}/calendario/{sid}/{quote(token)}.ics"
         bloco_ics = f'<code class="code" style="display:block;word-break:break-all">{e(url)}</code>'
         dica_ics = (
             "Só-leitura: cole no Google Agenda → Outros agendas → Por URL "
@@ -2433,16 +2431,10 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             '<p class="aviso">Defina <b>CALENDARIO_TOKEN</b> no .env para o feed ICS.</p>'
         )
         dica_ics = "Sem token o feed público não fica disponível."
-    base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
-    return pagina("Agenda Google", f"""
-    <section class="page-head">
-      <span class="eyebrow">INTEGRAÇÕES</span>
-      <h1>Google Agenda</h1>
-      <p>O app guarda os horários. O Google (opcional) espelha na sua conta — de graça na cota.</p>
-    </section>
-    {msg}
-    <div class="card">
-      <h2>Links para o Google Cloud (produção)</h2>
+
+    setup_cloud = f"""
+    <details class="setup-google">
+      <summary>Links do Google Cloud (produção)</summary>
       <p class="vazio">Na tela “Domínio do app”, cole:</p>
       <ul>
         <li>Página inicial: <code class="code">{e(base_pub)}</code></li>
@@ -2450,16 +2442,126 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         <li>Termos: <code class="code">{e(base_pub)}/termos</code></li>
       </ul>
       <p class="vazio">Domínio autorizado: <b>condoorganize.com</b>. Depois: Publicar app → Em produção.</p>
-    </div>
+    </details>
+    """
+
+    # ——— Já conectado: calendário em destaque ———
+    if st["configurado"] and st["conectado"]:
+        embed = gcal.url_embed_calendario(st.get("email") or "")
+        eventos = gcal.listar_eventos(14)
+        if embed:
+            bloco_frame = f"""
+            <div class="gcal-frame-wrap">
+              <iframe class="gcal-frame" title="Google Agenda"
+                src="{e(embed)}" loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"></iframe>
+            </div>
+            <p class="vazio">Se o quadro ficar vazio no celular, abra no Google (precisa estar
+            logado no mesmo Gmail) ou use a lista abaixo.</p>
+            """
+        else:
+            bloco_frame = '<p class="aviso">Sem e-mail da conta para montar o calendário embutido.</p>'
+
+        if eventos:
+            itens = []
+            for ev in eventos:
+                link = ""
+                if ev.get("html_link"):
+                    link = (
+                        f' <a class="text-link" href="{e(ev["html_link"])}" '
+                        f'target=_blank rel=noopener>abrir</a>'
+                    )
+                local = f'<span class="local">{e(ev["local"])}</span>' if ev.get("local") else ""
+                itens.append(
+                    "<li>"
+                    f'<span class="quando">{e(_fmt_quando_google(ev["inicio"], ev["fim"], dia_inteiro=bool(ev.get("dia_inteiro"))))}</span>'
+                    f'<span class="titulo">{e(ev["titulo"])}</span>{link}{local}'
+                    "</li>"
+                )
+            bloco_lista = "<ul class=gcal-lista>" + "".join(itens) + "</ul>"
+        else:
+            bloco_lista = (
+                '<p class="vazio">Nenhum evento nos próximos 14 dias nesta conta Google '
+                '(ou a leitura falhou). Marque horários na <a class="text-link" href="/">Agenda</a> '
+                "e use <b>Sincronizar</b>.</p>"
+            )
+
+        return pagina("Agenda Google", f"""
+        <section class="page-head">
+          <span class="eyebrow">GOOGLE AGENDA</span>
+          <h1>Calendário</h1>
+          <p>Conta <b>{e(st["email"] or "Google")}</b> — o app espelha os horários aqui.</p>
+        </section>
+        {msg}
+        {bloco_frame}
+        <div class="card">
+          <h2>Próximos eventos</h2>
+          {bloco_lista}
+          <div class="gcal-acoes">
+            <a class="text-link" href="{e(gcal.url_abrir_google())}" target=_blank rel=noopener
+              style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
+              border-radius:12px;font-weight:650;text-decoration:none">Abrir no Google Agenda</a>
+            <form method=post action=/integracoes/google/sincronizar style="display:inline;margin:0">
+              <button type=submit>Sincronizar 60 dias</button>
+            </form>
+            <form method=post action=/integracoes/google/desconectar style="display:inline;margin:0"
+              onsubmit="return confirm('Desconectar o Google Agenda deste salão?')">
+              <button class=perigo type=submit>Desconectar</button>
+            </form>
+          </div>
+          {"<p class=vazio style=margin-top:12px>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
+        </div>
+        <div class="card">
+          <h2>Agenda neste app</h2>
+          <p class="vazio">Marque e remova horários em <a class="text-link" href="/">Agenda</a>.
+          O Google só copia o que já está confirmado aqui.</p>
+        </div>
+        {setup_cloud}
+        <details class="setup-google">
+          <summary>Feed ICS (alternativa)</summary>
+          <p class="vazio">{dica_ics}</p>
+          {bloco_ics}
+          <p style="margin-top:14px"><a class="text-link" href="/calendario/baixar.ics">Baixar .ics</a></p>
+        </details>
+        """)
+
+    if not st["configurado"]:
+        bloco_oauth = (
+            '<p class="aviso">OAuth ainda não está no servidor. No .env: '
+            '<b>GOOGLE_CLIENT_ID</b>, <b>GOOGLE_CLIENT_SECRET</b> e '
+            '<b>GOOGLE_REDIRECT_URI</b>.</p>'
+            '<p class="vazio">No Google Cloud (plano gratuito): ative '
+            '<b>Google Calendar API</b>, crie OAuth “Aplicativo da Web” e coloque o '
+            'redirect exatamente igual ao do .env. Em testes, adicione seu e-mail como '
+            'usuário de teste na tela de consentimento.</p>'
+        )
+    else:
+        bloco_oauth = """
+        <p class="vazio">Faça login na <b>sua</b> conta Google. Depois da conexão, esta tela
+        mostra o calendário e a lista de eventos.</p>
+        <p class="vazio">Permissões: só eventos da agenda + e-mail da conta.</p>
+        <p class="aviso" style="margin-top:10px">Se aparecer <b>Erro 403: access_denied</b>:
+        o app OAuth está em <b>teste</b>. No
+        <a class="text-link" href="https://console.cloud.google.com/apis/credentials/consent"
+          target=_blank rel=noopener>Cloud Console → Tela de consentimento</a>
+        publique <b>Em produção</b>, ou adicione seu Gmail em Usuários de teste.</p>
+        <p style="margin-top:12px"><a class="text-link" href="/integracoes/google/conectar"
+          style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
+          border-radius:12px;font-weight:650">Conectar Google Agenda</a></p>
+        """
+
+    return pagina("Agenda Google", f"""
+    <section class="page-head">
+      <span class="eyebrow">INTEGRAÇÕES</span>
+      <h1>Google Agenda</h1>
+      <p>Conecte sua conta para ver o calendário aqui e espelhar os horários do salão.</p>
+    </section>
+    {msg}
     <div class="card">
-      <h2>Agenda neste app</h2>
-      <p class="vazio">Marque, remarque e cancele em <a class="text-link" href="/">Agenda</a>.
-      Isso já funciona sem Google. A conexão abaixo só copia para o celular/Google.</p>
-    </div>
-    <div class="card">
-      <h2>Login com Google (espelho)</h2>
+      <h2>Conectar</h2>
       {bloco_oauth}
     </div>
+    {setup_cloud}
     <div class="card">
       <h2>Feed ICS (alternativa sem OAuth)</h2>
       <p class="vazio">{dica_ics}</p>
