@@ -1475,7 +1475,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         <div class=card>
           <h3>Lista de espera</h3>
           <ul class=gcal-lista>{lis}</ul>
-          <p class=vazio>Quando abrir vaga (cancelamento), o bot avisa automaticamente.
+          <p class=vazio>Quando abrir vaga (cancelamento ou falta), o bot avisa automaticamente.
           Você também pode chamar pelo WhatsApp.</p>
         </div>"""
     if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
@@ -1632,17 +1632,26 @@ def agenda_lembrete_manual(
         return RedirectResponse(f"/?data={quote(data)}&erro=" + quote("Horário não encontrado."), status_code=303)
     ini = datetime.strptime(ag["inicio"], "%Y-%m-%d %H:%M")
     cfg = autonomia.lembrete()
+    nome = (ag.get("nome_cliente") or "").split(" ")[0] or "cliente"
     txt = autonomia.montar_aviso(
         estilo=cfg.get("estilo") or "ia",
         modelo=cfg.get("modelo") or "",
         tarefa="Lembrete de horário marcado.",
-        nome=(ag.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        nome=nome,
         servico=ag.get("servico") or "",
         barbeiro=ag.get("barbeiro") or "",
         hora=ini.strftime("%H:%M"),
         data=ini.strftime("%d/%m"),
         dia_semana=agenda.DIAS_SEMANA[ini.weekday()],
     )
+    if not (txt or "").strip():
+        # Modelo vazio + texto fixo não pode mandar balão em branco.
+        saud = f", {nome}" if nome and nome != "cliente" else ""
+        txt = (
+            f"Oi{saud}! Seu horário com o {ag.get('barbeiro')} é "
+            f"{agenda.DIAS_SEMANA[ini.weekday()]} {ini.strftime('%d/%m')} às "
+            f"{ini.strftime('%H:%M')}. Te espero!"
+        )
     extras = []
     if cfg.get("incluir_endereco") and db.endereco():
         extras.append(f"📍 {db.endereco()}")
@@ -1650,7 +1659,7 @@ def agenda_lembrete_manual(
         extras.append((cfg.get("maps_url") or "").strip())
     if extras:
         txt = txt.rstrip() + "\n" + "\n".join(extras)
-    _enviar_whats_cliente(ag["telefone"], txt)
+    _enviar_whats_cliente(ag["telefone"], txt.strip())
     agenda.marcar_lembrete_enviado(id)
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
@@ -1669,16 +1678,22 @@ def agenda_chamar_proximo(
         )
     cfg = autonomia.fila()
     ini = datetime.strptime(nxt["inicio"], "%Y-%m-%d %H:%M")
+    nome = (nxt.get("nome_cliente") or "").split(" ")[0] or "cliente"
     txt = autonomia.montar_aviso(
         estilo=cfg.get("estilo") or "ia",
         modelo=cfg.get("modelo_proximo") or "",
         tarefa="Avisar que o horário liberou mais cedo e pode vir agora.",
-        nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        nome=nome,
         servico=nxt.get("servico") or "",
         barbeiro=nxt.get("barbeiro") or "",
         hora=ini.strftime("%H:%M"),
     )
-    _enviar_whats_cliente(nxt["telefone"], txt)
+    if not (txt or "").strip():
+        txt = (
+            f"Fala {nome}, liberei aqui mais cedo! Se quiser já pode encostar "
+            f"pro seu {nxt.get('servico') or 'horário'} com {nxt.get('barbeiro')}."
+        )
+    _enviar_whats_cliente(nxt["telefone"], txt.strip())
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
@@ -1695,16 +1710,23 @@ def agenda_avisar_atraso(
             status_code=303,
         )
     cfg = autonomia.fila()
+    nome = (nxt.get("nome_cliente") or "").split(" ")[0] or "cliente"
+    mins = str(int(atraso_min) or 15)
     txt = autonomia.montar_aviso(
         estilo=cfg.get("estilo") or "ia",
         modelo=cfg.get("modelo_atraso") or "",
         tarefa="Avisar atraso no horário com educação.",
-        nome=(nxt.get("nome_cliente") or "").split(" ")[0] or "cliente",
+        nome=nome,
         barbeiro=nxt.get("barbeiro") or "",
-        atraso_min=str(int(atraso_min) or 15),
+        atraso_min=mins,
         servico=nxt.get("servico") or "",
     )
-    _enviar_whats_cliente(nxt["telefone"], txt)
+    if not (txt or "").strip():
+        txt = (
+            f"Fala {nome}, deu uma enrolada aqui. Seu horário com "
+            f"{nxt.get('barbeiro')} deve rodar uns {mins} min. Qualquer coisa te aviso."
+        )
+    _enviar_whats_cliente(nxt["telefone"], txt.strip())
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
 
 
@@ -1713,7 +1735,7 @@ def agenda_falta(
     id: int = Form(...), data: str = Form(...), avisar: str = Form("0"),
     user: dict[str, Any] = Depends(autenticar),
 ):
-    _agendamento_permitido(user, id)
+    ag_antes = _agendamento_permitido(user, id)
     try:
         r = agenda.marcar_falta(id)
     except agenda.ErroAgenda as exc:
@@ -1728,7 +1750,19 @@ def agenda_falta(
             servico=r.get("servico") or "",
             barbeiro=r.get("barbeiro") or "",
         )
-        _enviar_whats_cliente(r["telefone"], txt)
+        if (txt or "").strip():
+            _enviar_whats_cliente(r["telefone"], txt.strip())
+    # Falta libera o horário — mesma paridade do cancelamento com a lista de espera.
+    try:
+        from barbearia import ferramentas
+        data_iso = ((ag_antes or {}).get("inicio") or "")[:10] or data
+        barbeiro = r.get("barbeiro") or (ag_antes or {}).get("barbeiro")
+        if data_iso and barbeiro:
+            ferramentas.avisar_lista_espera(data_iso, barbeiro, _enviar_whats_cliente)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("painel").exception(
+            "Falha ao avisar lista de espera após falta #%s", id,
+        )
     return RedirectResponse(f"/?data={quote(data)}", status_code=303)
 
 
@@ -2433,12 +2467,17 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Tom livre (só vale com Personalizado)</label>
         <textarea name=ia_tom maxlength=500
           placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
-        <p class=vazio>Nos presets (Parceiro, VIP…), o tom vem pronto e sobrescreve este campo ao salvar.</p>
+        <p class=vazio>Nos presets (Parceiro, VIP…), o tom vem pronto.
+        Se o tom salvo for diferente do preset (ou você editar à mão), salvamos como
+        <b>Personalizado</b> para não apagar o texto.</p>
       </div>
       <div class="card auto-sec" id="ia-conversa">
         <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
-        <p class=vazio>A IA <b>responde como pessoa</b>. Nas mensagens programadas abaixo,
-        escolha <b>Automático</b> (IA humaniza) ou <b>Texto fixo</b> — o tom desta seção puxa o jeito.</p>
+        <p class=vazio>A IA <b>responde como pessoa</b> no WhatsApp.
+        Nas mensagens programadas abaixo (lembrete, fila, pós…), o chip
+        <b>IA humaniza</b> / <b>Texto fixo</b> define como o texto é escrito;
+        <b>Manda sozinho</b> / <b>Só na Agenda</b> define <em>quando</em> dispara.
+        O tom desta seção puxa o jeito.</p>
         <div class=choice-grid>
           {_choice("ia_modo", "automatico", ia.get("modo") or "automatico",
                    "IA ligada", "Responde o cliente sozinha no WhatsApp.")}

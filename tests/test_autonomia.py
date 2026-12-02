@@ -72,6 +72,33 @@ def test_personalidade_preset_aplica_tom_e_flags():
     assert "parceiro" in ia["tom"].lower() or "barbearia" in ia["tom"].lower()
 
 
+def test_tom_legado_sem_personalidade_nao_e_apagado_no_save():
+    """Configs antigas sem chave personalidade não podem perder o tom custom."""
+    import json
+
+    db.salvar_config(
+        "autonomia_ia",
+        json.dumps({
+            "modo": "automatico",
+            "tom": "sotaque baiano forte, chama de meu rei",
+            "conhecimento": "Tem estacionamento.",
+            "confirmacao": "automatica",
+        }, ensure_ascii=False),
+    )
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "custom"
+    assert "sotaque baiano" in ia["tom"]
+
+    autonomia.salvar_ia({
+        "personalidade": "parceiro",  # UI legada / default
+        "tom": "sotaque baiano forte, chama de meu rei",
+        "conhecimento": "Tem estacionamento.",
+    })
+    ia2 = autonomia.ia()
+    assert ia2["personalidade"] == "custom"
+    assert "sotaque baiano" in ia2["tom"]
+
+
 def test_persona_inclui_formalidade_e_emoji():
     from barbearia import persona
 
@@ -371,6 +398,56 @@ def test_painel_cancelar_avisa_lista_espera(monkeypatch):
     assert enviados and enviados[0][0] == "5575999990099"
     assert "vaga" in enviados[0][1].lower() or "abriu" in enviados[0][1].lower()
     assert agenda.quem_esperava(SABADO, "Diego") == []
+
+
+def test_painel_falta_avisa_lista_espera(monkeypatch):
+    """Falta libera horário — lista de espera precisa ser avisada (paridade cancelar)."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    agenda.entrar_lista_espera("5575999990098", SABADO, "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+
+    def fake_enviar(telefone, texto):
+        enviados.append((telefone, texto))
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", fake_enviar)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/falta",
+        data={"id": ag["id"], "data": SABADO, "avisar": "0"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert any(t == "5575999990098" for t, _ in enviados)
+    assert agenda.obter_agendamento(ag["id"])["status"] == "falta"
+
+
+def test_painel_lembrete_manual_nao_envia_vazio(monkeypatch):
+    """Modelo vazio + estilo fixo não pode mandar balão em branco."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_lembrete({
+        "estilo": "fixo", "modelo": "", "incluir_endereco": False, "maps_url": "",
+    })
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: enviados.append((t, x)))
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/lembrete",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert enviados and (enviados[0][1] or "").strip()
+    assert "Ana" in enviados[0][1] or "10:00" in enviados[0][1]
 
 
 def test_estilo_fixo_e_ia_no_aviso():
