@@ -2496,10 +2496,12 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
           <p>Conta <b>{e(st["email"] or "Google")}</b> — o app espelha os horários aqui.</p>
         </section>
         {msg}
-        {bloco_frame}
         <div class="card">
-          <h2>Próximos eventos</h2>
-          {bloco_lista}
+          <h2>Conta conectada</h2>
+          <p class="ok">Conectado{(' como <b>' + e(st['email']) + '</b>') if st.get('email') else ''}.</p>
+          <p class="vazio">Horários novos do bot e do painel vão para esta conta. Desconectar
+          para de espelhar; o que já está no Google permanece lá.</p>
+          {"<p class=vazio>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
           <div class="gcal-acoes">
             <a class="text-link" href="{e(gcal.url_abrir_google())}" target=_blank rel=noopener
               style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
@@ -2507,12 +2509,16 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             <form method=post action=/integracoes/google/sincronizar style="display:inline;margin:0">
               <button type=submit>Sincronizar 60 dias</button>
             </form>
-            <form method=post action=/integracoes/google/desconectar style="display:inline;margin:0"
-              onsubmit="return confirm('Desconectar o Google Agenda deste salão?')">
-              <button class=perigo type=submit>Desconectar</button>
-            </form>
           </div>
-          {"<p class=vazio style=margin-top:12px>Última sync: <b>" + ultimo + "</b></p>" if ultimo else ""}
+          <form method=post action=/integracoes/google/desconectar style="margin:16px 0 4px"
+            onsubmit="return confirm('Desconectar o Google Agenda deste salão? Novos horários deixam de ir para o Google.')">
+            <button type=submit class=perigo>Desconectar Google Agenda</button>
+          </form>
+        </div>
+        {bloco_frame}
+        <div class="card">
+          <h2>Próximos eventos</h2>
+          {bloco_lista}
         </div>
         <div class="card">
           <h2>Agenda neste app</h2>
