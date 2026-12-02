@@ -88,6 +88,21 @@ def test_persona_inclui_formalidade_e_emoji():
     assert "não use emoji" in txt.lower() or "Emoji: não" in txt
     assert "Lucas" in txt
     assert "Pix" in txt
+    # Nome das Automações manda na identidade (não fica preso em config.NOME_ATENDENTE).
+    assert "Você é o Lucas," in txt
+    assert "profissional" in txt.lower() or "objetivo" in txt.lower() or "educado" in txt.lower()
+
+
+def test_persona_preset_vip_nao_forca_tom_parceiro():
+    """Prompt fixo não pode mentir 'simpático/firme/leve' por cima do VIP."""
+    from barbearia import persona
+
+    autonomia.salvar_ia({"personalidade": "vip", "usar_emoji": False})
+    txt = persona.montar()
+    assert "VIP" in txt or "vip" in txt.lower() or "refinada" in txt.lower() or "acolhedor" in txt.lower()
+    assert "Não use emoji" in txt or "não use emoji" in txt.lower()
+    # Linha antiga genérica de parceiro não deve sobrescrever o tom VIP.
+    assert "Tom: simpático, firme, leve. Resolve." not in txt
 
 
 def test_agendar_pode_ficar_pendente(monkeypatch):

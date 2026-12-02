@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -1501,18 +1502,18 @@ def cancelar(
 ):
     ag = _agendamento_permitido(user, id)
     if ag:
-        cancelado = agenda.cancelar(ag["telefone"], id)
-        # UI promete aviso automático na lista de espera
+        r = agenda.cancelar(ag["telefone"], id)
+        # Paridade com o cancelamento pelo WhatsApp: avisa lista de espera.
         try:
-            from barbearia import ferramentas as _ferr
-            c = cancelado["cancelado"]
-            # lookup em runtime: _enviar_whats_cliente está no módulo
-            _ferr.avisar_lista_espera(
-                c["inicio"][:10], c["barbeiro"], _enviar_whats_cliente,
-            )
+            from barbearia import ferramentas
+            c = r.get("cancelado") or {}
+            data_iso = (c.get("inicio") or "")[:10]
+            barbeiro = c.get("barbeiro")
+            if data_iso and barbeiro:
+                ferramentas.avisar_lista_espera(data_iso, barbeiro, _enviar_whats_cliente)
         except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).warning(
-                "Falha ao avisar lista de espera após cancelar #%s", id, exc_info=True,
+            logging.getLogger("painel").exception(
+                "Falha ao avisar lista de espera após cancelar #%s", id,
             )
     return RedirectResponse(f"/?data={data}", status_code=303)
 
@@ -2358,6 +2359,7 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
                 "formalidade": v.get("formalidade"),
                 "usar_emoji": bool(v.get("usar_emoji")),
                 "tamanho_resposta": v.get("tamanho_resposta"),
+                "tom": v.get("tom") or "",
             }
             for k, v in autonomia.PERSONALIDADES.items()
         },
@@ -2400,9 +2402,10 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_chip("ia_emoji", "1", emoji_on, "Pode usar")}
           {_chip("ia_emoji", "0", emoji_on, "Sem emoji")}
         </div>
-        <label>Tom livre (só se escolher Personalizado, ou para reforçar)</label>
+        <label>Tom livre (só vale com Personalizado)</label>
         <textarea name=ia_tom maxlength=500
           placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
+        <p class=vazio>Nos presets (Parceiro, VIP…), o tom vem pronto e sobrescreve este campo ao salvar.</p>
       </div>
       <div class="card auto-sec" id="ia-conversa">
         <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
@@ -2573,6 +2576,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           marcar('ia_formalidade', p.formalidade || 'leve');
           marcar('ia_tamanho', p.tamanho_resposta || 'curta');
           marcar('ia_emoji', p.usar_emoji ? '1' : '0');
+          var tom = document.querySelector('textarea[name="ia_tom"]');
+          if (tom && radio.value !== 'custom' && p.tom) tom.value = p.tom;
         }});
       }});
     }})();

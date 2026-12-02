@@ -229,12 +229,38 @@ DECLARACOES = [
 
 def avisar_lista_espera(data_iso, barbeiro, enviar):
     for a in agenda.quem_esperava(data_iso, barbeiro):
-        if not db.aceita_mensagens(a["telefone"]):
+        if not db.aceita_mensagens(a["telefone"]) or db.eh_sem_bot(a["telefone"]):
             continue
         dia = agenda.ler_data(a["data"])
-        enviar(a["telefone"],
-               f"Opa! Abriu vaga {agenda.DIAS_SEMANA[dia.weekday()]} ({dia.strftime('%d/%m')}) "
-               f"pra {a['servico'].lower()}: {', '.join(a['horarios'])}. Quer que eu reserve algum?")
+        horarios = ", ".join(a.get("horarios") or [])
+        fallback = (
+            f"Opa! Abriu vaga {agenda.DIAS_SEMANA[dia.weekday()]} ({dia.strftime('%d/%m')}) "
+            f"pra {a['servico'].lower()}: {horarios}. Quer que eu reserve algum?"
+        )
+        txt = fallback
+        try:
+            from barbearia import autonomia
+            # Sem campo dedicado na UI: humaniza com o tom da casa (estilo IA + fallback fixo).
+            txt = autonomia.montar_aviso(
+                estilo="ia",
+                modelo=(
+                    "Opa! Abriu vaga {dia_semana} ({data}) pra {servico}: {hora}. "
+                    "Quer que eu reserve algum?"
+                ),
+                tarefa=(
+                    "Avisar cliente da lista de espera que abriu vaga e oferecer reservar horário."
+                ),
+                nome=((db.obter_cliente(a["telefone"]) or {}).get("nome") or "").split(" ")[0]
+                or "cliente",
+                dia_semana=agenda.DIAS_SEMANA[dia.weekday()],
+                data=dia.strftime("%d/%m"),
+                servico=(a.get("servico") or "").lower(),
+                hora=horarios,
+                barbeiro=barbeiro or "",
+            ) or fallback
+        except Exception:  # noqa: BLE001
+            txt = fallback
+        enviar(a["telefone"], txt)
 
 
 def executar(nome, args, telefone, enviar=None):
