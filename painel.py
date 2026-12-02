@@ -729,60 +729,87 @@ def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
 
 @app.get("/privacidade")
 def privacidade():
-    nome = e(config.NOME_APP)
-    return _pagina_legal("Política de Privacidade", f"""
-    <p>Esta política descreve como o <b>{nome}</b> trata dados quando você usa o painel,
-    o atendimento no WhatsApp e a conexão opcional com o Google Agenda.</p>
-    <h3>Quem controla</h3>
-    <p>Cada salão (dono) é responsável pelos dados dos próprios clientes. O sistema
-    armazena a agenda e o histórico de conversa do salão para prestar o serviço.</p>
-    <h3>Dados que tratamos</h3>
-    <ul>
-      <li>Nome e telefone do cliente (WhatsApp / agenda)</li>
-      <li>Horários, serviços e profissional escolhido</li>
-      <li>Mensagens trocadas no atendimento automático</li>
-      <li>Se o dono conectar o Google: e-mail da conta Google e eventos espelhados
-      na agenda primary (só o que o salão cria/altera/cancela no app)</li>
-    </ul>
-    <h3>Google Agenda</h3>
-    <p>A conexão é opcional e usa OAuth com escopos mínimos (eventos da agenda e
-    e-mail). Tokens ficam no salão. Você pode desconectar a qualquer momento no
-    painel (Integrações). Não vendemos dados ao Google além do necessário para
-    o espelhamento que você autorizou.</p>
-    <h3>Base e direitos (LGPD)</h3>
-    <p>Tratamos dados para execução do serviço de agendamento. O titular pode pedir
-    acesso, correção ou exclusão ao salão. No chat, o cliente pode pedir para não
-    receber mais mensagens ou apagar dados, conforme as funções do bot.</p>
-    <h3>Contato</h3>
-    <p>Dúvidas de privacidade: fale com o dono do salão pelo WhatsApp cadastrado
-    no painel, ou com o suporte do {nome}.</p>
-    <p class="vazio">Atualizado em dezembro de 2026.</p>
+    """Política pública — texto para OAuth Google / LGPD (empresa: CondoOrganize)."""
+    return _pagina_legal("Política de Privacidade", """
+    <p>Esta Política de Privacidade descreve como o <b>AgendBarber</b> coleta, utiliza,
+    armazena e protege os dados pessoais dos usuários, em conformidade com a Lei Geral
+    de Proteção de Dados Pessoais (Lei nº 13.709/2018), com última atualização em
+    dezembro de 2026.</p>
+    <p>Para viabilizar o atendimento e o agendamento de horários, o AgendBarber coleta
+    apenas os dados estritamente necessários, incluindo o nome informado pelo usuário,
+    o número de telefone utilizado no WhatsApp, os detalhes do agendamento (serviços
+    selecionados, profissional escolhido, datas, horários e histórico de marcações ou
+    cancelamentos), bem como as mensagens enviadas durante o fluxo de atendimento.
+    Se o dono do salão conectar o Google Agenda, também tratamos o e-mail da conta
+    Google autorizada e os eventos espelhados na agenda (criar, alterar e cancelar).</p>
+    <p>Essas informações são utilizadas exclusivamente para registrar, confirmar,
+    alterar e cancelar agendamentos, enviar notificações e lembretes automáticos,
+    permitir que a barbearia gerencie sua agenda e identifique o cliente no atendimento,
+    e aprimorar o funcionamento técnico do assistente virtual.</p>
+    <p>O AgendBarber <b>não vende nem comercializa</b> dados pessoais, realizando o
+    compartilhamento apenas quando estritamente necessário para a operação do serviço,
+    o que inclui a barbearia escolhida pelo cliente, os provedores de tecnologia
+    responsáveis por hospedagem, banco de dados e APIs de mensageria (como WhatsApp
+    e a Meta), o Google (somente se o dono autorizar o espelhamento da agenda), ou
+    autoridades competentes mediante obrigação legal ou ordem judicial.</p>
+    <p>Os dados coletados são armazenados em servidores com medidas técnicas e
+    administrativas voltadas à proteção contra acessos não autorizados, perda,
+    alteração ou vazamento, sendo mantidos somente pelo tempo necessário para cumprir
+    as finalidades descritas ou exigências legais.</p>
+    <p>Em conformidade com a LGPD, o titular dos dados pode solicitar a qualquer momento
+    a confirmação da existência de tratamento, o acesso, a correção de dados incompletos
+    ou desatualizados, a exclusão ou anonimização de suas informações pessoais (salvo
+    nos casos de guarda obrigatória por lei), e a revogação do consentimento para
+    recebimento de mensagens.</p>
+    <p>Para exercer esses direitos, tirar dúvidas ou solicitar a exclusão dos dados,
+    o usuário pode entrar em contato com o responsável pelo tratamento,
+    <b>CondoOrganize</b>, por meio do e-mail
+    <a class="text-link" href="mailto:contato@condoorganize.com">contato@condoorganize.com</a>,
+    ou pelo WhatsApp do salão informado no atendimento.</p>
+    <p class="vazio">Atualizado em dezembro de 2026 · CondoOrganize · AgendBarber</p>
     """)
 
 
 @app.get("/termos")
 def termos():
-    nome = e(config.NOME_APP)
-    return _pagina_legal("Termos de Serviço", f"""
-    <p>Ao usar o <b>{nome}</b> (painel, WhatsApp e integrações), você concorda com estes termos.</p>
-    <h3>O serviço</h3>
-    <p>Oferecemos agenda do salão, atendimento assistido por IA no WhatsApp e
-    espelhamento opcional no Google Agenda. A agenda do app é a fonte da verdade;
-    o Google só copia o que você autorizar.</p>
-    <h3>Conta do salão</h3>
-    <p>O dono é responsável por senhas, profissionais, dados de clientes e pelo
-    uso adequado do WhatsApp e do Google. Não use o serviço para spam ou conteúdo ilegal.</p>
-    <h3>Google</h3>
-    <p>A conexão com o Google segue as regras do Google e os escopos que você
-    aprovar na tela de consentimento. Podemos limitar ou desativar a integração
-    se a API ou a cota mudar.</p>
-    <h3>Disponibilidade</h3>
-    <p>Nos esforçamos para manter o serviço no ar, sem garantia de
-    disponibilidade contínua. Backups e operação ficam sob responsabilidade de
-    quem hospeda a instância.</p>
-    <h3>Alterações</h3>
-    <p>Podemos atualizar estes termos; a versão vigente fica nesta página.</p>
-    <p class="vazio">Atualizado em dezembro de 2026.</p>
+    """Termos públicos — texto para OAuth Google (empresa: CondoOrganize)."""
+    return _pagina_legal("Termos de Uso", """
+    <p>Estes Termos de Uso regulam a utilização do <b>AgendBarber</b>, um assistente
+    virtual voltado para o agendamento automatizado de serviços de barbearia, com
+    última atualização em dezembro de 2026. Ao iniciar uma conversa ou realizar um
+    agendamento por meio da plataforma, o usuário concorda integralmente com todas
+    as condições descritas neste documento.</p>
+    <p>O AgendBarber atua exclusivamente como intermediador tecnológico para facilitar
+    a marcação, remarcação, cancelamento e o envio de lembretes de horários entre
+    clientes e barbearias cadastradas, sendo a execução do serviço presencial de
+    responsabilidade exclusiva da barbearia escolhida.</p>
+    <p>Ao utilizar o assistente virtual, o usuário compromete-se a fornecer informações
+    verdadeiras e atualizadas, como nome e telefone; a não utilizar o sistema para
+    envio de spam, mensagens ofensivas, conteúdos ilícitos ou tentativas de explorar
+    falhas técnicas; além de respeitar os horários agendados e comunicar eventuais
+    cancelamentos com antecedência conforme as regras do estabelecimento.</p>
+    <p>As políticas de tolerância para atrasos, cancelamentos de última hora ou
+    cobranças por não comparecimento são definidas individualmente por cada barbearia
+    e informadas durante o atendimento quando aplicável.</p>
+    <p>O AgendBarber busca manter o funcionamento contínuo do serviço, mas não garante
+    disponibilidade ininterrupta, podendo ocorrer instabilidades temporárias por
+    manutenções técnicas ou falhas em plataformas de terceiros, como WhatsApp, Meta,
+    Google ou provedores de internet, não havendo responsabilidade por danos decorrentes
+    de indisponibilidade momentânea ou por falhas na prestação do serviço presencial.</p>
+    <p>A conexão opcional com o Google Agenda segue os escopos autorizados pelo dono
+    do salão; a agenda do AgendBarber permanece a fonte da verdade do estabelecimento.</p>
+    <p>Todos os direitos sobre o software, marca, fluxos de conversação, textos e
+    tecnologias utilizadas pertencem exclusivamente à <b>CondoOrganize</b>, sendo
+    proibida a cópia, engenharia reversa ou reprodução sem autorização prévia.</p>
+    <p>Estes Termos de Uso podem ser atualizados a qualquer momento para refletir
+    melhorias no serviço ou exigências legais, implicando o uso contínuo na aceitação
+    das novas condições.</p>
+    <p>Fica eleito o foro da comarca de <b>Feira de Santana/BA</b> para dirimir quaisquer
+    controvérsias oriundas destes Termos, com renúncia a qualquer outro, por mais
+    privilegiado que seja.</p>
+    <p>Contato: <a class="text-link" href="mailto:contato@condoorganize.com">contato@condoorganize.com</a>
+    · <a class="text-link" href="https://condoorganize.com" target=_blank rel=noopener>condoorganize.com</a></p>
+    <p class="vazio">Atualizado em dezembro de 2026 · CondoOrganize · AgendBarber</p>
     """)
 
 
