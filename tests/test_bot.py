@@ -649,7 +649,7 @@ def test_painel(monkeypatch):
     assert c.get("/static/capa-agendbarber.png").status_code == 200
     assert c.get("/static/icons/icon-512-maskable.png").status_code == 200
     assert 'href="/cadastro"' not in login_html
-    assert "admin cria" in login_html.lower() or "criados pelo admin" in login_html.lower()
+    assert "admin" in login_html.lower() and "usuário" in login_html.lower()
     assert c.get("/cadastro", follow_redirects=False).status_code == 303
     assert "/login" in c.get("/cadastro", follow_redirects=False).headers["location"]
     assert c.post("/login", data={"senha": "errada", "next": "/"}).status_code == 200
@@ -1028,26 +1028,21 @@ def test_painel_admin_e_donos_separados(monkeypatch):
                    follow_redirects=False)
     assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
+    assert "Acesso:" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
 
-    # admin troca senha e usuário
+    # admin troca usuário e senha num passo
     r = admin.post(
-        "/admin/usuarios/dono2/senha",
-        data={"senha": "senha99"},
+        "/admin/usuarios/dono2/salvar",
+        data={"novo_username": "dono-centro", "senha": "ab12"},
         follow_redirects=False,
     )
-    assert r.status_code == 303 and "ok=senha" in r.headers["location"]
-    r = admin.post(
-        "/admin/usuarios/dono2/renomear",
-        data={"novo_username": "dono-centro"},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303 and "dono-centro" in r.headers["location"]
+    assert r.status_code == 303 and "dono-centro" in r.headers["location"] and "ok=salvo" in r.headers["location"]
     assert contas.instance_evolution(2).startswith("salao-2-")
 
     dono2 = TestClient(painel.app)
     r = dono2.post(
         "/login",
-        data={"username": "dono-centro", "senha": "senha99", "next": "/"},
+        data={"username": "dono-centro", "senha": "ab12", "next": "/"},
         follow_redirects=False,
     )
     assert r.status_code == 303 and r.headers["location"] == "/"
@@ -1091,7 +1086,7 @@ def test_painel_admin_e_donos_separados(monkeypatch):
     )
     assert "ok=desativado" in r.headers["location"]
     assert "/login" in dono2.get("/", follow_redirects=False).headers["location"]
-    assert dono2.post("/login", data={"username": "dono-centro", "senha": "senha99"}).status_code == 200
+    assert dono2.post("/login", data={"username": "dono-centro", "senha": "ab12"}).status_code == 200
 
     # cookie adulterado (troca de salão) não vale
     token = dono1.cookies.get(painel.COOKIE_SESSAO)

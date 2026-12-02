@@ -231,12 +231,22 @@ def desativar_salao(salao_id: int) -> None:
         )
 
 
+def _validar_username(username: str) -> str:
+    novo = (username or "").strip().lower()
+    if not _USER_OK.match(novo):
+        raise ValueError("Usuário: 3 a 40 caracteres (letras, números, ponto, _ ou -).")
+    return novo
+
+
+def _validar_senha(senha: str) -> str:
+    if len(senha or "") < 4:
+        raise ValueError("Senha com pelo menos 4 caracteres.")
+    return senha
+
+
 def criar_dono(username: str, senha: str, salao_id: int) -> None:
-    username = username.strip().lower()
-    if not _USER_OK.match(username):
-        raise ValueError("Usuário: 3–40 caracteres (letras, números, . _ -).")
-    if len(senha) < 6:
-        raise ValueError("Senha com pelo menos 6 caracteres.")
+    username = _validar_username(username)
+    _validar_senha(senha)
     salao = obter_salao(salao_id)
     if not salao or not salao["ativo"]:
         raise ValueError("Salão não encontrado ou desativado.")
@@ -254,8 +264,7 @@ def alterar_senha(username: str, nova_senha: str) -> None:
     usuario = obter_usuario(username)
     if not usuario:
         raise ValueError("Usuário não encontrado.")
-    if len(nova_senha) < 6:
-        raise ValueError("Senha com pelo menos 6 caracteres.")
+    _validar_senha(nova_senha)
     with db.conexao() as con:
         con.execute(
             "UPDATE usuarios SET senha_hash = ? WHERE username = ?",
@@ -267,9 +276,7 @@ def renomear_usuario(username: str, novo_username: str) -> str:
     usuario = obter_usuario(username)
     if not usuario:
         raise ValueError("Usuário não encontrado.")
-    novo = (novo_username or "").strip().lower()
-    if not _USER_OK.match(novo):
-        raise ValueError("Usuário: 3–40 caracteres (letras, números, . _ -).")
+    novo = _validar_username(novo_username)
     if novo == usuario["username"]:
         return novo
     with db.conexao() as con:
@@ -280,6 +287,25 @@ def renomear_usuario(username: str, novo_username: str) -> str:
             (novo, usuario["username"]),
         )
     return novo
+
+
+def atualizar_acesso(username: str, novo_username: str, nova_senha: str = "") -> str:
+    """Troca usuário e, se informada, a senha — num passo só."""
+    novo = renomear_usuario(username, novo_username)
+    if (nova_senha or "").strip():
+        alterar_senha(novo, nova_senha)
+    return novo
+
+
+def listar_donos_do_salao(salao_id: int) -> list[dict[str, Any]]:
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT id, username, papel, salao_id, ativo FROM usuarios
+               WHERE salao_id = ? AND papel = 'dono'
+               ORDER BY ativo DESC, username""",
+            (int(salao_id),),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def listar_usuarios() -> list[dict[str, Any]]:

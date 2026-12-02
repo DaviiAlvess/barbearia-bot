@@ -647,8 +647,8 @@ def _corpo_login(next: str, erro: str = "", username: str = "") -> str:
   </div>
 </form>"""
     switch = """
-<p class="hint">Salão principal: usuário <b>dono</b>. Administração: <b>admin</b>.
-Novos salões e donos são criados pelo admin.</p>"""
+<p class="hint">Peça ao admin o usuário e a senha do salão.
+Administração: usuário <b>admin</b>.</p>"""
     return _auth_shell(
         kicker="Acesso",
         titulo_form="Entrar",
@@ -1850,18 +1850,32 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
                 f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar</button>"
             )
         status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
+        donos = contas.listar_donos_do_salao(int(s["id"]))
+        if donos:
+            acesso = " · ".join(
+                f'<a class="text-link" href="/admin/usuarios/{quote(d["username"])}">'
+                f'{e(d["username"])}</a>'
+                for d in donos if d["ativo"]
+            ) or '<span class="vazio">sem dono ativo</span>'
+        else:
+            acesso = (
+                '<span class="vazio">sem dono</span> · '
+                '<a class="text-link" href="/admin/usuarios">criar acesso</a>'
+            )
         linhas += (
             f"<tr><td>{s['id']}</td><td>{e(resumo['nome'])}<br><small>{e(s['slug'])}</small></td>"
             f"<td>{status_txt}</td>"
             f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
             f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small><br>"
+            f"<small>Acesso: {acesso}</small><br>"
             f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini (perfil): {e(gem)}</small></td>"
             f"<td>{acao}</td></tr>"
         )
     corpo = f"""<div class=card>
     <h2>Salões</h2>
     <p class=vazio>Cada salão tem agenda e WhatsApp próprios.
-    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele (não aqui).</p>
+    Clique no <b>usuário</b> em Acesso para trocar login e senha.
+    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele.</p>
     {msg}
     {forms}
     <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
@@ -1915,6 +1929,7 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
         "desativado": "Usuário desativado.",
         "senha": "Senha atualizada.",
         "renomeado": "Usuário renomeado.",
+        "salvo": "Acesso atualizado.",
     })
     opcoes = "".join(
         f'<option value="{s["id"]}">#{s["id"]} {e(s["nome"])}</option>'
@@ -1923,7 +1938,7 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
     linhas = ""
     forms = ""
     for i, u in enumerate(contas.listar_usuarios()):
-        acao = f'<a class="text-link" href="/admin/usuarios/{quote(u["username"])}">Editar</a>'
+        acao = f'<a class="text-link" href="/admin/usuarios/{quote(u["username"])}">Trocar acesso</a>'
         if u["ativo"] and u["papel"] != "admin" and u["username"] != user["username"]:
             fid = f"desu-{i}"
             forms += (
@@ -1942,7 +1957,7 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
         )
     corpo = f"""<div class=card>
     <h2>Usuários</h2>
-    <p class=vazio>O admin pode trocar usuário e senha de cada conta.</p>
+    <p class=vazio>Troque usuário e senha quando quiser. Pode ser curto e fácil de lembrar.</p>
     {msg}
     {forms}
     <table><tr><th>Usuário</th><th>Papel</th><th>Salão</th><th>Status</th><th></th></tr>{linhas}</table>
@@ -1951,9 +1966,9 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
     <h3>Novo dono</h3>
     <form method=post action=/admin/usuarios/criar class=form-row>
       <div><label>Usuário</label><input name=username required maxlength=40 minlength=3
-       placeholder="dono-centro" autocapitalize=none spellcheck=false></div>
-      <div><label>Senha</label><input name=senha type=password required minlength=6
-       autocomplete=new-password></div>
+       placeholder="davi" autocapitalize=none spellcheck=false></div>
+      <div><label>Senha</label><input name=senha type=password required minlength=4
+       placeholder="mín. 4" autocomplete=new-password></div>
       <div><label>Salão</label><select name=salao_id required>{opcoes}</select></div>
       <button type=submit>Criar dono</button>
     </form>
@@ -1967,28 +1982,50 @@ def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None 
     alvo = contas.obter_usuario(username)
     if not alvo:
         raise HTTPException(404, "Usuário não encontrado")
-    msg = _msg_admin(ok, erro, {"senha": "Senha atualizada.", "renomeado": "Usuário renomeado."})
+    msg = _msg_admin(ok, erro, {
+        "senha": "Senha atualizada.",
+        "renomeado": "Usuário renomeado.",
+        "salvo": "Acesso atualizado.",
+    })
     salao_txt = f"#{alvo['salao_id']}" if alvo.get("salao_id") else "admin global"
     corpo = f"""<div class=card>
-    <h2>Conta: {e(alvo['username'])}</h2>
+    <h2>Acesso: {e(alvo['username'])}</h2>
     <p class=vazio>Papel: {e(alvo['papel'])} · Salão: {e(salao_txt)}</p>
     {msg}
-    <h3>Trocar usuário</h3>
-    <form method=post action="/admin/usuarios/{quote(alvo['username'])}/renomear" class=form-row>
-      <div><label>Novo usuário</label>
-        <input name=novo_username required minlength=3 maxlength=40
-         value="{e(alvo['username'])}" autocapitalize=none spellcheck=false></div>
-      <button type=submit>Salvar usuário</button>
-    </form>
-    <h3>Nova senha</h3>
-    <form method=post action="/admin/usuarios/{quote(alvo['username'])}/senha" class=form-row>
-      <div><label>Senha</label>
-        <input name=senha type=password required minlength=6 autocomplete=new-password></div>
-      <button type=submit>Salvar senha</button>
+    <form method=post action="/admin/usuarios/{quote(alvo['username'])}/salvar" class=stack-form>
+      <div class="field">
+        <label for=novo_username>Usuário</label>
+        <input id=novo_username name=novo_username required minlength=3 maxlength=40
+         value="{e(alvo['username'])}" autocapitalize=none spellcheck=false
+         placeholder="ex: davi">
+      </div>
+      <div class="field">
+        <label for=senha>Nova senha</label>
+        <div class="pass-wrap">
+          <input id=senha name=senha type=password minlength=4 autocomplete=new-password
+           placeholder="deixe em branco para manter">
+          <button type=button class="pass-toggle" data-pass-toggle="senha"
+            aria-pressed="false">Mostrar</button>
+        </div>
+      </div>
+      <div class="auth-actions">
+        <button class="largo primary" type=submit>Salvar acesso</button>
+      </div>
     </form>
     <p style="margin-top:14px"><a class="text-link" href="/admin/usuarios">← Voltar</a></p>
     </div>"""
-    return pagina("Usuário", corpo, admin=True)
+    return pagina("Acesso", corpo, admin=True)
+
+
+@app.post("/admin/usuarios/{username}/salvar", dependencies=[Depends(autenticar_admin)])
+def admin_salvar_acesso(username: str, novo_username: str = Form(...), senha: str = Form("")):
+    try:
+        novo = contas.atualizar_acesso(username, novo_username, senha)
+    except ValueError as exc:
+        return RedirectResponse(
+            f"/admin/usuarios/{quote(username)}?erro=" + quote(str(exc)), status_code=303,
+        )
+    return RedirectResponse(f"/admin/usuarios/{quote(novo)}?ok=salvo", status_code=303)
 
 
 @app.post("/admin/usuarios/{username}/senha", dependencies=[Depends(autenticar_admin)])
