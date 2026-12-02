@@ -48,9 +48,20 @@ if _STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 COOKIE_SESSAO = "painel_sessao"
+COOKIE_CSRF = "painel_csrf"
 SESSAO_DIAS = 7
 _caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
 _usuario_req: ContextVar[dict[str, Any] | None] = ContextVar("usuario_req", default=None)
+_csrf_req: ContextVar[str] = ContextVar("csrf_req", default="")
+
+# POST sem sessão / callbacks externos — não exigem CSRF
+_CSRF_ISENTO_PREFIXOS = ("/static", "/calendario/")
+_CSRF_ISENTO_EXATOS = {
+    "/login",
+    "/cadastro",
+    "/integracoes/google/callback",
+    "/webhook",
+}
 
 
 class PrecisaLogin(Exception):
@@ -442,13 +453,102 @@ async def autenticar_admin(request: Request) -> dict[str, Any]:
     return user
 
 
+def _csrf_isento(path: str) -> bool:
+    if path in _CSRF_ISENTO_EXATOS:
+        return True
+    return any(path.startswith(p) for p in _CSRF_ISENTO_PREFIXOS)
+
+
+def _csrf_token_request(request: Request) -> str:
+    atual = (request.cookies.get(COOKIE_CSRF) or "").strip()
+    return atual if len(atual) >= 16 else secrets.token_urlsafe(32)
+
+
+def _csrf_origem_ok(request: Request) -> bool:
+    """Mesmo host em Origin/Referer (defesa extra além do token)."""
+    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+    if not host:
+        return False
+    for hdr in ("origin", "referer"):
+        bruto = (request.headers.get(hdr) or "").strip()
+        if not bruto:
+            continue
+        try:
+            from urllib.parse import urlparse
+            netloc = urlparse(bruto).netloc.lower()
+        except Exception:  # noqa: BLE001
+            return False
+        return netloc == host
+    return True  # TestClient / clientes sem Origin: cai no token
+
+
+def _gravar_csrf_cookie(resp: Response, request: Request, token: str) -> None:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http")
+    proto = proto.split(",")[0].strip()
+    resp.set_cookie(
+        COOKIE_CSRF, token,
+        httponly=True, samesite="lax", secure=(proto == "https"),
+        max_age=SESSAO_DIAS * 86400, path="/",
+    )
+
+
+def _form_urlencoded_get(body: bytes, chave: str) -> str:
+    """Lê um campo de application/x-www-form-urlencoded sem consumir o Request."""
+    from urllib.parse import parse_qs
+    try:
+        vals = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    except Exception:  # noqa: BLE001
+        return ""
+    achados = vals.get(chave) or []
+    return (achados[0] if achados else "").strip()
+
+
 @app.middleware("http")
 async def _guardar_caminho(request: Request, call_next):
-    token = _caminho_req.set(request.url.path)
+    token_path = _caminho_req.set(request.url.path)
+    csrf = _csrf_token_request(request)
+    token_csrf = _csrf_req.set(csrf)
     try:
-        return await call_next(request)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and not _csrf_isento(request.url.path):
+            if not _csrf_origem_ok(request):
+                return HTMLResponse(
+                    "<div class=card><p>Requisição bloqueada (origem).</p>"
+                    "<a href=/>Voltar</a></div>",
+                    status_code=403,
+                )
+            # Lê o body uma vez e devolve o mesmo bytes ao FastAPI (Form(...) quebra
+            # se o middleware só chama request.form() sem repor o receive).
+            body = await request.body()
+            enviado = (request.headers.get("x-csrf-token") or "").strip()
+            if not enviado:
+                ctype = (request.headers.get("content-type") or "").lower()
+                if "application/x-www-form-urlencoded" in ctype:
+                    enviado = _form_urlencoded_get(body, "csrf_token")
+                elif "multipart/form-data" in ctype:
+                    # fallback raro: formulários do painel são urlencoded
+                    form = await request.form()
+                    enviado = (form.get("csrf_token") or "").strip()
+            cookie = (request.cookies.get(COOKIE_CSRF) or "").strip()
+            if not cookie or not enviado or not secrets.compare_digest(cookie, enviado):
+                return HTMLResponse(
+                    "<div class=card><p>Sessão expirou ou formulário inválido. "
+                    "Atualize a página e tente de novo.</p>"
+                    "<a href=/>Voltar</a></div>",
+                    status_code=403,
+                )
+
+            async def receive():
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request(request.scope, receive)
+        resp = await call_next(request)
+        if isinstance(resp, Response):
+            # renova / define o cookie CSRF (mesmo valor da página)
+            _gravar_csrf_cookie(resp, request, csrf)
+        return resp
     finally:
-        _caminho_req.reset(token)
+        _caminho_req.reset(token_path)
+        _csrf_req.reset(token_csrf)
 
 
 @app.get("/sw.js", include_in_schema=False)
@@ -662,10 +762,29 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
   var standalone=window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if(tip && !standalone && (ios || /Android/i.test(ua))) tip.hidden=false;
   if(standalone && tip) tip.hidden=true;
+  var csrfMeta=document.querySelector('meta[name="csrf-token"]');
+  var csrfTok=csrfMeta ? csrfMeta.getAttribute('content') : '';
+  function injetarCsrf(form){
+    if(!form || !csrfTok) return;
+    if((form.getAttribute('method')||'get').toLowerCase()!=='post') return;
+    if(form.querySelector('input[name="csrf_token"]')) return;
+    var i=document.createElement('input');
+    i.type='hidden'; i.name='csrf_token'; i.value=csrfTok;
+    form.appendChild(i);
+  }
+  document.querySelectorAll('form').forEach(injetarCsrf);
+  document.addEventListener('submit', function(ev){
+    if(ev.target && ev.target.tagName==='FORM') injetarCsrf(ev.target);
+  }, true);
 })();
 </script>"""
+    csrf_meta = ""
+    csrf_val = _csrf_req.get()
+    if csrf_val:
+        csrf_meta = f'<meta name="csrf-token" content="{e(csrf_val)}">'
     head = f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{meta}
+{csrf_meta}
 <meta name="theme-color" content="#0b1f4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
