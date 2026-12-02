@@ -1290,19 +1290,62 @@ def test_painel_whatsapp_qr(monkeypatch):
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
     chamado = {"logout": 0, "conectar": 0}
+    evo._qr_cache.clear()
 
     def _logout(instance=None):
         chamado["logout"] += 1
+        evo._limpar_qr_cache(instance)
 
     def _conectar(instance=None):
         chamado["conectar"] += 1
-        return {}
+        return {"base64": "data:image/png;base64,QUFBQQ=="}
 
     monkeypatch.setattr(evo, "logout", _logout)
     monkeypatch.setattr(evo, "conectar", _conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
     r = _post(c, "/whatsapp/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "/whatsapp" in r.headers["location"]
     assert chamado["logout"] == 1 and chamado["conectar"] == 1
+    assert evo._qr_cache, "desconectar deve cachear o QR retornado pelo connect"
+
+
+def test_desconectar_whatsapp_cacheia_qr_em_connecting(monkeypatch):
+    """P0: desconectar nao pode deixar connecting sem QR no cache do painel."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import evolution as evo
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    evo._qr_cache.clear()
+    chamados = {"connect": 0}
+
+    monkeypatch.setattr(evo, "logout", lambda instance=None: evo._limpar_qr_cache(instance))
+
+    def _conectar(instance=None):
+        chamados["connect"] += 1
+        return {"base64": "data:image/png;base64,QUFBQQ=="}
+
+    monkeypatch.setattr(evo, "conectar", _conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(c, "/whatsapp/desconectar", follow_redirects=False)
+    assert r.status_code == 303
+    assert chamados["connect"] == 1
+    b64, idade = evo.obter_qr_base64("barbearia")  # sem forcar
+    assert b64 and idade is not None and idade >= 0
+    assert chamados["connect"] == 1  # reusa cache; nao thrash
+    st = evo.status_para_painel("barbearia")
+    assert st.get("temQr") is True and st.get("estado") == "connecting"
+    monkeypatch.setattr(
+        evo, "qr_png_bytes",
+        lambda instance=None: __import__("base64").b64decode("QUFBQQ=="),
+    )
+    pagina = c.get("/whatsapp")
+    assert pagina.status_code == 200 and "Escaneie o QR" in pagina.text
+    assert "Aguardando o QR" not in pagina.text
 
 
 def test_evolution_extrair_mensagem():
@@ -1854,7 +1897,8 @@ def test_webhook_sem_instance_nao_cai_no_salao_1_com_multi():
 def test_webhook_legado_um_salao_aceita_fallback_instance(monkeypatch):
     """Instalação antiga (1 salão): sem instance no payload ainda usa EVOLUTION_INSTANCE."""
     import bot_whatsapp
-    from barbearia import contas, evolution as evo
+    from barbearia import contas
+    from barbearia import evolution as evo
 
     monkeypatch.setattr(evo, "INSTANCE", "barbearia")
     assert [s["id"] for s in contas.listar_saloes(apenas_ativos=True)] == [1]

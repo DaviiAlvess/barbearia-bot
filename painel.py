@@ -3656,12 +3656,18 @@ def whatsapp_reiniciar():
 
 @app.post("/whatsapp/desconectar", dependencies=[Depends(autenticar_dono)])
 def whatsapp_desconectar():
-    """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo."""
+    """Desconecta o celular do QR (logout Evolution) e libera para escanear de novo.
+
+    Precisa popular o cache do QR: so conectar deixa a sessao em connecting
+    sem base64 no painel; com o guard de obter_qr_base64, a pagina ficaria
+    em "Aguardando o QR" ate forcar de novo.
+    """
     instance = _instance_whatsapp_atual()
     with contextlib.suppress(Exception):
         evo.logout(instance)
     with contextlib.suppress(Exception):
-        evo.conectar(instance)
+        # forcar=True: connect + grava cache mesmo se Evolution ja estiver connecting
+        evo.obter_qr_base64(instance, forcar=True)
     return RedirectResponse("/whatsapp?ok=desconectado", status_code=303)
 
 
