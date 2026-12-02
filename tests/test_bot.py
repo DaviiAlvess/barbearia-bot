@@ -356,6 +356,46 @@ def test_ia_fora_do_ar_responde_humano():
     assert db.carregar_conversa(TEL)[0] == []
 
 
+def test_gemini_preserva_thought_signature():
+    """Gemini 3.x exige thoughtSignature de volta no functionCall."""
+    from barbearia.ia import _limpar_part, _sanitizar_historico
+
+    part = _limpar_part({
+        "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+        "thoughtSignature": "abc123",
+        "thought": "lixo interno",
+    })
+    assert part["thoughtSignature"] == "abc123"
+    assert "thought" not in part
+
+    quebrado = _sanitizar_historico([
+        {"role": "user", "parts": [{"text": "sou o Gui"}]},
+        {"role": "model", "parts": [{
+            "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+        }]},
+        {"role": "user", "parts": [{
+            "functionResponse": {"name": "lembrar_cliente", "response": {"ok": True}},
+        }]},
+        {"role": "user", "parts": [{"text": "quero corte"}]},
+    ])
+    assert not any("functionCall" in p for h in quebrado for p in h["parts"])
+    assert not any("functionResponse" in p for h in quebrado for p in h["parts"])
+    assert quebrado[-1]["parts"][0]["text"] == "quero corte"
+
+    ok = _sanitizar_historico([
+        {"role": "user", "parts": [{"text": "sou o Gui"}]},
+        {"role": "model", "parts": [{
+            "functionCall": {"name": "lembrar_cliente", "args": {"nome": "Gui"}},
+            "thoughtSignature": "sig",
+        }]},
+        {"role": "user", "parts": [{
+            "functionResponse": {"name": "lembrar_cliente", "response": {"ok": True}},
+        }]},
+    ])
+    assert any("functionCall" in p for h in ok for p in h["parts"])
+    assert any("functionResponse" in p for h in ok for p in h["parts"])
+
+
 def test_guardrails_bloqueia_sistema_e_servico_fantasma():
     from barbearia import guardrails
     assert "sistema" not in guardrails.sanitizar_resposta(

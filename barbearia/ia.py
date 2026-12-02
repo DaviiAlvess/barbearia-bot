@@ -31,15 +31,26 @@ def _modelo_sugerido(erro: str) -> str | None:
     return m.group(1) if m else None
 
 
-_CAMPOS_PART = ("text", "functionCall", "functionResponse", "inlineData", "fileData")
+# thoughtSignature: Gemini 3.x exige de volta em functionCall (senão HTTP 400).
+_CAMPOS_PART = (
+    "text", "functionCall", "functionResponse", "inlineData", "fileData",
+    "thoughtSignature", "thought_signature",
+)
 
 
 def _limpar_part(p: dict) -> dict | None:
-    """Mantém só campos que a API aceita de volta (tira thoughtSignature etc.)."""
+    """Mantém campos que a API aceita de volta, inclusive thoughtSignature."""
     if not isinstance(p, dict):
         return None
     out = {k: p[k] for k in _CAMPOS_PART if k in p and p[k] not in (None, "", [], {})}
     return out or None
+
+
+def _part_ferramenta_ok(p: dict) -> bool:
+    """functionCall sem assinatura quebra o próximo turno no Gemini 3.x."""
+    if "functionCall" not in p:
+        return True
+    return bool(p.get("thoughtSignature") or p.get("thought_signature"))
 
 
 def _sanitizar_historico(historico: list) -> list:
@@ -51,15 +62,37 @@ def _sanitizar_historico(historico: list) -> list:
         parts = []
         for p in h.get("parts") or []:
             lp = _limpar_part(p)
-            if lp:
-                parts.append(lp)
+            if not lp:
+                continue
+            # Histórico antigo sem assinatura: descarta o functionCall (mantém texto).
+            if "functionCall" in lp and not _part_ferramenta_ok(lp):
+                if "text" in lp:
+                    parts.append({"text": lp["text"]})
+                continue
+            parts.append(lp)
         if not parts:
             continue
         role = h.get("role") or "user"
         limpo.append({"role": role, "parts": parts})
-    while limpo and limpo[0]["role"] == "user" and any("functionResponse" in p for p in limpo[0]["parts"]):
-        limpo = limpo[1:]
-    return limpo
+    # functionResponse órfã (sem functionCall anterior) também gera 400
+    out = []
+    esperando_resp = False
+    for h in limpo:
+        tem_fc = any("functionCall" in p for p in h["parts"])
+        tem_fr = any("functionResponse" in p for p in h["parts"])
+        if tem_fr and not esperando_resp:
+            # só texto, se houver
+            so_texto = [p for p in h["parts"] if "text" in p]
+            if so_texto:
+                out.append({"role": h["role"], "parts": so_texto})
+            continue
+        out.append(h)
+        esperando_resp = tem_fc
+        if tem_fr:
+            esperando_resp = False
+    while out and out[0]["role"] == "user" and any("functionResponse" in p for p in out[0]["parts"]):
+        out = out[1:]
+    return out
 
 
 class Gemini:

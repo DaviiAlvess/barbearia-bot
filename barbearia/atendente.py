@@ -292,7 +292,7 @@ class Atendente:
     def _rodar_ia(self, instrucoes: str, hist: list[dict], telefone: str) -> str:
         for _ in range(MAX_RODADAS_FERRAMENTA):
             conteudo = self.ia.gerar(instrucoes, hist, ferramentas.DECLARACOES)
-            # Guarda só campos aceitos pela API (sem thoughtSignature)
+            # Guarda campos aceitos pela API (inclui thoughtSignature do functionCall)
             parts = [lp for p in conteudo.get("parts") or [] if (lp := _limpar_part(p))]
             hist.append({"role": "model", "parts": parts})
             chamadas = [p["functionCall"] for p in parts if "functionCall" in p]
