@@ -210,6 +210,34 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
   color:var(--muted);margin-bottom:8px}
 .page-head h1{font-size:clamp(26px,5vw,34px);font-weight:650;margin-bottom:6px}
 .page-head p{color:var(--muted);font-size:14px;line-height:1.5}
+.period{display:grid;grid-template-columns:44px 1fr 44px;gap:8px;align-items:center;
+  margin:14px 0 8px}
+.period a{display:grid;place-items:center;height:44px;border-radius:12px;background:var(--white);
+  border:1px solid var(--line);color:var(--ink);font-size:18px}
+.period a:hover{background:var(--navy-soft)}
+.period-label{display:flex;align-items:center;justify-content:center;gap:10px;min-height:44px;
+  background:var(--white);border:1px solid var(--line);border-radius:12px;padding:8px 12px;
+  font-weight:650;font-size:14px}
+.period-label input[type=date]{width:auto;border:0;padding:0;margin:0;background:transparent;
+  font-weight:650}
+.period-actions{display:flex;justify-content:center;margin-bottom:12px}
+.metrics{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px;margin-bottom:16px}
+.metric{position:relative;overflow:hidden;background:var(--white);border:1px solid var(--line);
+  border-radius:var(--radius);padding:18px;min-height:132px}
+.metric .label{display:flex;justify-content:space-between;align-items:center;
+  font-size:13px;color:var(--muted);margin-bottom:18px}
+.metric strong{display:block;
+  font:650 clamp(24px,5vw,32px)/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.03em}
+.metric p{margin-top:10px;font-size:12px;color:var(--muted);line-height:1.45}
+.metric.hero{background:linear-gradient(145deg,var(--navy) 0%,var(--navy-deep) 72%);
+  color:#fff;border-color:var(--navy)}
+.metric.hero .label,.metric.hero p{color:#c5d0e6}
+.metric.hero strong{color:#fff}
+.hero-ring{position:absolute;right:-40px;bottom:-56px;width:120px;height:120px;border-radius:50%;
+  border:1px solid #4a619055;box-shadow:0 0 0 16px #4a619018,0 0 0 32px #4a619010;
+  pointer-events:none}
+.chip{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  font-size:12px;font-weight:700;background:var(--navy-soft);color:var(--navy)}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:12px;min-width:0}
 .toolbar a{color:var(--navy-mid);font-size:1.2rem;padding:4px 8px;font-weight:650}
 .toolbar b{font-size:clamp(.92rem,3.6vw,1rem);min-width:0;flex:1 1 auto}
@@ -328,6 +356,10 @@ details.setup-google[open] summary{margin-bottom:10px}
 @media(min-width:640px){
   .form-row{grid-template-columns:1fr 1fr}
   .form-row button{width:auto;justify-self:start}
+}
+@media(max-width:760px){
+  .metrics{grid-template-columns:1fr}
+  .period-label{flex-wrap:wrap;text-align:center}
 }
 @media(max-width:560px){
   .shell{padding-left:12px;padding-right:12px}
@@ -1175,7 +1207,9 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     itens = agenda.agenda_do_dia(d)
     # barbeiro vê a agenda toda do salão, mas marca/age no próprio nome
     nome_fix = (user.get("barbeiro_nome") or "").strip()
-    total = sum(i["preco"] or 0 for i in itens if i.get("status") == "confirmado")
+    confirmados = [i for i in itens if i.get("status") == "confirmado"]
+    total = sum(i["preco"] or 0 for i in confirmados)
+    media = (total / len(confirmados)) if confirmados else 0.0
     pos_modo = (autonomia.pos().get("modo") or "automatico")
     agora_agenda = agenda.agora()
     # Lista em cartões (mobile-first) + ações manuais de autonomia.
@@ -1331,18 +1365,51 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     </form>
     </div>"""
 
-    corpo = f"""<div class=card>
-    <div class=toolbar>
+    ir_hoje = (
+        f'<div class="period-actions">'
+        f'<a class="text-link" href="/?data={hoje.isoformat()}">Ir para o dia atual</a></div>'
+        if d != hoje else ""
+    )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">VISÃO DO DIA</span>
+      <h1>Agenda da casa</h1>
+      <p>Confira atendimentos, valores e gerencie horários no dia.</p>
+    </section>
+    <div class="period">
       <a href="/?data={anterior.isoformat()}" aria-label="Dia anterior">‹</a>
-      <b>{agenda.DIAS_SEMANA[d.weekday()]}, {d.strftime('%d/%m/%Y')}</b>
+      <form class="period-label" method="get" action="/">
+        <span>{e(agenda.DIAS_SEMANA[d.weekday()])}</span>
+        <input type="date" name="data" value="{d.isoformat()}"
+          onchange="this.form.submit()" aria-label="Escolher data">
+      </form>
       <a href="/?data={proximo.isoformat()}" aria-label="Próximo dia">›</a>
-      <a href="/?data={hoje.isoformat()}">Hoje</a>
-      <form method=get action=/><input type=date name=data value="{d.isoformat()}"><button type=submit>Ir</button></form>
     </div>
+    {ir_hoje}
+    <section class="metrics" aria-label="Resumo do dia">
+      <article class="metric hero">
+        <div class="label"><span>Resultado do dia</span></div>
+        <strong>R$ {total:.2f}</strong>
+        <p>{len(confirmados)} atendimento(s) confirmado(s)</p>
+        <span class="hero-ring" aria-hidden="true"></span>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Atendimentos</span><span class="chip" aria-hidden="true">·</span></div>
+        <strong>{len(itens)}</strong>
+        <p>horários na agenda</p>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Ticket médio</span><span class="chip" aria-hidden="true">·</span></div>
+        <strong>R$ {media:.2f}</strong>
+        <p>média por confirmado</p>
+      </article>
+    </section>
     {semana_html}
-    <p class=total>{len(itens)} atendimentos · R$ {total:.2f}</p>
-    {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
-     "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}</div>
+    <div class="card panel" id="lista">
+      <h2>Movimentação do dia</h2>
+      {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
+       "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}
+    </div>
     {form_marcar}"""
     itens_troca = [
         i for i in itens
@@ -3345,15 +3412,58 @@ def apagar_estoque_painel(id: int = Form(...)):
 @app.get("/avaliacoes", dependencies=[Depends(autenticar_dono)])
 def ver_avaliacoes():
     r = agenda.resumo_avaliacoes()
-    barbeiros = "".join(f"<tr><td>{e(b['barbeiro'])}</td><td>{b['media']} ⭐</td><td>{b['total']}</td></tr>"
-                        for b in r["por_barbeiro"])
-    comentarios = "".join(f"<tr><td>{c['nota']} ⭐</td><td>{e(c['barbeiro'])}</td>"
-                          f"<td>{e(c['comentario'])}</td><td>{e(c['nome_cliente'] or '')}</td></tr>"
-                          for c in r["comentarios"])
-    corpo = f"""<div class=card><h3>Média dos últimos 30 dias</h3>{"<table><tr><th>Barbeiro</th><th>Média</th>"
-    "<th>Avaliações</th></tr>" + barbeiros + "</table>" if barbeiros else "<p class=vazio>Sem avaliações.</p>"}</div>
-    <div class=card><h3>Comentários</h3>{"<table>" + comentarios + "</table>" if comentarios
-    else "<p class=vazio>Nenhum comentário.</p>"}</div>"""
+    barbeiros = "".join(
+        f"<tr><td>{e(b['barbeiro'])}</td><td>{b['media']}</td><td>{b['total']}</td></tr>"
+        for b in r["por_barbeiro"]
+    )
+    comentarios = "".join(
+        f"<tr><td>{c['nota']}</td><td>{e(c['barbeiro'])}</td>"
+        f"<td>{e(c['comentario'])}</td><td>{e(c['nome_cliente'] or '')}</td></tr>"
+        for c in r["comentarios"]
+    )
+    total_av = sum(b["total"] for b in r["por_barbeiro"])
+    if r["por_barbeiro"]:
+        media_geral = (
+            f"{sum(b['media'] * b['total'] for b in r['por_barbeiro']) / max(1, total_av):.1f}"
+        )
+    else:
+        media_geral = "—"
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">QUALIDADE</span>
+      <h1>Avaliações</h1>
+      <p>Acompanhe a média dos últimos 30 dias e os comentários dos clientes.</p>
+    </section>
+    <section class="metrics" aria-label="Resumo das avaliações">
+      <article class="metric hero">
+        <div class="label"><span>Média geral</span></div>
+        <strong>{media_geral}</strong>
+        <p>nota média ponderada no período</p>
+        <span class="hero-ring" aria-hidden="true"></span>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Avaliações</span><span class="chip" aria-hidden="true">·</span></div>
+        <strong>{total_av}</strong>
+        <p>nos últimos 30 dias</p>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Comentários</span><span class="chip" aria-hidden="true">·</span></div>
+        <strong>{len(r["comentarios"])}</strong>
+        <p>com texto registrado</p>
+      </article>
+    </section>
+    <div class="card panel">
+      <h2>Por barbeiro</h2>
+      {"<div class=table-wrap><table><thead><tr><th>Barbeiro</th><th>Média</th>"
+       "<th>Avaliações</th></tr></thead><tbody>" + barbeiros +
+       "</tbody></table></div>" if barbeiros else "<p class=vazio>Sem avaliações nos últimos 30 dias.</p>"}
+    </div>
+    <div class="card panel">
+      <h2>Comentários</h2>
+      {"<div class=table-wrap><table><thead><tr><th>Nota</th><th>Barbeiro</th>"
+       "<th>Comentário</th><th>Cliente</th></tr></thead><tbody>" + comentarios +
+       "</tbody></table></div>" if comentarios else "<p class=vazio>Nenhum comentário recente.</p>"}
+    </div>"""
     return pagina("Avaliações", corpo)
 
 
