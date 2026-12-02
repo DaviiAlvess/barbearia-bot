@@ -1842,6 +1842,27 @@ def _radio(nome: str, valor: str, atual: str, rotulo: str) -> str:
     )
 
 
+def _fmt_minutos(n: int) -> str:
+    """Ex.: 30 → '30 min (meia hora)'; 120 → '120 min (2 h)'."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return "desligado"
+    if n == 30:
+        return f"{n} min (meia hora)"
+    if n == 60:
+        return f"{n} min (1 hora)"
+    if n % 60 == 0:
+        h = n // 60
+        return f"{n} min ({h} h)" if h != 1 else f"{n} min (1 hora)"
+    if n > 60:
+        h, m = divmod(n, 60)
+        return f"{n} min ({h} h {m} min)"
+    return f"{n} min"
+
+
 @app.get("/configuracoes", dependencies=[Depends(autenticar_dono)])
 def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     ia = autonomia.ia()
@@ -1867,6 +1888,9 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
             f'<input name="hora_{i}" value="{e(str(atual))}" '
             f'placeholder="09:00-19:00 ou fechado"></div>'
         )
+    pausa_min = int(ia.get("pausa_ao_responder_min") or 30)
+    lem_min = int(lem.get("antecedencia_min") or 120)
+    pos_min = int(pos.get("minutos_apos") or 30)
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">AUTONOMIA</span>
@@ -1893,9 +1917,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <textarea name=ia_conhecimento maxlength=4000>{e(ia.get("conhecimento") or "")}</textarea>
         <label>Instruções extras</label>
         <textarea name=ia_extras maxlength=2000>{e(ia.get("instrucoes_extras") or "")}</textarea>
-        <label>Pausa automática ao responder no zap (minutos, 0=off)</label>
-        <input name=ia_pausa_min type=number min=0 max=240
-          value="{int(ia.get('pausa_ao_responder_min') or 0)}">
+        <label>Se eu responder o cliente no WhatsApp, a IA fica quieta por quantos minutos?</label>
+        <input name=ia_pausa_min type=number min=0 max=240 step=5
+          value="{pausa_min}" aria-describedby="ajuda-pausa">
+        <p class=vazio id=ajuda-pausa>Agora: <b>{e(_fmt_minutos(pausa_min))}</b>.
+        Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
         <h3>Horários que a IA usa</h3>
         <p class=vazio>Formato <code>09:00-19:00</code> ou <code>fechado</code>.</p>
         <div class=form-row>{dias_h}</div>
@@ -1906,8 +1932,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("lem_modo", "automatico", lem.get("modo") or "automatico", "Automático")}
           {_radio("lem_modo", "manual", lem.get("modo") or "automatico", "Só manual na Agenda")}
         </div>
-        <label>Antecedência (minutos)</label>
-        <input name=lem_min type=number min=5 max=1440 value="{int(lem.get('antecedencia_min') or 120)}">
+        <label>Avisar o cliente com quantos minutos de antecedência?</label>
+        <input name=lem_min type=number min=5 max=1440 step=5
+          value="{lem_min}" aria-describedby="ajuda-lem">
+        <p class=vazio id=ajuda-lem>Agora: <b>{e(_fmt_minutos(lem_min))}</b> antes do horário.
+        Ex.: 120 = 2 horas antes · 60 = 1 hora antes.</p>
         <label>Modelo da mensagem</label>
         <textarea name=lem_modelo maxlength=800>{e(lem.get("modelo") or "")}</textarea>
         <label>Link do Google Maps (opcional)</label>
@@ -1921,6 +1950,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <textarea name=fila_proximo maxlength=500>{e(fila.get("modelo_proximo") or "")}</textarea>
         <label>Modelo “avisar atraso”</label>
         <textarea name=fila_atraso maxlength=500>{e(fila.get("modelo_atraso") or "")}</textarea>
+        <p class=vazio>No texto de atraso use <code>{{atraso_min}}</code> — o painel troca pelo tempo
+        (ex.: 15) quando você avisar pela Agenda.</p>
       </div>
       <div class=card>
         <h2>4. Clientes sumidos (retenção)</h2>
@@ -1929,15 +1960,18 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("ret_modo", "manual", ret.get("modo") or "manual", "Só manual")}
           {_radio("ret_modo", "automatico", ret.get("modo") or "manual", "Automático")}
         </div>
-        <label>Dias sem corte</label>
+        <label>Quantos dias sem corte para considerar sumido?</label>
         <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
+        <p class=vazio>Ex.: 20 = cliente que não corta há 20 dias ou mais.</p>
         <label>Modelo do convite</label>
         <textarea name=ret_modelo maxlength=500>{e(ret.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
         <h2>5. Faltas e pós-atendimento</h2>
-        <label>Exigir confirmação manual após N faltas</label>
+        <label>Após quantas faltas passar a exigir sua aprovação no próximo horário?</label>
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
+        <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
+        0 = não usa esse critério.</p>
         <label>Modelo mensagem de falta</label>
         <textarea name=fal_modelo maxlength=500>{e(fal.get("modelo") or "")}</textarea>
         <div class=toggle-row>
@@ -1945,8 +1979,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("pos_modo", "manual", pos.get("modo") or "automatico", "Pós manual")}
           {_radio("pos_modo", "automatico", pos.get("modo") or "automatico", "Pós automático")}
         </div>
-        <label>Minutos após o horário para pedir avaliação / Google</label>
-        <input name=pos_min type=number min=5 max=1440 value="{int(pos.get('minutos_apos') or 30)}">
+        <label>Quantos minutos depois do horário pedir avaliação / Google?</label>
+        <input name=pos_min type=number min=5 max=1440 step=5
+          value="{pos_min}" aria-describedby="ajuda-pos">
+        <p class=vazio id=ajuda-pos>Agora: <b>{e(_fmt_minutos(pos_min))}</b> depois do fim do corte.
+        Ex.: 30 = meia hora depois · 60 = 1 hora depois.</p>
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
         <label>Modelo pós-atendimento</label>
@@ -1960,9 +1997,10 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("clube_cob", "manual", clube.get("cobranca_modo") or "manual", "Cobrança manual")}
           {_radio("clube_cob", "automatico", clube.get("cobranca_modo") or "manual", "Cobrança automática")}
         </div>
-        <label>Dias antes do vencimento para avisar</label>
+        <label>Avisar quantos dias antes do vencimento?</label>
         <input name=clube_dias type=number min=0 max=14
           value="{int(clube.get('dias_antes_cobranca') or 2)}">
+        <p class=vazio>Ex.: 2 = manda o Pix 2 dias antes de vencer a mensalidade.</p>
         <label>Chave Pix</label>
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
         <label>Modelo cobrança</label>
