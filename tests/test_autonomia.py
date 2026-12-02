@@ -118,12 +118,30 @@ def test_faltas_exigem_aprovacao_mesmo_com_confirmacao_automatica():
     db.salvar_cliente(TEL, nome="Guilherme")
     with db.conexao() as con:
         con.execute(
+            "UPDATE clientes SET faltas = 1 WHERE salao_id = 1 AND telefone = ?",
+            (TEL,),
+        )
+    r1 = agenda.agendar(TEL, "Guilherme", SABADO, "16:00", "Corte", "Rafael")
+    assert r1["status"] == "confirmado"
+    with db.conexao() as con:
+        con.execute(
             "UPDATE clientes SET faltas = 2 WHERE salao_id = 1 AND telefone = ?",
             (TEL,),
         )
     r = agenda.agendar(TEL, "Guilherme", SABADO, "16:30", "Corte", "Rafael")
     assert r["status"] == "pendente" and r["aguarda_aprovacao"] is True
     autonomia.salvar_falta({"exigir_confirmacao_apos": 2})
+
+
+def test_agendar_sem_deadlock_sqlite():
+    """Leituras de autonomia/faltas não podem abrir 2ª conexão dentro do IMMEDIATE."""
+    import time
+
+    t0 = time.perf_counter()
+    for i, hora in enumerate(("09:00", "09:30", "10:00")):
+        agenda.agendar(f"557599999{i:04d}", f"C{i}", SABADO, hora, "Corte", "Rafael")
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.0, f"agendar lento ({elapsed:.2f}s) — possível deadlock SQLite"
 
 
 def test_trocar_horarios_entre_clientes():

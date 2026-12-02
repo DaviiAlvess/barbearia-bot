@@ -611,6 +611,19 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
 
+    # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
+    # ao abrir segunda conexão dentro da transação (autonomia/faltas/reservas).
+    from barbearia import autonomia
+    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+    try:
+        lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
+        if lim > 0 and db.faltas_cliente(telefone) >= lim:
+            status = "pendente"
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
+        )
+
     motivos: list[str] = []
     with db.conexao(imediata=True) as con:
         for b in candidatos:
@@ -618,15 +631,6 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                 continue
             ocup = _ocupados(con, b, d)
             if _cabe(inicio, fim, d, ocup, b):
-                try:
-                    from barbearia import autonomia
-                    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
-                    # Após N faltas, força pendente mesmo com confirmação automática
-                    lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
-                    if lim > 0 and db.faltas_cliente(telefone) >= lim:
-                        status = "pendente"
-                except Exception:  # noqa: BLE001
-                    status = "confirmado"
                 cur = con.execute(
                     """INSERT INTO agendamentos
                        (salao_id, telefone, nome_cliente, barbeiro, servico, preco,
@@ -636,21 +640,23 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
                      inicio.strftime(FMT), fim.strftime(FMT), status),
                 )
                 novo_id = cur.lastrowid
-                with contextlib.suppress(Exception):
-                    db.liberar_reservas_telefone(telefone)
+                con.execute(
+                    "DELETE FROM reservas_temp WHERE salao_id = ? AND telefone = ?",
+                    (_sid(), telefone),
+                )
                 resultado = {
                     "ok": True,
                     "id": novo_id,
                     "barbeiro": b,
                     "servico": servico,
                     "data": d.isoformat(),
-                    "dia_semana": DIAS_SEMANA[d.weekday()],
                     "hora": hora,
                     "preco": preco,
                     "duracao_min": minutos,
                     "salvo_no_app": True,
                     "status": status,
                     "aguarda_aprovacao": status == "pendente",
+                    "dia_semana": DIAS_SEMANA[d.weekday()],
                 }
                 break
             motivo = por_que_nao_cabe(inicio, fim, d, ocup, b)
