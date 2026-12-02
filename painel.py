@@ -2472,9 +2472,12 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
                         f'target=_blank rel=noopener>abrir</a>'
                     )
                 local = f'<span class="local">{e(ev["local"])}</span>' if ev.get("local") else ""
+                quando = _fmt_quando_google(
+                    ev["inicio"], ev["fim"], dia_inteiro=bool(ev.get("dia_inteiro")),
+                )
                 itens.append(
                     "<li>"
-                    f'<span class="quando">{e(_fmt_quando_google(ev["inicio"], ev["fim"], dia_inteiro=bool(ev.get("dia_inteiro"))))}</span>'
+                    f'<span class="quando">{e(quando)}</span>'
                     f'<span class="titulo">{e(ev["titulo"])}</span>{link}{local}'
                     "</li>"
                 )
