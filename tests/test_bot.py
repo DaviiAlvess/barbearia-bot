@@ -1872,6 +1872,23 @@ def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
     assert not evo.eh_eco_envio(TEL, "mensagem do dono diferente")
 
 
+def test_admin_definir_salao_none_nao_herda_env(monkeypatch):
+    """definir_salao(None) no painel admin não pode cair no SALAO_ID do processo."""
+    from barbearia import db, tenancy
+
+    monkeypatch.setenv("SALAO_ID", "1")
+    tenancy.definir_salao(1)
+    db.salvar_config("nome_salao", "Antes")
+    tenancy.definir_salao(None)
+    assert tenancy.salao_id(obrigatorio=False) is None
+    with pytest.raises(tenancy.SemSalao):
+        tenancy.salao_id(obrigatorio=True)
+    with pytest.raises(tenancy.SemSalao):
+        db.salvar_config("nome_salao", "AlteradoViaAdmin")
+    tenancy.definir_salao(1)
+    assert db.nome_salao() == "Antes"
+
+
 def test_instance_evolution_nao_pode_colidir():
     from barbearia import contas
     sid2 = contas.criar_salao("loja-inst", "Loja Inst", "Rua Y", "5575990002222")

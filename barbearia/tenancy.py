@@ -8,7 +8,11 @@ from __future__ import annotations
 import contextvars
 import os
 
-_salao_atual: contextvars.ContextVar[int | None] = contextvars.ContextVar("salao_id", default=None)
+# Distingue "nunca definido" (cai no env) de "admin limpou" (None explícito).
+_UNSET = object()
+_salao_atual: contextvars.ContextVar[object] = contextvars.ContextVar(
+    "salao_id", default=_UNSET,
+)
 
 
 class SemSalao(RuntimeError):
@@ -23,12 +27,19 @@ def limpar_salao(token: contextvars.Token | None = None) -> None:
     if token is not None:
         _salao_atual.reset(token)
     else:
-        _salao_atual.set(None)
+        # Volta a "não definido" (env SALAO_ID volta a valer). Admin usa definir_salao(None).
+        _salao_atual.set(_UNSET)
 
 
 def salao_id(obrigatorio: bool = True) -> int | None:
     atual = _salao_atual.get()
-    if atual is not None:
+    if atual is not _UNSET:
+        if atual is None:
+            if obrigatorio:
+                raise SemSalao(
+                    "Nenhum salão selecionado. Defina SALAO_ID ou autentique um dono.",
+                )
+            return None
         return int(atual)
     env = (os.getenv("SALAO_ID") or "").strip()
     if env:
