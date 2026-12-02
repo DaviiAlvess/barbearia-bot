@@ -882,6 +882,8 @@ def test_painel(monkeypatch):
     assert "Agendbarber" in c.get("/login").text or "Agendbarber" in c.get("/").text
     r = c.get(f"/?data={SABADO}")
     assert r.status_code == 200 and "R$ 35.00" in r.text
+    assert 'class="agenda-dia"' in r.text or "class=agenda-dia" in r.text
+    assert "Cancelar" in r.text  # ação essencial visível (não cortada em tabela)
     assert 'aria-label="Outros dias"' in r.text  # faixa para trocar de dia
     assert f'href="/?data={SABADO}"' in r.text
     assert "<script>alert" not in r.text and "&lt;script&gt;" in r.text  # protegido contra XSS
