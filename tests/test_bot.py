@@ -1334,17 +1334,18 @@ def test_painel_admin_e_donos_separados(monkeypatch):
                    follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/admin"
     assert admin.get("/", follow_redirects=False).headers["location"] == "/admin"  # admin não vê agenda de dono
-    assert "Salões" in admin.get("/admin").text
-    r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Barbearia Centro"},
-                   follow_redirects=False)
+    admin_html = admin.get("/admin").text
+    assert "Salões" in admin_html and "Trocar usuário / senha" in admin_html
+    r = admin.post("/admin/saloes/criar", data={
+        "slug": "centro", "nome": "Barbearia Centro",
+        "dono_username": "dono2", "dono_senha": "senha22",
+    }, follow_redirects=False)
     assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     r = admin.post("/admin/saloes/criar", data={"slug": "centro", "nome": "Repetido"}, follow_redirects=False)
     assert "erro=" in r.headers["location"]
-    r = admin.post("/admin/usuarios/criar", data={"username": "dono2", "senha": "senha22", "salao_id": "2"},
-                   follow_redirects=False)
-    assert r.status_code == 303 and "ok=criado" in r.headers["location"]
     assert "dono2" in admin.get("/admin/usuarios").text and "Barbearia Centro" in admin.get("/admin").text
-    assert "Acesso:" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
+    assert "Trocar usuário / senha" in admin.get("/admin").text and "dono2" in admin.get("/admin").text
+    assert contas.autenticar("dono2", "senha22")["salao_id"] == 2
 
     # admin troca usuário e senha num passo
     r = admin.post(

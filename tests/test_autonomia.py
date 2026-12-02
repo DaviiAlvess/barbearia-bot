@@ -72,6 +72,8 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert r.status_code == 200 and "Automações" in r.text and "Base de conhecimento" in r.text
     assert "com quantos minutos de antecedência" in r.text
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
+    assert "texto pronto" in r.text.lower() or "Texto do lembrete" in r.text
+    assert "responde como pessoa" in r.text
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
     try:

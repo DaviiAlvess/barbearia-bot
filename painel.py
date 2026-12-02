@@ -1902,7 +1902,12 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     {msg}
     <form method=post action=/configuracoes class=stack-form>
       <div class=card>
-        <h2>1. IA no WhatsApp</h2>
+        <h2>1. IA no WhatsApp (conversa)</h2>
+        <p class=vazio>Aqui a IA <b>responde como pessoa</b> no papo do cliente.
+        Tom, conhecimento e instruções moldam o jeito de falar.
+        Os “modelos” das seções abaixo são <b>texto pronto</b> (lembrete, cobrança…) —
+        a IA não inventa esses; ela manda o que você escreveu, trocando só
+        <code>{{nome}}</code>, <code>{{hora}}</code> etc.</p>
         <div class=toggle-row>
           {_radio("ia_modo", "automatico", ia.get("modo") or "automatico", "Automático")}
           {_radio("ia_modo", "manual", ia.get("modo") or "automatico", "Manual (pausa IA)")}
@@ -1913,12 +1918,12 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           {_radio("ia_confirmacao", "manual", ia.get("confirmacao") or "automatica",
                   "Deixar pendente para eu aprovar")}
         </div>
-        <label>Tom de voz / personalidade</label>
-        <textarea name=ia_tom maxlength=500>{e(ia.get("tom") or "")}</textarea>
-        <label>Base de conhecimento (treinamento)</label>
-        <textarea name=ia_conhecimento maxlength=4000>{e(ia.get("conhecimento") or "")}</textarea>
-        <label>Instruções extras</label>
-        <textarea name=ia_extras maxlength=2000>{e(ia.get("instrucoes_extras") or "")}</textarea>
+        <label>Tom de voz / personalidade (como a pessoa responde)</label>
+        <textarea name=ia_tom maxlength=500 placeholder="Ex.: direto, leve, sem enrolação — fala como barbeiro de verdade">{e(ia.get("tom") or "")}</textarea>
+        <label>Base de conhecimento (fatos do salão)</label>
+        <textarea name=ia_conhecimento maxlength=4000 placeholder="Ex.: tem estacionamento, aceita Pix, kids até 12 anos…">{e(ia.get("conhecimento") or "")}</textarea>
+        <label>Instruções extras (como se comportar)</label>
+        <textarea name=ia_extras maxlength=2000 placeholder="Ex.: não inventa promoção; se não souber, pergunta">{e(ia.get("instrucoes_extras") or "")}</textarea>
         <label>Se eu responder o cliente no WhatsApp, a IA fica quieta por quantos minutos?</label>
         <input name=ia_pausa_min type=number min=0 max=240 step=5
           value="{pausa_min}" aria-describedby="ajuda-pausa">
@@ -1939,8 +1944,9 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
           value="{lem_min}" aria-describedby="ajuda-lem">
         <p class=vazio id=ajuda-lem>Agora: <b>{e(_fmt_minutos(lem_min))}</b> antes do horário.
         Ex.: 120 = 2 horas antes · 60 = 1 hora antes.</p>
-        <label>Modelo da mensagem</label>
-        <textarea name=lem_modelo maxlength=800>{e(lem.get("modelo") or "")}</textarea>
+        <label>Texto do lembrete (vai assim no WhatsApp)</label>
+        <textarea name=lem_modelo maxlength=800 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{dia_semana}}, {{data}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
+        <p class=vazio>Não é a IA improvisando: é o texto fixo que você montou.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
         <label class=toggle-row><input type=checkbox name=lem_end value=1
@@ -1948,12 +1954,11 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
       </div>
       <div class=card>
         <h2>3. Fila (próximo / atraso)</h2>
-        <label>Modelo “chamar próximo”</label>
-        <textarea name=fila_proximo maxlength=500>{e(fila.get("modelo_proximo") or "")}</textarea>
-        <label>Modelo “avisar atraso”</label>
-        <textarea name=fila_atraso maxlength=500>{e(fila.get("modelo_atraso") or "")}</textarea>
-        <p class=vazio>No texto de atraso use <code>{{atraso_min}}</code> — o painel troca pelo tempo
-        (ex.: 15) quando você avisar pela Agenda.</p>
+        <label>Texto “chamar próximo” (fixo)</label>
+        <textarea name=fila_proximo maxlength=500 placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
+        <label>Texto “avisar atraso” (fixo)</label>
+        <textarea name=fila_atraso maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
+        <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
       <div class=card>
         <h2>4. Clientes sumidos (retenção)</h2>
@@ -1965,8 +1970,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Quantos dias sem corte para considerar sumido?</label>
         <input name=ret_dias type=number min=7 max=180 value="{int(ret.get('dias_sem_corte') or 20)}">
         <p class=vazio>Ex.: 20 = cliente que não corta há 20 dias ou mais.</p>
-        <label>Modelo do convite</label>
-        <textarea name=ret_modelo maxlength=500>{e(ret.get("modelo") or "")}</textarea>
+        <label>Texto do convite (fixo)</label>
+        <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(ret.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
         <h2>5. Faltas e pós-atendimento</h2>
@@ -1974,8 +1979,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
         <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
         0 = não usa esse critério.</p>
-        <label>Modelo mensagem de falta</label>
-        <textarea name=fal_modelo maxlength=500>{e(fal.get("modelo") or "")}</textarea>
+        <label>Texto da mensagem de falta (fixo)</label>
+        <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
         <div class=toggle-row>
           {_radio("pos_modo", "off", pos.get("modo") or "automatico", "Pós off")}
           {_radio("pos_modo", "manual", pos.get("modo") or "automatico", "Pós manual")}
@@ -1988,8 +1993,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         Ex.: 30 = meia hora depois · 60 = 1 hora depois.</p>
         <label>Link Google (avaliações)</label>
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
-        <label>Modelo pós-atendimento</label>
-        <textarea name=pos_modelo maxlength=500>{e(pos.get("modelo") or "")}</textarea>
+        <label>Texto pós-atendimento (fixo)</label>
+        <textarea name=pos_modelo maxlength=500 placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
       </div>
       <div class=card>
         <h2>6. Clube de Assinatura</h2>
@@ -2005,8 +2010,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <p class=vazio>Ex.: 2 = manda o Pix 2 dias antes de vencer a mensalidade.</p>
         <label>Chave Pix</label>
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
-        <label>Modelo cobrança</label>
-        <textarea name=clube_modelo maxlength=500>{e(clube.get("modelo_cobranca") or "")}</textarea>
+        <label>Texto da cobrança (fixo)</label>
+        <textarea name=clube_modelo maxlength=500 placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
       <button type=submit>Salvar automações</button>
@@ -3447,61 +3452,76 @@ def _msg_admin(ok: str | None, erro: str | None, textos: dict[str, str]) -> str:
 @app.get("/admin")
 def admin_saloes(ok: str | None = None, erro: str | None = None,
                  _user: dict[str, Any] = Depends(autenticar_admin)):
-    msg = _msg_admin(ok, erro, {"criado": "Salão criado. Agora crie o dono em Usuários.",
-                                "desativado": "Salão desativado (e os donos dele)."})
-    linhas = ""
+    msg = _msg_admin(ok, erro, {
+        "criado": "Salão criado. Se já veio com dono, ele já pode entrar no login.",
+        "desativado": "Salão desativado (e os donos dele).",
+    })
+    cards = ""
     forms = ""
     for s in contas.listar_saloes(apenas_ativos=False):
-        resumo = contas.resumo_salao(s["id"])
-        inst = contas.instance_evolution(int(s["id"]))
-        gem = contas.mascarar_chave(contas.gemini_api_key(int(s["id"]))) or (
-            "padrão .env" if int(s["id"]) == 1 else "sem chave"
+        sid = int(s["id"])
+        resumo = contas.resumo_salao(sid)
+        inst = contas.instance_evolution(sid)
+        gem = contas.mascarar_chave(contas.gemini_api_key(sid)) or (
+            "usa a do servidor (.env)" if sid == 1 else "ainda sem chave — o dono cola no Perfil"
         )
-        acao = ""
-        if s["ativo"] and s["id"] != 1:
-            fid = f"des-{s['id']}"
+        status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
+        donos_ativos = [d for d in contas.listar_donos_do_salao(sid) if d["ativo"]]
+        acessos = ""
+        if donos_ativos:
+            for d in donos_ativos:
+                u = d["username"]
+                acessos += (
+                    f'<li style="margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center">'
+                    f'<code>{e(u)}</code>'
+                    f'<a class="text-link" href="/admin/usuarios/{quote(u)}">'
+                    f'Trocar usuário / senha</a></li>'
+                )
+            acessos = f'<ul style="list-style:none;padding:0;margin:8px 0 0">{acessos}</ul>'
+        else:
+            acessos = (
+                '<p class="vazio" style="margin:8px 0 0">Nenhum login ainda. '
+                '<a class="text-link" href="/admin/usuarios">Criar dono</a></p>'
+            )
+        desativar = ""
+        if s["ativo"] and sid != 1:
+            fid = f"des-{sid}"
             forms += (
                 f'<form id="{fid}" method=post action=/admin/saloes/desativar style="display:none">'
-                f'<input type=hidden name=salao_id value="{s["id"]}"></form>'
+                f'<input type=hidden name=salao_id value="{sid}"></form>'
             )
-            acao = (
+            desativar = (
                 f'<button class=perigo type=submit form="{fid}" '
-                f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar</button>"
+                f"onclick=\"return confirm('Desativar {e(resumo['nome'])}?')\">Desativar salão</button>"
             )
-        status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
-        donos = contas.listar_donos_do_salao(int(s["id"]))
-        if donos:
-            acesso = " · ".join(
-                f'<a class="text-link" href="/admin/usuarios/{quote(d["username"])}">'
-                f'{e(d["username"])}</a>'
-                for d in donos if d["ativo"]
-            ) or '<span class="vazio">sem dono ativo</span>'
-        else:
-            acesso = (
-                '<span class="vazio">sem dono</span> · '
-                '<a class="text-link" href="/admin/usuarios">criar acesso</a>'
-            )
-        linhas += (
-            f"<tr><td>{s['id']}</td><td>{e(resumo['nome'])}<br><small>{e(s['slug'])}</small></td>"
-            f"<td>{status_txt}</td>"
-            f"<td>{resumo['agendamentos_futuros']} na agenda<br>"
-            f"<small>{resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</small><br>"
-            f"<small>Acesso: {acesso}</small><br>"
-            f"<small>WhatsApp: <code>{e(inst)}</code> · Gemini (perfil): {e(gem)}</small></td>"
-            f"<td>{acao}</td></tr>"
-        )
-    corpo = f"""<div class=card>
-    <h2>Salões</h2>
-    <p class=vazio>Cada salão tem agenda e WhatsApp próprios.
-    Clique no <b>usuário</b> em Acesso para trocar login e senha.
-    A <b>chave Gemini</b> o dono coloca no <b>Perfil</b> dele.</p>
+        cards += f"""
+        <div class=card style="margin-top:12px">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline">
+            <h3 style="margin:0">#{sid} {e(resumo['nome'])}</h3>
+            {status_txt}
+          </div>
+          <p class=vazio style="margin:6px 0 0">Identificador <code>{e(s['slug'])}</code> ·
+            {resumo['agendamentos_futuros']} na agenda ·
+            {resumo['barbeiros']} profissionais · {resumo['servicos']} serviços</p>
+          <p style="margin:10px 0 0"><b>Acesso ao painel</b></p>
+          {acessos}
+          <p class=vazio style="margin:12px 0 0">WhatsApp: <code>{e(inst)}</code><br>
+            Gemini: {e(gem)}</p>
+          {f'<p style="margin-top:12px">{desativar}</p>' if desativar else ''}
+        </div>"""
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Salões</h1>
+      <p>Cada salão tem agenda, WhatsApp e login próprios.
+      Use <b>Trocar usuário / senha</b> no card do salão.</p>
+    </section>
     {msg}
     {forms}
-    <table><tr><th>#</th><th>Salão</th><th>Status</th><th>Resumo</th><th></th></tr>{linhas}</table>
-    </div>
+    {cards or '<div class=card><p class=vazio>Nenhum salão ainda.</p></div>'}
     <div class=card>
-    <h3>Novo salão</h3>
-    <form method=post action=/admin/saloes/criar>
+    <h2>Novo salão</h2>
+    <form method=post action=/admin/saloes/criar class=stack-form>
       <div class=form-row>
         <div><label>Identificador</label><input name=slug required maxlength=40
          placeholder="navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize=none></div>
@@ -3512,19 +3532,34 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
         <div><label>WhatsApp do dono</label><input name=telefone_dono maxlength=20
          inputmode=numeric placeholder="5575999990000"></div>
       </div>
+      <h3>Login do dono (opcional, mas recomendado)</h3>
+      <p class=vazio>Já cria o acesso. Maiúscula/minúscula no usuário dá no mesmo.</p>
+      <div class=form-row>
+        <div><label>Usuário</label><input name=dono_username maxlength=40 minlength=3
+         placeholder="ex: centro" autocapitalize=none spellcheck=false></div>
+        <div><label>Senha</label><input name=dono_senha type=password minlength=4
+         placeholder="mín. 4" autocomplete=new-password></div>
+      </div>
       <button type=submit>Criar salão</button>
     </form>
-    <p class=vazio>Ao criar, já nasce a instância WhatsApp (<code>salao-ID-slug</code>).
-    O dono conecta o QR e cola a chave Gemini em <b>Perfil</b>.</p>
+    <p class=vazio>Nascem a instância WhatsApp e, se você preencheu, o login.
+    O dono conecta o QR e cola a chave Gemini no <b>Perfil</b>.</p>
     </div>"""
     return pagina("Salões", corpo, admin=True)
 
 
 @app.post("/admin/saloes/criar", dependencies=[Depends(autenticar_admin)])
 def admin_criar_salao(slug: str = Form(...), nome: str = Form(...),
-                      endereco: str = Form(""), telefone_dono: str = Form("")):
+                      endereco: str = Form(""), telefone_dono: str = Form(""),
+                      dono_username: str = Form(""), dono_senha: str = Form("")):
     try:
-        contas.criar_salao(slug, nome, endereco, telefone_dono)
+        sid = contas.criar_salao(slug, nome, endereco, telefone_dono)
+        user = (dono_username or "").strip()
+        senha = (dono_senha or "").strip()
+        if user or senha:
+            if not user or not senha:
+                raise ValueError("Para criar o login, preencha usuário e senha juntos.")
+            contas.criar_dono(user, senha, sid)
     except (ValueError, sqlite3.IntegrityError) as exc:
         erro = "Esse identificador já existe." if isinstance(exc, sqlite3.IntegrityError) else str(exc)
         return RedirectResponse("/admin?erro=" + quote(erro), status_code=303)
@@ -3607,13 +3642,18 @@ def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None 
         "salvo": "Acesso atualizado.",
     })
     salao_txt = f"#{alvo['salao_id']}" if alvo.get("salao_id") else "admin global"
-    corpo = f"""<div class=card>
-    <h2>Acesso: {e(alvo['username'])}</h2>
-    <p class=vazio>Papel: {e(alvo['papel'])} · Salão: {e(salao_txt)}</p>
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">ADMIN</span>
+      <h1>Trocar usuário / senha</h1>
+      <p>Conta <b>{e(alvo['username'])}</b> · {e(alvo['papel'])} · salão {e(salao_txt)}.
+      Maiúscula/minúscula no usuário dá no mesmo.</p>
+    </section>
+    <div class=card>
     {msg}
     <form method=post action="/admin/usuarios/{quote(alvo['username'])}/salvar" class=stack-form>
       <div class="field">
-        <label for=novo_username>Usuário</label>
+        <label for=novo_username>Usuário de login</label>
         <input id=novo_username name=novo_username required minlength=3 maxlength=40
          value="{e(alvo['username'])}" autocapitalize=none spellcheck=false
          placeholder="ex: davi">
@@ -3622,16 +3662,20 @@ def admin_editar_usuario(username: str, ok: str | None = None, erro: str | None 
         <label for=senha>Nova senha</label>
         <div class="pass-wrap">
           <input id=senha name=senha type=password minlength=4 autocomplete=new-password
-           placeholder="deixe em branco para manter">
+           placeholder="deixe em branco para manter a atual">
           <button type=button class="pass-toggle" data-pass-toggle="senha"
             aria-pressed="false">Mostrar</button>
         </div>
+        <p class=vazio>A senha diferencia maiúscula e minúscula.</p>
       </div>
       <div class="auth-actions">
         <button class="largo primary" type=submit>Salvar acesso</button>
       </div>
     </form>
-    <p style="margin-top:14px"><a class="text-link" href="/admin/usuarios">← Voltar</a></p>
+    <p style="margin-top:14px">
+      <a class="text-link" href="/admin">← Salões</a> ·
+      <a class="text-link" href="/admin/usuarios">Usuários</a>
+    </p>
     </div>"""
     return pagina("Acesso", corpo, admin=True)
 
