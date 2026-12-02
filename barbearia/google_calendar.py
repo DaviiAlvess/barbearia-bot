@@ -194,6 +194,83 @@ def email_da_conta(access_token: str) -> str:
     return (r.json().get("email") or "").strip()
 
 
+def url_abrir_google() -> str:
+    """Agenda completa no site do Google (nova aba)."""
+    return "https://calendar.google.com/calendar/r"
+
+
+def url_embed_calendario(email: str | None = None) -> str | None:
+    """Iframe oficial do Google Agenda (semana) para a conta conectada."""
+    mail = (email or db.obter_config("google_email") or "").strip()
+    if not mail:
+        return None
+    params = urlencode({
+        "src": mail,
+        "ctz": config.FUSO_HORARIO,
+        "mode": "WEEK",
+        "showTitle": "0",
+        "showPrint": "0",
+        "showTabs": "1",
+        "showCalendars": "0",
+        "hl": "pt_BR",
+    })
+    return f"https://calendar.google.com/calendar/embed?{params}"
+
+
+def listar_eventos(dias: int = 14, *, limite: int = 40) -> list[dict[str, Any]]:
+    """Lê eventos da agenda primary (visão no painel após conectar)."""
+    token = _access_token()
+    if not token:
+        return []
+    agora = datetime.now()
+    time_min = agora.isoformat(timespec="seconds")
+    # Google exige offset ou Z; usamos Z em UTC aproximado via local→ISO sem tz
+    # Preferimos RFC3339 com timezone do salão via "Z" só se UTC; melhor com offset local.
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(config.FUSO_HORARIO)
+        agora_tz = datetime.now(tz)
+        time_min = agora_tz.isoformat(timespec="seconds")
+        time_max = (agora_tz + timedelta(days=max(1, min(int(dias), 60)))).isoformat(
+            timespec="seconds",
+        )
+    except Exception:  # noqa: BLE001
+        time_max = (agora + timedelta(days=max(1, min(int(dias), 60)))).isoformat(
+            timespec="seconds",
+        ) + "Z"
+        time_min = time_min + "Z"
+    params = {
+        "timeMin": time_min,
+        "timeMax": time_max,
+        "singleEvents": "true",
+        "orderBy": "startTime",
+        "maxResults": str(max(1, min(int(limite), 100))),
+    }
+    r = requests.get(
+        f"{API}/calendars/primary/events",
+        headers={"Authorization": f"Bearer {token}"},
+        params=params,
+        timeout=20,
+    )
+    if r.status_code >= 400:
+        log.warning("Listar eventos Google falhou: %s %s", r.status_code, r.text[:200])
+        return []
+    saida: list[dict[str, Any]] = []
+    for item in r.json().get("items") or []:
+        start = item.get("start") or {}
+        end = item.get("end") or {}
+        saida.append({
+            "id": item.get("id") or "",
+            "titulo": (item.get("summary") or "(sem título)").strip(),
+            "inicio": start.get("dateTime") or start.get("date") or "",
+            "fim": end.get("dateTime") or end.get("date") or "",
+            "dia_inteiro": "date" in start and "dateTime" not in start,
+            "html_link": item.get("htmlLink") or "",
+            "local": (item.get("location") or "").strip(),
+        })
+    return saida
+
+
 def _fingerprint(ag: dict[str, Any]) -> str:
     bruto = "|".join([
         str(ag.get("inicio") or ""),
