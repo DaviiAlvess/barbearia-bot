@@ -81,19 +81,36 @@ def _achar_quando(texto: str) -> str | None:
 
 
 def _achar_hora(texto: str) -> str | None:
-    t = (texto or "").strip().lower()
-    m = re.search(r"\b([01]?\d|2[0-3])\s*[h:]\s*([0-5]\d)?\b", t)
-    if m:
-        hh = int(m.group(1))
-        mm = int(m.group(2) or 0)
-        return f"{hh:02d}:{mm:02d}"
-    m = re.fullmatch(r"([01]?\d|2[0-3])", t)
-    if m:
-        return f"{int(m.group(1)):02d}:00"
-    m = re.search(r"\b([01]?\d|2[0-3])\s*hrs?\b", t)
-    if m:
-        return f"{int(m.group(1)):02d}:00"
-    return None
+    """Extrai hora em HH:MM 24h ('1h'/'1 da tarde' → 13:00)."""
+    t = (texto or "").strip()
+    if not t:
+        return None
+    try:
+        from barbearia import agenda
+        return agenda.interpretar_hora(t)["hora"]
+    except Exception:  # noqa: BLE001
+        pass
+    # Fallback: pedaço com hora no meio da frase
+    m = re.search(
+        r"\b([01]?\d|2[0-3])\s*[h:]\s*([0-5]\d)?\b"
+        r"|\b([01]?\d|2[0-3])\s*(da\s+tarde|da\s+noite|da\s+manh[aã]|hrs?)\b",
+        t.lower(),
+    )
+    if not m:
+        m = re.fullmatch(r"([01]?\d|2[0-3])", t.lower())
+        if not m:
+            return None
+        try:
+            from barbearia import agenda
+            return agenda.interpretar_hora(m.group(1))["hora"]
+        except Exception:  # noqa: BLE001
+            return None
+    trecho = m.group(0)
+    try:
+        from barbearia import agenda
+        return agenda.interpretar_hora(trecho)["hora"]
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _curto(texto: str) -> str:

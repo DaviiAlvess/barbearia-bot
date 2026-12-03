@@ -148,8 +148,84 @@ def interpretar_data(txt: str) -> dict:
     }
 
 
+def interpretar_hora(txt: str) -> dict:
+    """Converte fala solta do cliente em HH:MM 24h (padrão da casa).
+
+    Entende "1h", "1 da tarde", "às 2", "15h", "3:30". Ao falar com o cliente
+    use sempre `hora` (13:00, 14:00) — nunca "1h" nem "das 1 às 2".
+    """
+    import re
+
+    bruto = (txt or "").strip()
+    if not bruto:
+        raise ErroAgenda("Informe a hora (ex.: 13:00, 15h, 1 da tarde).")
+    n = _normalizar(bruto).replace("-", " ")
+    if "meio dia e meia" in n or "meio dia e media" in n:
+        return {"hora": "12:30", "bruto": bruto, "como_falar": "Fale 12:30."}
+    if "meio dia" in n:
+        return {"hora": "12:00", "bruto": bruto, "como_falar": "Fale 12:00."}
+
+    manha = bool(re.search(r"\b(manha|da manha|madrugada)\b", n))
+    tarde = bool(re.search(r"\b(tarde|da tarde)\b", n))
+    noite = bool(re.search(r"\b(noite|da noite)\b", n))
+
+    hh = mm = None
+    # 13:00 / 13h30 / 15h
+    m = re.search(r"\b([01]?\d|2[0-3])\s*[h:]\s*([0-5]\d)?\b", n)
+    if m:
+        hh, mm = int(m.group(1)), int(m.group(2) or 0)
+    else:
+        # "1 da tarde", "às 2", "2", "as 14"
+        m = re.search(
+            r"\b(?:as|a)?\s*([01]?\d|2[0-3])\s*"
+            r"(?:hrs?|horas?)?\b",
+            n,
+        )
+        if m:
+            hh, mm = int(m.group(1)), 0
+
+    if hh is None:
+        raise ErroAgenda(
+            f"Não entendi a hora '{bruto}'. Use 13:00, 15h, 1 da tarde, etc."
+        )
+
+    if hh >= 13:
+        pass
+    elif manha:
+        pass
+    elif tarde and 1 <= hh <= 6:
+        hh += 12
+    elif noite and 1 <= hh <= 11:
+        hh += 12
+    elif 1 <= hh <= 7:
+        # "1h"/"às 2" sozinho na barbearia = 13:00/14:00
+        hh += 12
+
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ErroAgenda(f"Hora inválida '{bruto}'.")
+    hora = f"{hh:02d}:{mm:02d}"
+    return {
+        "hora": hora,
+        "bruto": bruto,
+        "como_falar": (
+            f"Cliente disse '{bruto}' → {hora} (24h). "
+            f"Confirme como {hora}, nunca '1h' ou faixa 'das 1 às 2'."
+        ),
+    }
+
+
 def _hm(d: date, hhmm: str):
-    h, m = map(int, hhmm.split(":"))
+    """Aceita HH:MM ou fala solta ('1h', '15h') — grava sempre 24h."""
+    s = str(hhmm or "").strip()
+    if ":" in s:
+        try:
+            h, m = map(int, s.split(":")[:2])
+            if 0 <= h <= 23 and 0 <= m <= 59:
+                return datetime(d.year, d.month, d.day, h, m)
+        except ValueError:
+            pass
+    hora = interpretar_hora(s)["hora"]
+    h, m = map(int, hora.split(":"))
     return datetime(d.year, d.month, d.day, h, m)
 
 
@@ -442,22 +518,20 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             "ou entrar na lista de espera."
         )
     elif dia_todo_vago:
-        faixa = f" de {primeiro} às {ultimo}" if primeiro and ultimo else ""
+        faixa = f" (primeiro {primeiro}, último {ultimo})" if primeiro and ultimo else ""
         mensagem = (
             f"{relogio} "
             f"Dia todo livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
             f"para {servico}{faixa} ({total_livres} slots). "
-            "NÃO despeje a lista inteira. Informe que o dia está livre "
-            "(pode citar a faixa) e PERGUNTE qual horário o cliente quer. "
-            "Se pedir manhã/tarde/noite: cite 2–3 horários DESSE período que "
-            "estejam em livres_por_barbeiro (hoje já sem passado). "
-            "Só fale horários que estejam em livres_por_barbeiro."
+            "NÃO despeje a lista inteira e NÃO fale em faixa 'das 12:00 às 17:30'. "
+            "Diga que tem horário e PERGUNTE qual ele quer, OU cite 2–3 HH:MM "
+            "concretos de livres_por_barbeiro (ex.: 13:00, 14:30, 16:00). "
+            "Sempre 24h (13:00), nunca '1h' / 'das 1 às 2'. "
+            "Se pedir manhã/tarde/noite: 2–3 HH:MM desse período na lista."
         )
         como_falar = (
-            "Dia todo vago: diga que tem horário o dia todo (faixa) e pergunte "
-            "qual horário ele prefere — uma pergunta, sem listar tudo. "
-            "Se pedir um período, só horários desse período na lista "
-            "(hoje: nada que já passou)."
+            "Dia todo vago: diga que tem horário e pergunte qual horário "
+            "ele prefere, ou cite 2–3 HH:MM 24h da lista — sem faixa 'das X às Y'."
         )
     elif total_livres == 1:
         unico = next((h for livres in livres_por.values() for h in livres), None)
@@ -522,9 +596,12 @@ def _minutos_hm(hora: str) -> int:
 def checar_horario_pedido(data_txt, hora: str, servico, barbeiro=None) -> dict:
     """Para o dono marcar um cliente: livre? se não, mais próximo + vagos até fechar."""
     try:
-        hora_norm = datetime.strptime(hora.strip()[:5], "%H:%M").strftime("%H:%M")
-    except ValueError as exc:
-        raise ErroAgenda("Hora inválida, use HH:MM (ex.: 15:00).") from exc
+        hora_norm = interpretar_hora(hora)["hora"]
+    except ErroAgenda:
+        try:
+            hora_norm = datetime.strptime(str(hora).strip()[:5], "%H:%M").strftime("%H:%M")
+        except ValueError as exc:
+            raise ErroAgenda("Hora inválida, use HH:MM (ex.: 15:00) ou 1h / 15h.") from exc
 
     base = horarios_livres(data_txt, servico, barbeiro)
     if base.get("fechado") or "livres_por_barbeiro" not in base:
@@ -594,9 +671,12 @@ def checar_horario_pedido(data_txt, hora: str, servico, barbeiro=None) -> dict:
 def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
     """Quem está marcado naquele horário (pergunta do dono)."""
     try:
-        hora_norm = datetime.strptime(hora.strip()[:5], "%H:%M").strftime("%H:%M")
-    except ValueError as exc:
-        raise ErroAgenda("Hora inválida, use HH:MM (ex.: 15:00).") from exc
+        hora_norm = interpretar_hora(hora)["hora"]
+    except ErroAgenda:
+        try:
+            hora_norm = datetime.strptime(str(hora).strip()[:5], "%H:%M").strftime("%H:%M")
+        except ValueError as exc:
+            raise ErroAgenda("Hora inválida, use HH:MM (ex.: 15:00) ou 1h / 15h.") from exc
     d = ler_data(data_txt)
     pedida = _minutos_hm(hora_norm)
     barbeiro = achar_barbeiro(barbeiro)
@@ -684,7 +764,7 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
                     "barbeiro": b,
                     "servico": servico,
                     "data": d.isoformat(),
-                    "hora": hora,
+                    "hora": inicio.strftime("%H:%M"),
                     "preco": preco,
                     "duracao_min": minutos,
                     "salvo_no_app": True,
@@ -1022,9 +1102,12 @@ def _norm_hm(hora: str | None) -> str | None:
     if hora is None or not str(hora).strip():
         return None
     try:
-        return datetime.strptime(str(hora).strip()[:5], "%H:%M").strftime("%H:%M")
-    except ValueError as exc:
-        raise ErroAgenda("Hora inválida, use HH:MM (ex.: 12:00).") from exc
+        return interpretar_hora(str(hora))["hora"]
+    except ErroAgenda:
+        try:
+            return datetime.strptime(str(hora).strip()[:5], "%H:%M").strftime("%H:%M")
+        except ValueError as exc:
+            raise ErroAgenda("Hora inválida, use HH:MM (ex.: 12:00) ou 1h / 15h.") from exc
 
 
 def bloquear(data_txt, barbeiro=None, motivo=None, hora_inicio=None, hora_fim=None):
