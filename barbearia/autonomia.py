@@ -814,7 +814,7 @@ def _fatos_preview_salao() -> str:
         # Se o cliente perguntar de outro serviço, ainda assim listamos Corte + Barba
         # quando existir, pra não mentir duração.
         outros = [
-            n for n in db.listar_servicos().keys()
+            n for n in db.listar_servicos()
             if n != servico and "corte" in n.lower()
         ][:1]
         for outro in outros:
