@@ -1130,10 +1130,11 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and db.eh_sem_bot("75988887777")
     r = _post(c, "/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
     assert r.status_code == 303 and not db.eh_sem_bot("75988887777")
-    # tabela de valores: adicionar / salvar / remover com botões
+    # serviços: preço + tempo (min) — agenda usa a duração
     servicos_html = c.get("/servicos")
     assert servicos_html.status_code == 200
-    assert "Tabela de valores" in servicos_html.text
+    assert "Serviços" in servicos_html.text
+    assert "Tempo (min)" in servicos_html.text
     assert "Adicionar serviço" in servicos_html.text
     assert "Remover" in servicos_html.text
     r = _post(c,
@@ -1148,13 +1149,13 @@ def test_painel(monkeypatch):
         data={
             "nome": ["Corte", "Barba", "Corte kids"],
             "preco": ["42", "22.5", "40"],
-            "minutos": ["30", "30", "30"],
+            "minutos": ["45", "25", "30"],
         },
         follow_redirects=False,
     )
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
-    assert db.listar_servicos()["Corte"] == (42.0, 30)
-    assert db.listar_servicos()["Barba"] == (22.5, 30)
+    assert db.listar_servicos()["Corte"] == (42.0, 45)
+    assert db.listar_servicos()["Barba"] == (22.5, 25)
     r = _post(c, "/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert "Corte kids" not in db.listar_servicos()

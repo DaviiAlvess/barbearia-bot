@@ -643,6 +643,7 @@ def test_preview_instrui_listar_todos_horarios(monkeypatch):
             assert "Agenda REAL" in blob
             assert "HOJE" in blob and "AMANHÃ" in blob
             assert "liste TODOS" in blob or "TODOS os vagos" in blob
+            assert "min cadastrados" in blob or "Duração de cada serviço" in blob
             return {"role": "model", "parts": [{
                 "text": (
                     "Hoje ainda tem à tarde 13:00, 14:00 e 15:00. "
@@ -656,6 +657,13 @@ def test_preview_instrui_listar_todos_horarios(monkeypatch):
     assert "13:00" in out["resposta"]
     # Não inventou manhã na resposta de hoje à tarde
     assert "11:00" not in out["resposta"]
+
+
+def test_duracao_cadastrada_muda_horarios_livres():
+    db.salvar_servicos({"Corte": (40.0, 30), "Corte longo": (70.0, 90)})
+    curtos = agenda.horarios_livres(SABADO, "Corte")["total_livres"]
+    longos = agenda.horarios_livres(SABADO, "Corte longo")["total_livres"]
+    assert curtos > longos
 
 
 def test_preview_resposta_cliente_multi_turno(monkeypatch):

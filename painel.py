@@ -897,7 +897,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav("/avaliacoes", "Avaliações", caminho),
             '<span class="nav-grupo">Casa</span>',
             _link_nav("/profissionais", "Barbeiros", caminho),
-            _link_nav("/servicos", "Tabela de valores", caminho),
+            _link_nav("/servicos", "Serviços", caminho),
             _link_nav("/estoque", "Estoque", caminho),
             _link_nav("/despesas", "Despesas", caminho),
             '<span class="nav-grupo">Conexões</span>',
@@ -2591,7 +2591,9 @@ def _bloco_teste_tom(
       <h2>Testar tom <span class=tag>preview</span></h2>
       <p class=vazio>Ajuste personalidade/tom acima, <b>salve</b>, e converse aqui como
       se fosse o cliente — dá para mandar várias mensagens seguidas e ver o tom
-      mudando ao longo da conversa (e se a IA só fala de barbearia).</p>
+      mudando ao longo da conversa (e se a IA só fala de barbearia).
+      Horários usam o <b>tempo de cada serviço</b> em
+      <a class=text-link href="/servicos">Serviços</a>.</p>
       <form method=post action=/configuracoes/teste-tom class=stack-form>
         <div class="tom-sugestoes" aria-label="Sugestões">{chips}</div>
         <label>Mensagem do cliente (teste)</label>
@@ -2685,7 +2687,8 @@ def ver_configuracoes(
       <span class="eyebrow">DIFERENCIAL</span>
       <h1>Automações</h1>
       <p>Escolha a personalidade em um toque, ligue o que roda sozinho e ajuste o resto só se quiser.
-      O manual continua na Agenda.</p>
+      O manual continua na Agenda. Tempo de corte/barba fica em
+      <a class=text-link href="/servicos">Serviços</a> — a agenda usa esses minutos.</p>
     </section>
     {msg}
     <div class="status-strip" aria-label="Resumo do que está ligado">{status}</div>
@@ -3536,13 +3539,16 @@ def senha_acesso_barbeiro(
 
 @app.get("/servicos", dependencies=[Depends(autenticar_dono)])
 def ver_servicos(ok: str | None = None, erro: str | None = None):
-    """Tabela de valores (serviços/preços) com adicionar e remover."""
+    """Serviços: preço + tempo (min) — a agenda usa essa duração."""
     tabela = list(db.listar_servicos().items())
     msg = ""
     if ok == "1":
-        msg = '<p class="ok">Tabela salva. O WhatsApp já usa esses valores.</p>'
+        msg = (
+            '<p class="ok">Salvo. WhatsApp e agenda já usam esses preços e '
+            'tempos de serviço.</p>'
+        )
     elif ok == "add":
-        msg = '<p class="ok">Serviço adicionado à tabela.</p>'
+        msg = '<p class="ok">Serviço adicionado — duração já vale na agenda.</p>'
     elif ok == "rm":
         msg = '<p class="ok">Serviço removido da tabela.</p>'
     if erro:
@@ -3560,8 +3566,10 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
             f'<tr><td><input name="nome" form="valores" value="{e(n)}" required maxlength=80></td>'
             f'<td><input name="preco" form="valores" type="number" step="0.01" min="0" '
             f'value="{p:.2f}" required></td>'
-            f'<td><input name="minutos" form="valores" type="number" step="5" min="5" '
-            f'value="{m}" required></td>'
+            f'<td><input name="minutos" form="valores" type="number" step="5" min="5" max="480" '
+            f'value="{m}" required aria-label="Tempo em minutos de {e(n)}">'
+            f'<span class="vazio" style="display:block;margin-top:4px;font-size:12px">'
+            f'{int(m)} min</span></td>'
             f'<td><button class=perigo type=submit form="{fid}" '
             f"onclick=\"return confirm('Remover {e(n)}?')\">Remover</button></td></tr>"
         )
@@ -3570,22 +3578,29 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
         lista = (
             f'{forms_rm}<form id="valores" method=post action=/servicos></form>'
             f'<div class="table-wrap"><table>'
-            f'<tr><th>Serviço</th><th>Preço (R$)</th><th>Duração (min)</th><th></th></tr>'
+            f'<tr><th>Serviço</th><th>Preço (R$)</th>'
+            f'<th>Tempo (min)</th><th></th></tr>'
             f'{linhas}</table></div>'
-            f'<p style="margin-top:14px"><button type=submit form="valores">Salvar alterações</button></p>'
+            f'<p class=vazio style="margin-top:10px">O <b>tempo</b> é a base da agenda: '
+            f'Corte 30&nbsp;min e Corte+Barba 50&nbsp;min liberam horários diferentes. '
+            f'O WhatsApp e o teste de tom usam o que você salvar aqui.</p>'
+            f'<p style="margin-top:14px"><button type=submit form="valores">'
+            f'Salvar preços e tempos</button></p>'
         )
     else:
         lista = '<p class=aviso>Nenhum serviço na tabela. Adicione o primeiro abaixo.</p>'
 
     corpo = f"""
     <section class="page-head">
-      <span class="eyebrow">PREÇOS</span>
-      <h1>Tabela de valores</h1>
-      <p>Serviços e preços que o Léo usa no WhatsApp. Estoque de produtos fica em outra tela.</p>
+      <span class="eyebrow">CASA</span>
+      <h1>Serviços</h1>
+      <p>Preço e <b>tempo de cada serviço</b> — a agenda só oferece horário em que
+      essa duração cabe. Estoque de produtos fica em outra tela.</p>
     </section>
     <div class=card>
-    <h2>Serviços</h2>
-    <p class=vazio>Use <b>Adicionar</b> ou <b>Remover</b> — não precisa apagar o nome à mão.</p>
+    <h2>Lista do salão</h2>
+    <p class=vazio>Ajuste o tempo (ex.: 30, 40, 60 min), salve, e a IA passa a marcar
+    com base nisso. Use <b>Adicionar</b> ou <b>Remover</b> quando precisar.</p>
     {msg}
     {lista}
     </div>
@@ -3594,11 +3609,13 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
     <form method=post action=/servicos/adicionar class=form-row>
       <div><label>Nome</label><input name=nome maxlength=80 required placeholder="Ex.: Corte kids"></div>
       <div><label>Preço (R$)</label><input name=preco type=number step=0.01 min=0 required placeholder="35,00"></div>
-      <div><label>Duração (min)</label><input name=minutos type=number step=5 min=5 required value=30></div>
+      <div><label>Tempo (min)</label><input name=minutos type=number step=5 min=5 max=480 required value=30
+        placeholder="30"></div>
       <button type=submit>Adicionar</button>
     </form>
+    <p class=vazio style="margin-top:8px">Dica: serviço mais longo = menos encaixes no dia.</p>
     </div>"""
-    return pagina("Tabela de valores", corpo)
+    return pagina("Serviços", corpo)
 
 
 @app.post("/servicos", dependencies=[Depends(autenticar_dono)])

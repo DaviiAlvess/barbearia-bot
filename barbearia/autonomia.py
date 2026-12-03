@@ -831,7 +831,16 @@ def _fatos_preview_salao() -> str:
                 for nome, (preco, _min) in servs.items()
             )
         if tabela:
-            blocos.append("Preços/serviços reais:\n" + tabela.strip())
+            blocos.append("Preços e tempos cadastrados pelo salão:\n" + tabela.strip())
+        # Reforço explícito da duração (base da agenda).
+        durs = []
+        for nome, (_preco, mins) in (db.listar_servicos() or {}).items():
+            durs.append(f"{nome} = {int(mins)} min")
+        if durs:
+            blocos.append(
+                "Duração de cada serviço (cadastrada no painel — base dos horários livres): "
+                + "; ".join(durs)
+            )
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -842,15 +851,18 @@ def _fatos_preview_salao() -> str:
         pass
     try:
         servico = _servico_padrao_preview()
+        _, mins_base = (db.listar_servicos() or {}).get(servico, (0, 30))
         hoje = agenda.agora().date()
         linhas = [
-            f"Agenda REAL (serviço base: {servico}) — use SÓ estes horários; não invente.",
+            f"Agenda REAL (serviço base: {servico}, {int(mins_base)} min cadastrados) — "
+            "slots já calculados com ESSA duração; não invente horário.",
             "Se pedir horários / quais / o que tem / disponíveis:",
             "- liste TODOS os vagos que estão na lista do dia perguntado;",
             "- agrupe só nos períodos que tiverem horário (manhã/tarde/noite);",
             "- HOJE de tarde/noite: NÃO cite manhã (já passou / não está na lista);",
             "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
-            "- não resuma em 2–3 se o cliente pediu a lista.",
+            "- não resuma em 2–3 se o cliente pediu a lista;",
+            "- se o cliente mudar o serviço, os vagos mudam (duração diferente).",
             _linha_livres_dia(hoje, servico),
             _linha_livres_dia(hoje + timedelta(days=1), servico),
         ]
