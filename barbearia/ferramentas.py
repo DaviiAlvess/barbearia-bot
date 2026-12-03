@@ -25,6 +25,23 @@ DECLARACOES = [
         },
     },
     {
+        "name": "resolver_hora",
+        "description": "Converte o que o cliente disse sobre hora ('1h', '1 da tarde', 'às 2', "
+                       "'15h', '3:30') no padrão 24h HH:MM (13:00, 14:00, 15:30). "
+                       "Use quando a hora vier solta/ambígua. Ao falar com o cliente, "
+                       "use SEMPRE o campo hora em 24h — nunca '1h' nem 'das 1 às 2'.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "quando": {
+                    "type": "string",
+                    "description": "Texto do cliente: '1h', '14:00', '2 da tarde', '15h'…",
+                },
+            },
+            "required": ["quando"],
+        },
+    },
+    {
         "name": "ver_horarios_livres",
         "description": "Consulta a agenda REAL de um dia para um serviço: desconta o que já "
                        "está marcado, almoço e ausências bloqueadas; só devolve horários em "
@@ -292,6 +309,8 @@ def executar(nome, args, telefone, enviar=None):
     try:
         if nome == "resolver_data":
             return agenda.interpretar_data(args.get("quando") or args.get("data") or "")
+        if nome == "resolver_hora":
+            return agenda.interpretar_hora(args.get("quando") or args.get("hora") or "")
         if nome == "ver_horarios_livres":
             return agenda.horarios_livres(args.get("data"), args.get("servico", ""), args.get("barbeiro"))
         if nome == "agendar":

@@ -690,7 +690,7 @@ _PREVIEW_MAX_TURNOS = 16
 # Sem ferramentas no preview a IA às vezes escreve a chamada como texto.
 _RE_TAG_FERRAMENTA = re.compile(
     r"\[\s*(?:"
-    r"lembrar_cliente|resolver_data|ver_horarios_livres|agendar|checar_horario|"
+    r"lembrar_cliente|resolver_data|resolver_hora|ver_horarios_livres|agendar|checar_horario|"
     r"quem_no_horario|agendar_para_cliente|meus_agendamentos|cancelar_agendamento|"
     r"remarcar_agendamento|entrar_lista_espera|ver_tabela_servicos|ver_fidelidade|"
     r"registrar_avaliacao|preferencia_mensagens|apagar_meus_dados|"
@@ -976,7 +976,9 @@ def preview_resposta_cliente(
         "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
         "confirmar na agenda — não invente. "
         "Se perguntar horários / quais / o que tem / disponíveis / de manhã: "
-        "copie só HH:MM que estão na lista do dia (já filtrada pelo relógio). "
+        "copie só HH:MM 24h que estão na lista do dia (já filtrada pelo relógio). "
+        "Padrão ao falar: 13:00, 14:00 — nunca '1h', 'das 1 às 2' nem faixa "
+        "'das 12:00 às 17:30'. Cliente pode dizer 1h/2h; você responde 13:00/14:00. "
         "Hoje: proibido citar horário passado ou fora da lista "
         "(se a manhã só tiver um HH:MM na lista, cite só esse). "
         "Ignore horários que você citou antes na conversa se não estiverem "

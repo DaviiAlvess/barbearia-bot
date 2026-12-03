@@ -123,6 +123,27 @@ def test_hoje_11h05_nao_oferece_11h00(monkeypatch):
     assert "livres_por_barbeiro" in (r.get("mensagem") or "")
 
 
+def test_interpretar_hora_padrao_24h():
+    assert agenda.interpretar_hora("1h")["hora"] == "13:00"
+    assert agenda.interpretar_hora("às 2")["hora"] == "14:00"
+    assert agenda.interpretar_hora("1 da tarde")["hora"] == "13:00"
+    assert agenda.interpretar_hora("2 da tarde")["hora"] == "14:00"
+    assert agenda.interpretar_hora("15h")["hora"] == "15:00"
+    assert agenda.interpretar_hora("10h")["hora"] == "10:00"
+    assert agenda.interpretar_hora("9 da noite")["hora"] == "21:00"
+    assert agenda.interpretar_hora("meio-dia")["hora"] == "12:00"
+    # Fala solta na marcação → grava/responde 13:00
+    ag = agenda.agendar(TEL, "João", SABADO, "1h", "Corte", "Rafael")
+    assert ag["hora"] == "13:00"
+
+
+def test_resolver_hora_ferramenta():
+    from barbearia import ferramentas
+    r = ferramentas.executar("resolver_hora", {"quando": "1 da tarde"}, TEL)
+    assert r["hora"] == "13:00"
+    assert "13:00" in r["como_falar"]
+
+
 def test_servico_longo_respeita_almoco_e_conflito():
     agenda.agendar(TEL, "Ana", SABADO, "09:00", "Corte", "Rafael")
     r = agenda.horarios_livres(SABADO, "Corte + Barba", "Rafael")["livres_por_barbeiro"]["Rafael"]
@@ -606,6 +627,12 @@ def test_dica_sim_nao_curto():
 
 def test_contexto_conversa_extrai_slots_e_intencao():
     from barbearia import contexto_conversa, guardrails
+    dica_1h = contexto_conversa.dica_turno(
+        "quero as 2 com o Rafael",
+        [],
+    )
+    assert dica_1h and "hora=14:00" in dica_1h
+
     dica = contexto_conversa.dica_turno(
         "kero corte sabado 15h com o Rafael, sou o João",
         hist=[],
