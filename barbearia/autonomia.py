@@ -213,7 +213,8 @@ def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
             pers = "custom"
             atual["personalidade"] = "custom"
         else:
-            # Preset manda no tom; chips do form ainda permitem afinar formalidade/emoji/tamanho.
+            # Preset manda no tom. Chips (formalidade/emoji/tamanho) vêm do form
+            # (a UI sincroniza ao clicar no preset) ou do próprio preset se omitidos.
             atual["tom"] = preset["tom"]
             if "formalidade" not in dados:
                 atual["formalidade"] = preset.get("formalidade") or "leve"
@@ -945,8 +946,15 @@ def preview_resposta_cliente(
         )
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "erro": f"Não montei as instruções: {exc}"}
+    cfg_prev = ia()
+    pers_prev = str(cfg_prev.get("personalidade") or "parceiro")
+    meta_prev = PERSONALIDADES.get(pers_prev) or {}
+    rotulo_prev = str(meta_prev.get("rotulo") or pers_prev)
     instrucoes += (
         "\n\n[PAINEL DO DONO — TESTE DE TOM]\n"
+        f"Personalidade ATIVA: {rotulo_prev}. "
+        "A resposta DEVE mudar de jeito conforme essa personalidade "
+        "(Parceiro ≠ Descontraído ≠ Profissional ≠ VIP). "
         "Responda exatamente como no WhatsApp a um cliente real. "
         "Não diga que é teste, demonstração ou simulação. "
         "Neste preview NÃO há ferramentas: NUNCA escreva nomes como "

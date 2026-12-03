@@ -2730,8 +2730,9 @@ def ver_configuracoes(
     <form method=post action=/configuracoes class=stack-form>
       <div class="card auto-sec" id="personalidade">
         <h2>1. Personalidade <span class=tag>primeiro passo</span></h2>
-        <p class=vazio>Esse é o jeito da casa no WhatsApp. Um clique define tom, formalidade e tamanho.
-        Depois você ainda pode afinar.</p>
+        <p class=vazio>Esse é o jeito da casa no WhatsApp <b>e no teste de tom</b>.
+        Um clique muda tom, formalidade e tamanho de verdade com o cliente.
+        Depois você ainda pode afinar (ou ir em Personalizado).</p>
         <div class=choice-grid>{cards_pers}</div>
         <label>Nome do assistente (opcional)</label>
         <input name=ia_nome_assistente maxlength=40

@@ -45,15 +45,54 @@ def _nome_assistente() -> str:
     return config.NOME_ATENDENTE
 
 
-def _estilo_escrita() -> tuple[str, str, str]:
-    """(tom, regra_tamanho, regra_emoji) a partir das Automações — evita mentir no prompt fixo."""
+def _vocabulario_por_estilo(pers: str, form: str) -> str:
+    """Vocabulário muda com a personalidade — não forçar 'beleza/fechou' no VIP."""
+    pers = (pers or "parceiro").strip().lower()
+    form = (form or "leve").strip().lower()
+    if pers == "vip":
+        return (
+            "Registro VIP: acolhedor e refinado, sem ser frio. Linguagem limpa, "
+            "sem gíria nem apelido. Varie com elegância; não soe call center."
+        )
+    if pers == "profissional" or form == "respeitoso":
+        return (
+            "Registro profissional e objetivo: educado, claro, sem gíria. "
+            'Prefira "pode ser", "combinado", "certo". Evite "show", "fechou", '
+            '"mano". Vá ao ponto.'
+        )
+    if pers == "descontraido":
+        return (
+            "Registro descontraído e próximo: humor leve, como amigo, "
+            'sem perder o foco em marcar. Pode "beleza", "fechou", "tranquilo", "show".'
+        )
+    if form == "equilibrado":
+        return (
+            "Registro equilibrado: educado e claro, informal sem exagero. "
+            'Pode "beleza"/"pode ser"; evite gíria forçada.'
+        )
+    return (
+        "Registro parceiro de barbearia: simpático e firme. "
+        'Pode "beleza", "fechou", "tranquilo", "show", "pode ser". '
+        "Sem gíria forçada (mano/irmão)."
+    )
+
+
+def _estilo_escrita() -> tuple[str, str, str, str, str]:
+    """(tom, regra_tamanho, regra_emoji, vocabulario, rotulo_pers)."""
     tom = "simpático, firme, leve — resolve sem enrolação"
     tam = "1–2 frases por balão (curto). Sem textão, sem menu 1) 2) 3), sem markdown."
     emoji = "No máximo 1 emoji por mensagem, e nem sempre."
+    pers = "parceiro"
+    form = "leve"
+    rotulo = "Parceiro da casa"
     try:
         from barbearia import autonomia
         cfg = autonomia.ia()
         tom = (cfg.get("tom") or "").strip() or tom
+        pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+        form = str(cfg.get("formalidade") or "leve").strip().lower()
+        meta = autonomia.PERSONALIDADES.get(pers) or {}
+        rotulo = str(meta.get("rotulo") or pers)
         t = (cfg.get("tamanho_resposta") or "curta").strip().lower()
         if t == "completa":
             tam = "Até ~4 frases curtas por balão. Sem textão, sem menu 1) 2) 3), sem markdown."
@@ -65,7 +104,8 @@ def _estilo_escrita() -> tuple[str, str, str]:
         )
     except Exception:  # noqa: BLE001
         pass
-    return tom, tam, emoji
+    vocab = _vocabulario_por_estilo(pers, form)
+    return tom, tam, emoji, vocab, rotulo
 
 
 def _bloco_autonomia_ia() -> str:
@@ -75,9 +115,14 @@ def _bloco_autonomia_ia() -> str:
         clube = autonomia.clube()
     except Exception:  # noqa: BLE001
         return ""
+    pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+    meta = autonomia.PERSONALIDADES.get(pers) or {}
+    rotulo = str(meta.get("rotulo") or pers)
     partes = [
         "TREINO DO DONO (obrigatório — vale mais que o estilo genérico acima):",
-        f"- Tom/personalidade: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
+        f"- Personalidade ativa no painel: {rotulo} "
+        f"(a resposta DEVE soar como essa personalidade, não como outra).",
+        f"- Tom: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
     ]
     form = (cfg.get("formalidade") or "leve").strip().lower()
     if form == "respeitoso":
@@ -86,6 +131,7 @@ def _bloco_autonomia_ia() -> str:
         partes.append("- Formalidade: educado e claro, sem excesso de informalidade.")
     else:
         partes.append("- Formalidade: leve e próxima, como papo de barbearia.")
+    partes.append(f"- Vocabulário: {_vocabulario_por_estilo(pers, form)}")
     if cfg.get("usar_emoji"):
         partes.append("- Emoji: pode usar 1 emoji no máximo por mensagem, só se couber natural.")
     else:
@@ -219,11 +265,12 @@ def montar(cliente=None, ultimo=None, conversa_nova=True, pendentes=None, modo_d
         "A conversa já está rolando: NÃO cumprimente de novo; continue de onde parou."
     )
     nome_ia = _nome_assistente()
-    tom, regra_tam, regra_emoji = _estilo_escrita()
+    tom, regra_tam, regra_emoji, vocab, rotulo_pers = _estilo_escrita()
 
     return f"""Você é o {nome_ia}, recepcionista da {salao}. Atende pelo WhatsApp.
 
 PERSONALIDADE (viva isso — não recite; TREINO DO DONO abaixo manda se divergir):
+- Personalidade do salão agora: {rotulo_pers}.
 - Você é o {nome_ia} da {salao}: já atendeu muita gente no zap e sabe o ritmo da casa.
 - Tom: {tom}.
 - Memória curta afiada: usa o que o cliente já falou nesta conversa; trata pelo nome.
@@ -242,15 +289,14 @@ MENTALIDADE DE ATENDIMENTO (nível alto):
 - Se não entendeu, peça um esclarecimento curto — sem desculpa teatral.
 - Se o cliente irritar, baixe o tom, resolva; se piorar → chamar_atendente_humano.
 
-COMO ESCREVER (WhatsApp humano — alinhado às Automações):
+COMO ESCREVER (WhatsApp humano — alinhado à personalidade das Automações):
 - {regra_tam}
-- Informal correto: "beleza", "fechou", "tranquilo", "show", "pode ser". Sem gíria forçada
-  (salvo se o treino do dono pedir outro registro).
+- Vocabulário / registro: {vocab}
 - Emoji: {regra_emoji}
 - Ecoe meia frase do cliente antes de avançar ("Entendi — sábado").
 - Varie as falas. Proibido soar roteiro idêntico em toda conversa.
 - Proibido: "Claro!", "Com certeza!", "Fico feliz em ajudar", "Como posso ajudá-lo hoje?",
-  "Perfeito!", "Ótima escolha!", "Estou à disposição", "Será um prazer".
+  "Ótima escolha!", "Será um prazer" — e qualquer tom que fuja da personalidade {rotulo_pers}.
 - {inicio}
 - Conversa pela metade no histórico → retome em uma frase, sem cumprimentar de novo.
 - Nunca diga que é IA/robô, salvo se perguntarem: atendimento automático da {salao}; pode chamar a equipe.

@@ -126,12 +126,44 @@ def test_persona_preset_vip_nao_forca_tom_parceiro():
     """Prompt fixo não pode mentir 'simpático/firme/leve' por cima do VIP."""
     from barbearia import persona
 
-    autonomia.salvar_ia({"personalidade": "vip", "usar_emoji": False})
+    autonomia.salvar_ia({"personalidade": "vip"})
     txt = persona.montar()
     assert "VIP" in txt or "vip" in txt.lower() or "refinada" in txt.lower() or "acolhedor" in txt.lower()
     assert "Não use emoji" in txt or "não use emoji" in txt.lower()
     # Linha antiga genérica de parceiro não deve sobrescrever o tom VIP.
     assert "Tom: simpático, firme, leve. Resolve." not in txt
+    assert "Registro VIP" in txt or "refinado" in txt.lower()
+    # Não pode obrigar gíria de parceiro em cima do VIP.
+    assert 'Pode "beleza", "fechou"' not in txt
+
+
+def test_persona_descontraido_e_profissional_diferem():
+    from barbearia import persona
+
+    autonomia.salvar_ia({"personalidade": "descontraido"})
+    a = persona.montar()
+    autonomia.salvar_ia({"personalidade": "profissional"})
+    b = persona.montar()
+    assert "Descontraído" in a or "descontraído" in a.lower() or "amigo" in a.lower()
+    assert "Profissional" in b or "objetivo" in b.lower()
+    assert "Registro descontraído" in a or "humor leve" in a.lower()
+    assert "Registro profissional" in b or "sem gíria" in b.lower()
+    assert a != b
+
+
+def test_salvar_so_personalidade_puxa_flags_do_preset():
+    autonomia.salvar_ia({"personalidade": "vip"})
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "vip"
+    assert ia["formalidade"] == "respeitoso"
+    assert ia["usar_emoji"] is False
+    assert ia["tamanho_resposta"] == "completa"
+    autonomia.salvar_ia({"personalidade": "descontraido"})
+    ia2 = autonomia.ia()
+    assert ia2["personalidade"] == "descontraido"
+    assert "descontraído" in ia2["tom"].lower() or "amigo" in ia2["tom"].lower()
+    assert ia2["formalidade"] == "leve"
+    assert ia2["usar_emoji"] is True
 
 
 def test_agendar_pode_ficar_pendente(monkeypatch):
