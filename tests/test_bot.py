@@ -203,7 +203,10 @@ def test_interpretar_data_nao_alucina_dia_semana():
 
 
 def test_remarcar_e_lista_de_espera():
+    from barbearia import autonomia
+
     # sábado do Diego lotado por um cliente; outro entra na espera
+    autonomia.salvar_fila({"avisar_espera": True})
     ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
     ferramentas.executar("entrar_lista_espera", {"data": SABADO, "servico": "Corte", "barbeiro": "Diego"}, "espera")
     enviados = []
