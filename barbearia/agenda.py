@@ -419,8 +419,20 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         if ultimo is None or livres[-1] > ultimo:
             ultimo = livres[-1]
     dia_todo_vago = total_livres > 0 and faixas_ocupadas == 0
+    eh_hoje = d == hoje
+    agora_hhmm = agora().strftime("%H:%M")
+    # Antecedência mínima já aplicada em _cabe (agora + 15 min).
+    minimo_hhmm = (agora() + timedelta(minutes=15)).strftime("%H:%M") if eh_hoje else None
+    relogio = (
+        f"AGORA são {agora_hhmm}. Para HOJE só valem horários em livres_por_barbeiro "
+        f"(já sem passado; nada antes de ~{minimo_hhmm}). "
+        "NUNCA cite HH:MM que não esteja nessa lista — nem se você citou antes na conversa."
+        if eh_hoje
+        else f"Dia futuro ({d.strftime('%d/%m')}). Cite só livres_por_barbeiro."
+    )
     if total_livres == 0:
         mensagem = (
+            f"{relogio} "
             f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
             f"para {servico}. Diga isso ao cliente — não invente horário. "
             "Ofereça outro dia ou entrar_lista_espera."
@@ -432,19 +444,25 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     elif dia_todo_vago:
         faixa = f" de {primeiro} às {ultimo}" if primeiro and ultimo else ""
         mensagem = (
+            f"{relogio} "
             f"Dia todo livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
             f"para {servico}{faixa} ({total_livres} slots). "
             "NÃO despeje a lista inteira. Informe que o dia está livre "
             "(pode citar a faixa) e PERGUNTE qual horário o cliente quer. "
+            "Se pedir manhã/tarde/noite: cite 2–3 horários DESSE período que "
+            "estejam em livres_por_barbeiro (hoje já sem passado). "
             "Só fale horários que estejam em livres_por_barbeiro."
         )
         como_falar = (
             "Dia todo vago: diga que tem horário o dia todo (faixa) e pergunte "
-            "qual horário ele prefere — uma pergunta, sem listar tudo."
+            "qual horário ele prefere — uma pergunta, sem listar tudo. "
+            "Se pedir um período, só horários desse período na lista "
+            "(hoje: nada que já passou)."
         )
     elif total_livres == 1:
         unico = next((h for livres in livres_por.values() for h in livres), None)
         mensagem = (
+            f"{relogio} "
             f"Só 1 horário livre: {unico}. Informe esse horário e pergunte se serve "
             "(ou se prefere outro dia). Nunca invente outra vaga."
         )
@@ -453,6 +471,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         )
     else:
         mensagem = (
+            f"{relogio} "
             f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
             "Se o cliente só estiver marcando sem pedir a lista, ofereça 2 ou 3 opções "
             "de livres_por_barbeiro e PERGUNTE qual prefere. "
@@ -474,6 +493,8 @@ def horarios_livres(data_txt, servico, barbeiro=None):
         "preco": preco,
         "duracao_min": mins,
         "intervalo_min": config.INTERVALO_AGENDA,
+        "agora": agora_hhmm if eh_hoje else None,
+        "nao_oferecer_antes": minimo_hhmm,
         "livres_por_barbeiro": livres_por,
         "ocupados_por_barbeiro": ocupados_por,
         "bloqueios_por_barbeiro": bloqueios_por,

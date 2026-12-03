@@ -808,9 +808,17 @@ def _linha_livres_dia(data, servico: str) -> str:
         return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre para {servico}"
     nota = ""
     if data == hoje:
+        agora_hhmm = agenda.agora().strftime("%H:%M")
+        faixa = r.get("faixa_livre") or {}
+        primeiro = faixa.get("inicio") or next(
+            (h for hs in livres.values() for h in hs),
+            r.get("nao_oferecer_antes") or agora_hhmm,
+        )
         nota = (
-            f" [hoje — só o que ainda dá pra marcar a partir de "
-            f"{agenda.agora().strftime('%H:%M')}; manhã passada não entra]"
+            f" [HOJE — relógio {agora_hhmm}; copie SÓ os HH:MM abaixo; "
+            f"proibido citar qualquer horário antes de {primeiro} "
+            f"(passado ou sem 15 min); ignore horários que você citou "
+            f"em turnos anteriores se não estiverem nesta lista]"
         )
     else:
         nota = " [dia futuro — cite manhã/tarde/noite conforme a lista]"
@@ -885,10 +893,13 @@ def _fatos_preview_salao() -> str:
             f"Agenda REAL (serviço base: {servico}, {int(mins_base)} min cadastrados) — "
             "slots já calculados com ESSA duração e com o expediente/almoço do salão; "
             "não invente horário.",
-            "Se pedir horários / quais / o que tem / disponíveis:",
-            "- liste TODOS os vagos que estão na lista do dia perguntado;",
+            "Se pedir horários / quais / o que tem / disponíveis / de manhã:",
+            "- copie HH:MM SÓ da lista do dia abaixo (fonte única);",
             "- agrupe só nos períodos que tiverem horário (manhã/tarde/noite);",
-            "- HOJE de tarde/noite: NÃO cite manhã (já passou / não está na lista);",
+            "- HOJE: NÃO cite horário que já passou ou que não está na lista "
+            f"(relógio agora {agenda.agora().strftime('%H:%M')});",
+            "- se a manhã de hoje só tiver um horário na lista, cite só esse — nunca invente outro;",
+            "- ignore HH:MM que você citou em turnos anteriores se sumiram da lista;",
             "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
             "- sem almoço cadastrado: cite do início ao fim do expediente;",
             "- não resuma em 2–3 se o cliente pediu a lista;",
@@ -964,9 +975,12 @@ def preview_resposta_cliente(
         "Horário e preço: use APENAS os dados reais injetados na mensagem "
         "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
         "confirmar na agenda — não invente. "
-        "Se perguntar horários / quais / o que tem / disponíveis: "
-        "liste TODOS os livres do dia perguntado que estiverem nos dados, "
-        "só nos períodos que existirem (manhã/tarde/noite). "
+        "Se perguntar horários / quais / o que tem / disponíveis / de manhã: "
+        "copie só HH:MM que estão na lista do dia (já filtrada pelo relógio). "
+        "Hoje: proibido citar horário passado ou fora da lista "
+        "(se a manhã só tiver um HH:MM na lista, cite só esse). "
+        "Ignore horários que você citou antes na conversa se não estiverem "
+        "na lista atual. "
         "Hoje às 14h → tarde e noite (sem manhã). "
         "Amanhã → manhã, tarde e noite conforme a lista. "
         "Não invente período vazio; não resuma em 2–3 se pediu a lista. "

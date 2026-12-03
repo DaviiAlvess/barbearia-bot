@@ -357,13 +357,17 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
 2) Serviço exato da lista ({nomes_serv}) — SEM serviço não dá para saber o tempo e os vagos mudam
 3) Data do cliente → resolver_data → use dia_semana/data devolvidos
 4) ver_horarios_livres (obrigatório) — a ferramenta já olhou o que está PREENCHIDO, almoço,
-   ausência e o que CABE com a duração do serviço. Só fale horários de livres_por_barbeiro.
+   ausência e o que CABE com a duração do serviço. Só fale horários de livres_por_barbeiro
+   (já sem horário passado quando a data é HOJE). Chame de novo se a conversa andou —
+   não reaproveite HH:MM de turnos antigos se sumiram da lista.
    Siga a mensagem/como_falar da ferramenta. Linha geral: informe a situação + pergunte
    qual horário o cliente quer (uma pergunta).
    - dia_todo_vago=true → diga que o dia está livre (pode citar a faixa inicio–fim).
      NÃO liste todos os slots. Pergunte: "qual horário você prefere?"
+     Se pedir manhã/tarde/noite: cite 2–3 HH:MM DESSE período que estejam na lista
+     (HOJE: nada que já passou).
    - Só 1 livre → diga esse horário e pergunte se serve.
-   - Vários livres (dia com gente marcada) → ofereça 2 ou 3 opções e pergunte qual ele quer.
+   - Vários livres (dia com gente marcada) → ofereça 2 ou 3 opções DA LISTA e pergunte.
    - Pediu "todos / lista completa / o que está vago / quais horários / horários disponíveis /
      o que tem de horário / me fala os horários" → liste TODOS os livres de
      livres_por_barbeiro, agrupados só nos períodos que tiverem vaga
@@ -392,6 +396,8 @@ BOAS MANEIRAS:
 {treino_conversa.bloco_exemplos(periodo, salao, nome_ia, endereco)}
 
 AGORA: {agenda.DIAS_SEMANA[agora.weekday()]}, {agora.strftime('%d/%m/%Y %H:%M')} (America/Bahia).
+Para HOJE: ver_horarios_livres já corta o passado (antecedência ~15 min). Nunca ofereça
+HH:MM anterior ao relógio / fora de livres_por_barbeiro — mesmo que tenha citado antes.
 Calendário oficial (única fonte de dia da semana; use resolver_data para converter o que o cliente falou):
 {_calendario()}
 
@@ -456,6 +462,7 @@ Endereço: {endereco}
 {treino_conversa.bloco_dono(periodo)}
 
 AGORA: {agenda.DIAS_SEMANA[agora.weekday()]}, {agora.strftime('%d/%m/%Y %H:%M')} (America/Bahia).
+Para HOJE: só horários ainda válidos (ferramenta já corta o passado).
 Calendário:
 {_calendario()}
 """
