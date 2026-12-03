@@ -47,6 +47,7 @@ from barbearia import (  # noqa: E402
     db,
     tenancy,
 )
+from barbearia import cep as cep_mod  # noqa: E402
 from barbearia import evolution as evo  # noqa: E402
 from barbearia import google_calendar as gcal  # noqa: E402
 
@@ -717,6 +718,15 @@ async def autenticar_admin(request: Request) -> dict[str, Any]:
         raise HTTPException(403, "Só o admin pode acessar esta área.")
     tenancy.definir_salao(None)
     return user
+
+
+async def autenticar_dono_ou_admin(request: Request) -> dict[str, Any]:
+    """Rotas úteis nos dois painéis (ex.: consulta de CEP)."""
+    user = _sessao(request)
+    if user["papel"] == "admin":
+        tenancy.definir_salao(None)
+        return user
+    return await autenticar_dono(request)
 
 
 def _csrf_isento(path: str) -> bool:
@@ -2361,11 +2371,158 @@ def tirar_almoco_barbeiro_dia(
     return RedirectResponse("/bloqueios?ok=" + quote("Personalização do dia tirada."), status_code=303)
 
 
+def _html_endereco_com_cep(
+    *,
+    partes: dict[str, str] | None = None,
+    endereco_atual: str = "",
+    required: bool = True,
+    prefixo_id: str = "",
+) -> str:
+    """Bloco de endereço: CEP preenche rua/bairro/cidade/UF (API de CEP)."""
+    p = partes or {}
+    pid = prefixo_id
+    req = " required" if required else ""
+    return f"""
+      <h3 style="margin:14px 0 8px">Endereço</h3>
+      <p class=vazio>Digite o <b>CEP</b> — a API preenche rua, bairro, cidade e UF.
+      Depois é só o número.</p>
+      <label for={pid}cep>CEP</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id={pid}cep name=cep maxlength=9 inputmode=numeric
+         value="{e(p.get('cep') or '')}" placeholder="00000-000"
+         style="flex:1;min-width:140px" autocomplete=postal-code>
+        <button type=button id={pid}cep_buscar
+         style="white-space:nowrap;padding:10px 14px;border-radius:10px;
+         border:1px solid var(--line);background:var(--panel,#fff);cursor:pointer;
+         font-weight:600">Buscar CEP</button>
+      </div>
+      <p class=vazio id={pid}cep_status style="margin-top:6px">Aguardando CEP…</p>
+      <div class=form-row>
+        <div>
+          <label for={pid}logradouro>Rua / logradouro</label>
+          <input id={pid}logradouro name=logradouro maxlength=120
+           value="{e(p.get('logradouro') or '')}" placeholder="Preenchido pelo CEP">
+        </div>
+        <div>
+          <label for={pid}numero>Número</label>
+          <input id={pid}numero name=numero maxlength=20
+           value="{e(p.get('numero') or '')}" placeholder="123">
+        </div>
+      </div>
+      <div class=form-row>
+        <div>
+          <label for={pid}complemento>Complemento</label>
+          <input id={pid}complemento name=complemento maxlength=60
+           value="{e(p.get('complemento') or '')}" placeholder="Sala, loja…">
+        </div>
+        <div>
+          <label for={pid}bairro>Bairro</label>
+          <input id={pid}bairro name=bairro maxlength=80
+           value="{e(p.get('bairro') or '')}" placeholder="Preenchido pelo CEP">
+        </div>
+      </div>
+      <div class=form-row>
+        <div>
+          <label for={pid}cidade>Cidade</label>
+          <input id={pid}cidade name=cidade maxlength=80
+           value="{e(p.get('cidade') or '')}" placeholder="Preenchido pelo CEP">
+        </div>
+        <div>
+          <label for={pid}uf>UF</label>
+          <input id={pid}uf name=uf maxlength=2
+           value="{e(p.get('uf') or '')}" placeholder="BA" style="text-transform:uppercase">
+        </div>
+      </div>
+      <label for={pid}endereco>Endereço completo
+        <span class=vazio>(montado automático — pode ajustar)</span></label>
+      <input id={pid}endereco name=endereco maxlength=200{req}
+       value="{e(endereco_atual)}"
+       placeholder="Rua Exemplo, 123 - Centro - Feira de Santana/BA">
+      <script>
+      (function () {{
+        var p = {json.dumps(pid)};
+        function el(n) {{ return document.getElementById(p + n); }}
+        function soDigitos(v) {{ return String(v || "").replace(/\\D/g, "").slice(0, 8); }}
+        function mascaraCep(v) {{
+          var d = soDigitos(v);
+          return d.length > 5 ? d.slice(0, 5) + "-" + d.slice(5) : d;
+        }}
+        function montar() {{
+          var rua = (el("logradouro").value || "").trim();
+          var num = (el("numero").value || "").trim();
+          var comp = (el("complemento").value || "").trim();
+          var bai = (el("bairro").value || "").trim();
+          var cid = (el("cidade").value || "").trim();
+          var uf = (el("uf").value || "").trim().toUpperCase();
+          var esq = rua;
+          if (num) esq = esq ? (esq + ", " + num) : num;
+          if (comp) esq = esq ? (esq + " (" + comp + ")") : comp;
+          var dirParts = [];
+          if (bai) dirParts.push(bai);
+          if (cid && uf) dirParts.push(cid + "/" + uf);
+          else if (cid) dirParts.push(cid);
+          else if (uf) dirParts.push(uf);
+          var dir = dirParts.join(" - ");
+          var full = esq && dir ? (esq + " - " + dir) : (esq || dir);
+          el("endereco").value = full.slice(0, 200);
+        }}
+        ["logradouro","numero","complemento","bairro","cidade","uf"].forEach(function (n) {{
+          el(n).addEventListener("input", montar);
+        }});
+        var cepInput = el("cep");
+        var status = el("cep_status");
+        cepInput.addEventListener("input", function () {{
+          cepInput.value = mascaraCep(cepInput.value);
+          if (soDigitos(cepInput.value).length === 8) buscar();
+        }});
+        function buscar() {{
+          var d = soDigitos(cepInput.value);
+          if (d.length !== 8) {{
+            status.textContent = "CEP precisa ter 8 dígitos.";
+            return;
+          }}
+          status.textContent = "Buscando CEP…";
+          fetch("/api/cep/" + d, {{ credentials: "same-origin" }})
+            .then(function (r) {{ return r.json(); }})
+            .then(function (j) {{
+              if (!j || !j.ok) {{
+                status.textContent = (j && j.erro) || "CEP não encontrado.";
+                return;
+              }}
+              el("logradouro").value = j.logradouro || "";
+              el("bairro").value = j.bairro || "";
+              el("cidade").value = j.cidade || "";
+              el("uf").value = j.uf || "";
+              cepInput.value = j.cep || mascaraCep(d);
+              montar();
+              status.textContent = "Endereço preenchido. Confira o número.";
+              el("numero").focus();
+            }})
+            .catch(function () {{
+              status.textContent = "Falha ao consultar o CEP. Tente de novo.";
+            }});
+        }}
+        el("cep_buscar").addEventListener("click", function (ev) {{
+          ev.preventDefault();
+          buscar();
+        }});
+      }})();
+      </script>
+    """
+
+
+@app.get("/api/cep/{cep}", dependencies=[Depends(autenticar_dono_ou_admin)])
+def api_cep(cep: str):
+    """API de CEP do painel (ViaCEP / BrasilAPI / ApiCEP) — preenche o endereço."""
+    return JSONResponse(cep_mod.buscar_cep(cep))
+
+
 @app.get("/salao", dependencies=[Depends(autenticar_dono)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
     """Perfil do dono: dados do salão + chave Gemini deste perfil."""
     nome = db.nome_salao()
     end = db.endereco()
+    partes = db.endereco_partes()
     tel_dono = db.telefone_dono_cadastrado()
     sid = int(tenancy.salao_id())
     gemini = contas.gemini_api_key(sid)
@@ -2380,6 +2537,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
         e(gemini_mask) if gemini_mask
         else ("usando padrão do servidor" if sid == 1 else "não cadastrada")
     )
+    bloco_end = _html_endereco_com_cep(partes=partes, endereco_atual=end, required=True)
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">CONTA</span>
@@ -2395,9 +2553,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       <label for=nome>Nome do salão</label>
       <input id=nome name=nome maxlength=80 required value="{e(nome)}"
        placeholder="Ex.: Barbearia Navalha de Ouro">
-      <label for=endereco>Endereço</label>
-      <input id=endereco name=endereco maxlength=200 required value="{e(end)}"
-       placeholder="Ex.: Rua Exemplo, 123 - Centro">
+      {bloco_end}
       <label for=telefone_dono>WhatsApp do dono (cadastrado)</label>
       <input id=telefone_dono name=telefone_dono maxlength=20 required
        value="{e(tel_dono)}" inputmode=numeric pattern="[0-9]+"
@@ -2431,15 +2587,42 @@ def salvar_salao(
     nome: str = Form(...),
     endereco: str = Form(...),
     telefone_dono: str = Form(...),
+    cep: str = Form(""),
+    logradouro: str = Form(""),
+    numero: str = Form(""),
+    complemento: str = Form(""),
+    bairro: str = Form(""),
+    cidade: str = Form(""),
+    uf: str = Form(""),
     gemini_api_key: str = Form(""),
     manter_gemini: str = Form(""),
 ):
     nome = (nome or "").strip()[:80]
     if not nome:
         return RedirectResponse("/salao?erro=" + quote("Informe o nome do salão."), status_code=303)
+    partes = {
+        "cep": cep,
+        "logradouro": logradouro,
+        "numero": numero,
+        "complemento": complemento,
+        "bairro": bairro,
+        "cidade": cidade,
+        "uf": uf,
+    }
+    # Se o completo veio vazio mas o CEP montou partes, monta na hora.
+    end = (endereco or "").strip()
+    if not end and (logradouro or cidade):
+        end = cep_mod.montar_endereco(
+            logradouro=logradouro,
+            numero=numero,
+            complemento=complemento,
+            bairro=bairro,
+            cidade=cidade,
+            uf=uf,
+        )
     try:
         db.salvar_config("nome_salao", nome)
-        db.salvar_endereco(endereco)
+        db.salvar_endereco(end, partes=partes)
         db.salvar_telefone_dono(telefone_dono)
         # só grava Gemini se o campo veio preenchido (em branco = não altera)
         chave = (gemini_api_key or "").strip()
@@ -4803,8 +4986,8 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
          placeholder="navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize=none></div>
         <div><label>Nome</label><input name=nome required maxlength=80 placeholder="Barbearia Centro"></div>
       </div>
+      {_html_endereco_com_cep(required=False, prefixo_id="admin_")}
       <div class=form-row>
-        <div><label>Endereço</label><input name=endereco maxlength=200 placeholder="Opcional"></div>
         <div><label>WhatsApp do dono</label><input name=telefone_dono maxlength=20
          inputmode=numeric placeholder="5575999990000"></div>
       </div>
@@ -4825,11 +5008,48 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
 
 
 @app.post("/admin/saloes/criar", dependencies=[Depends(autenticar_admin)])
-def admin_criar_salao(slug: str = Form(...), nome: str = Form(...),
-                      endereco: str = Form(""), telefone_dono: str = Form(""),
-                      dono_username: str = Form(""), dono_senha: str = Form("")):
+def admin_criar_salao(
+    slug: str = Form(...),
+    nome: str = Form(...),
+    endereco: str = Form(""),
+    telefone_dono: str = Form(""),
+    cep: str = Form(""),
+    logradouro: str = Form(""),
+    numero: str = Form(""),
+    complemento: str = Form(""),
+    bairro: str = Form(""),
+    cidade: str = Form(""),
+    uf: str = Form(""),
+    dono_username: str = Form(""),
+    dono_senha: str = Form(""),
+):
+    end = (endereco or "").strip()
+    if not end and (logradouro or cidade):
+        end = cep_mod.montar_endereco(
+            logradouro=logradouro,
+            numero=numero,
+            complemento=complemento,
+            bairro=bairro,
+            cidade=cidade,
+            uf=uf,
+        )
     try:
-        sid = contas.criar_salao(slug, nome, endereco, telefone_dono)
+        sid = contas.criar_salao(slug, nome, end, telefone_dono)
+        if end:
+            # grava partes no salão novo (contexto de tenancy)
+            tenancy.definir_salao(int(sid))
+            try:
+                db.salvar_endereco(end, partes={
+                    "cep": cep,
+                    "logradouro": logradouro,
+                    "numero": numero,
+                    "complemento": complemento,
+                    "bairro": bairro,
+                    "cidade": cidade,
+                    "uf": uf,
+                })
+            finally:
+                tenancy.definir_salao(None)
         user = (dono_username or "").strip()
         senha = (dono_senha or "").strip()
         if user or senha:
