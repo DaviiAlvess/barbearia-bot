@@ -642,6 +642,7 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     assert "Aqui é só barbearia" in r.text
     assert "quem ganhou o BBB" in r.text
     assert "Continuar conversa" in r.text
+    assert "Reiniciar conversa" in r.text
     # 2ª mensagem na mesma conversa
     post2 = _post(
         c,
@@ -654,7 +655,8 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     assert "Corte 45" in r2.text
     assert "quem ganhou o BBB" in r2.text  # histórico preservado
     assert "2 mensagem" in r2.text
-    # Limpar
+    assert r2.text.count("Reiniciar conversa") >= 1
+    # Reiniciar
     limpar = _post(
         c,
         "/configuracoes/teste-tom",
@@ -665,6 +667,7 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     r3 = c.get("/configuracoes")
     assert "Aqui é só barbearia" not in r3.text
     assert "Ver como a IA responde" in r3.text
+    assert "Reiniciar conversa" not in r3.text
 
 
 def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():

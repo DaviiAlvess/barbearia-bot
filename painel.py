@@ -363,8 +363,13 @@ td small{color:var(--muted)}
 .tom-balao.bot{justify-self:end;background:var(--navy);color:#fff;border-bottom-right-radius:4px}
 .tom-meta{margin:8px 0 0;font-size:12px;color:var(--muted)}
 .tom-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-.tom-acoes button[name="acao"]{margin:0;padding:8px 12px;font-size:12px;min-height:36px;
-  background:var(--white);color:var(--ink);border:1px solid var(--line);font-weight:650}
+.tom-acoes .tom-reiniciar,.tom-chat-foot .tom-reiniciar{margin:0;padding:8px 12px;font-size:12px;
+  min-height:36px;background:var(--white);color:var(--ink);border:1px solid var(--line);
+  font-weight:650}
+.tom-acoes .tom-reiniciar:hover,.tom-chat-foot .tom-reiniciar:hover{border-color:var(--danger);
+  color:var(--danger)}
+.tom-chat-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:8px;margin-top:8px}
 .sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
   display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
   background:linear-gradient(180deg,transparent,#eef1f5 35%)}
@@ -2536,15 +2541,22 @@ def _bloco_teste_tom(
         f'{e(t.get("t") or "")}</div>'
         for t in turnos
     )
+    btn_reiniciar = (
+        '<button type=submit name=acao value=limpar class=tom-reiniciar>'
+        'Reiniciar conversa</button>'
+    )
     chat = ""
     if baloes:
         n_pares = sum(1 for t in turnos if t.get("r") == "c")
         chat = f"""
         <div class="tom-chat" id="tom-chat-scroll" aria-live="polite">{baloes}</div>
-        <p class="tom-meta">{n_pares} mensagem(ns) · Personalidade:
-        <b>{e(personalidade or "—")}</b>
-        · Tom: <b>{e(tom or "—")}</b>
-        · Continua como no WhatsApp (só assuntos da barbearia).</p>
+        <div class="tom-chat-foot">
+          <p class="tom-meta" style="margin:0">{n_pares} mensagem(ns) · Personalidade:
+          <b>{e(personalidade or "—")}</b>
+          · Tom: <b>{e(tom or "—")}</b>
+          · Continua como no WhatsApp (só assuntos da barbearia).</p>
+          <form method=post action=/configuracoes/teste-tom>{btn_reiniciar}</form>
+        </div>
         <script>
         (function(){{var el=document.getElementById('tom-chat-scroll');
           if(el) el.scrollTop=el.scrollHeight;}})();
@@ -2552,11 +2564,7 @@ def _bloco_teste_tom(
         """
     elif erro:
         chat = f'<p class="erro" style="margin-top:12px">{e(erro)}</p>'
-    limpar = ""
-    if turnos:
-        limpar = (
-            '<button type=submit name=acao value=limpar>Limpar conversa</button>'
-        )
+    reiniciar_ao_lado = btn_reiniciar if turnos else ""
     rotulo_btn = "Continuar conversa" if turnos else "Ver como a IA responde"
     return f"""
     <div class="card auto-sec" id="teste-tom">
@@ -2571,7 +2579,7 @@ def _bloco_teste_tom(
           placeholder="Ex.: quanto tá o degradê? Tem horário sábado?"></textarea>
         <div class="tom-acoes">
           <button type=submit>{rotulo_btn}</button>
-          {limpar}
+          {reiniciar_ao_lado}
         </div>
       </form>
       {chat}
