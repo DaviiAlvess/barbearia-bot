@@ -850,17 +850,46 @@ def _fatos_preview_salao() -> str:
     except Exception:  # noqa: BLE001
         pass
     try:
+        mapa = horarios_funcionamento()
+        partes_h = []
+        for i, nome in enumerate(agenda.DIAS_SEMANA):
+            faixa = mapa.get(i)
+            if not faixa:
+                partes_h.append(f"{nome}: fechado")
+            else:
+                partes_h.append(f"{nome}: {faixa[0]}–{faixa[1]}")
+        if partes_h:
+            blocos.append(
+                "Horário de funcionamento do salão (só ofereça vagas dentro disso):\n"
+                + "; ".join(partes_h)
+            )
+        alm = db.almoco_salao()
+        fixo = alm.get("fixo")
+        if fixo:
+            blocos.append(
+                f"Almoço do salão: {fixo['inicio']}–{fixo['fim']} "
+                "(não ofereça horário nessa pausa)."
+            )
+        else:
+            blocos.append(
+                "Almoço: sem pausa cadastrada — liste os vagos do abre ao fecha, contínuo."
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         servico = _servico_padrao_preview()
         _, mins_base = (db.listar_servicos() or {}).get(servico, (0, 30))
         hoje = agenda.agora().date()
         linhas = [
             f"Agenda REAL (serviço base: {servico}, {int(mins_base)} min cadastrados) — "
-            "slots já calculados com ESSA duração; não invente horário.",
+            "slots já calculados com ESSA duração e com o expediente/almoço do salão; "
+            "não invente horário.",
             "Se pedir horários / quais / o que tem / disponíveis:",
             "- liste TODOS os vagos que estão na lista do dia perguntado;",
             "- agrupe só nos períodos que tiverem horário (manhã/tarde/noite);",
             "- HOJE de tarde/noite: NÃO cite manhã (já passou / não está na lista);",
             "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
+            "- sem almoço cadastrado: cite do início ao fim do expediente;",
             "- não resuma em 2–3 se o cliente pediu a lista;",
             "- se o cliente mudar o serviço, os vagos mudam (duração diferente).",
             _linha_livres_dia(hoje, servico),

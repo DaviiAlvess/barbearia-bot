@@ -23,6 +23,7 @@ def _env_autonomia(tmp_path, monkeypatch):
     atendente._recentes.clear()
     tenancy.definir_salao(1)
     db.criar_tabelas()
+    db.salvar_almoco_salao(modo="fixo", fixo={"inicio": "12:00", "fim": "13:00"})
 
 
 def test_clube_desligado_por_padrao():
@@ -253,7 +254,9 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert "responde como pessoa" in r.text
     assert "Testar tom" in r.text and 'action=/configuracoes/teste-tom' in r.text
     assert "Quanto custa o corte?" in r.text
-    # Salva personalidade + chips via POST
+    assert "Horário de funcionamento" in r.text
+    assert 'name="abre_1"' in r.text and 'name="fecha_5"' in r.text
+    # Salva personalidade + chips + horário via POST
     post = _post(
         c,
         "/configuracoes",
@@ -269,6 +272,18 @@ def test_painel_configuracoes_e_clube(monkeypatch):
             "ia_conhecimento": "Tem café.",
             "ia_extras": "",
             "ia_pausa_min": "30",
+            "fechado_0": "1",
+            "abre_1": "10:00",
+            "fecha_1": "18:00",
+            "abre_2": "09:00",
+            "fecha_2": "19:00",
+            "abre_3": "09:00",
+            "fecha_3": "19:00",
+            "abre_4": "09:00",
+            "fecha_4": "20:00",
+            "abre_5": "08:00",
+            "fecha_5": "17:00",
+            "fechado_6": "1",
             "lem_modo": "automatico",
             "lem_estilo": "ia",
             "lem_min": "120",
@@ -300,6 +315,8 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert ia["usar_emoji"] is True
     assert ia["tamanho_resposta"] == "media"
     assert "café" in ia["conhecimento"].lower() or "café" in ia["conhecimento"]
+    assert autonomia.horarios_funcionamento()[1] == ("10:00", "18:00")
+    assert autonomia.horarios_funcionamento()[0] is None
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
     try:

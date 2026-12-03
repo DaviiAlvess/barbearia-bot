@@ -961,24 +961,23 @@ def almoco_salao() -> dict[str, Any]:
       "fixo": {"inicio","fim"} | null,
       "por_dia": {"0": {...}|null, ...}
     }
+
+    Sem cadastro no painel → sem pausa (agenda contínua do abre ao fecha).
+    Não herda mais config.ALMOCO automaticamente.
     """
-    import config
-    padrao = None
-    if getattr(config, "ALMOCO", None):
-        padrao = {"inicio": config.ALMOCO[0], "fim": config.ALMOCO[1]}
     bruto = obter_config("almoco_json")
     if not bruto:
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     try:
         dados = json.loads(bruto)
     except json.JSONDecodeError:
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     if not isinstance(dados, dict):
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     modo = "por_dia" if dados.get("modo") == "por_dia" else "fixo"
     return {
         "modo": modo,
-        "fixo": _normalizar_almoco_bloco(dados.get("fixo")) or padrao,
+        "fixo": _normalizar_almoco_bloco(dados.get("fixo")),
         "por_dia": _normalizar_almoco_por_dia(dados.get("por_dia")),
     }
 

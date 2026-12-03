@@ -33,6 +33,8 @@ def ambiente(tmp_path, monkeypatch):
     atendente._recentes.clear()
     tenancy.definir_salao(1)
     db.criar_tabelas()
+    # Testes de agenda antigos assumem almoço 12–13; no painel real sem cadastro = sem pausa.
+    db.salvar_almoco_salao(modo="fixo", fixo={"inicio": "12:00", "fim": "13:00"})
 
 
 class FakeIA:
@@ -62,6 +64,18 @@ def test_almoco_e_folga():
     assert "Thiago" not in livres  # folga sábado
     assert "12:00" not in livres["Rafael"] and "12:30" not in livres["Rafael"]
     assert livres["Rafael"][0] == "08:00" and livres["Rafael"][-1] == "16:30"
+
+
+def test_sem_almoco_lista_do_abre_ao_fecha():
+    """Sem almoço cadastrado → vagos contínuos dentro do expediente."""
+    db.salvar_almoco_salao(modo="fixo", fixo=None, por_dia={})
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    livres = r["livres_por_barbeiro"]["Rafael"]
+    assert "12:00" in livres and "12:30" in livres
+    assert livres[0] == "08:00" and livres[-1] == "16:30"
+    assert agenda._intervalo_almoco(
+        datetime.fromisoformat(SABADO).date(), "Rafael",
+    ) is None
 
 
 def test_dia_todo_vago_pede_horario_do_cliente():

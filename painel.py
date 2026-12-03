@@ -371,6 +371,19 @@ td small{color:var(--muted)}
   color:var(--danger)}
 .tom-chat-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
   gap:8px;margin-top:8px}
+.hora-dia{display:grid;grid-template-columns:minmax(72px,1fr) auto auto auto auto;
+  gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.hora-dia:last-child{border-bottom:0}
+.hora-dia .dia-nome{font-weight:650;font-size:13px}
+.hora-dia .chk-fechado{display:inline-flex;align-items:center;gap:6px;font-size:12px;
+  color:var(--muted);white-space:nowrap}
+.hora-dia input[type=time]{width:auto;min-width:7.5rem;margin:0}
+.hora-dia .ate{font-size:12px;color:var(--muted)}
+@media (max-width:560px){
+  .hora-dia{grid-template-columns:1fr 1fr;gap:6px 8px}
+  .hora-dia .dia-nome{grid-column:1 / -1}
+  .hora-dia .chk-fechado{grid-column:1 / -1}
+}
 .sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
   display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
   background:linear-gradient(180deg,transparent,#eef1f5 35%)}
@@ -2014,7 +2027,7 @@ def ver_bloqueios(
     )
     fixo_txt = (
         f"{alm_salao['fixo']['inicio']}–{alm_salao['fixo']['fim']}"
-        if alm_salao.get("fixo") else "não definido (usa o padrão do sistema)"
+        if alm_salao.get("fixo") else "sem pausa (do abre ao fecha)"
     )
     modo_atual = "por dia" if alm_salao.get("modo") == "por_dia" else "fixo"
 
@@ -2022,8 +2035,11 @@ def ver_bloqueios(
     if not so_eu:
         card_almoco_salao = f"""
         <div class=card><h3>Almoço do salão</h3>
-        <p class=vazio>Horário em que ninguém marca. Agora: <b>{e(modo_atual)}</b>
-        — fixo {e(fixo_txt)}. Dá para colocar e tirar.</p>
+        <p class=vazio>Pausa em que ninguém marca. Agora: <b>{e(modo_atual)}</b>
+        — {e(fixo_txt)}. Se <b>não</b> cadastrar almoço, o bot lista os vagos
+        do horário de abertura até o fechamento, sem buraco no meio.
+        Horário de funcionamento fica em
+        <a class=text-link href="/configuracoes#funcionamento">Automações</a>.</p>
         <form method=post action=/bloqueios/almoco-salao class=form-row>
           <input type=hidden name=acao value=salvar_fixo>
           {_html_almoco_bloco("fixo", alm_salao.get("fixo"))}
@@ -2035,7 +2051,7 @@ def ver_bloqueios(
         </form>
         <form method=post action=/bloqueios/almoco-salao class=form-row style="margin-top:8px">
           <input type=hidden name=acao value=limpar_fixo>
-          <button type=submit class=perigo>Tirar almoço fixo</button>
+          <button type=submit class=perigo>Sem almoço (contínuo)</button>
         </form>
         <h4 style="margin:18px 0 8px">Por dia da semana</h4>
         <form method=post action=/bloqueios/almoco-salao-dia class=form-row>
@@ -2212,7 +2228,10 @@ def salvar_almoco_salao_rota(
     por = atual.get("por_dia") or {}
     if acao == "limpar_fixo":
         db.salvar_almoco_salao(modo="fixo", fixo=None, por_dia=por)
-        return RedirectResponse("/bloqueios?ok=" + quote("Almoço fixo tirado."), status_code=303)
+        return RedirectResponse(
+            "/bloqueios?ok=" + quote("Sem almoço: agenda contínua do abre ao fecha."),
+            status_code=303,
+        )
     if acao == "usar_fixo":
         db.salvar_almoco_salao(modo="fixo", fixo=atual.get("fixo"), por_dia=por)
         return RedirectResponse("/bloqueios?ok=" + quote("Modo fixo ativado."), status_code=303)
@@ -2637,16 +2656,32 @@ def ver_configuracoes(
     )
     dias_h = ""
     for i, nome in enumerate(agenda.DIAS_SEMANA):
-        atual = (ia.get("horarios") or {}).get(str(i), "")
-        if not atual and str(i) not in (ia.get("horarios") or {}):
+        custom = ia.get("horarios") or {}
+        if str(i) in custom:
+            bruto = custom.get(str(i))
+            if not bruto or str(bruto).lower() in ("fechado", "null", "none", "-"):
+                fechado, abre, fecha = True, "09:00", "19:00"
+            else:
+                fechado = False
+                partes = str(bruto).split("-", 1)
+                abre = (partes[0].strip()[:5] if partes else "09:00") or "09:00"
+                fecha = (partes[1].strip()[:5] if len(partes) > 1 else "19:00") or "19:00"
+        else:
             faixa = config.HORARIO_FUNCIONAMENTO.get(i)
-            atual = f"{faixa[0]}-{faixa[1]}" if faixa else "fechado"
-        elif not atual:
-            atual = "fechado"
+            if faixa:
+                fechado, abre, fecha = False, faixa[0], faixa[1]
+            else:
+                fechado, abre, fecha = True, "09:00", "19:00"
+        chk = " checked" if fechado else ""
         dias_h += (
-            f'<div><label>{e(nome)}</label>'
-            f'<input name="hora_{i}" value="{e(str(atual))}" '
-            f'placeholder="09:00-19:00 ou fechado"></div>'
+            f'<div class="hora-dia">'
+            f'<span class="dia-nome">{e(nome)}</span>'
+            f'<label class="chk-fechado"><input type=checkbox name="fechado_{i}" value=1{chk}>'
+            f' Fechado</label>'
+            f'<input type=time name="abre_{i}" value="{e(abre)}" aria-label="Abre {e(nome)}">'
+            f'<span class="ate">até</span>'
+            f'<input type=time name="fecha_{i}" value="{e(fecha)}" aria-label="Fecha {e(nome)}">'
+            f'</div>'
         )
     pausa_min = int(ia.get("pausa_ao_responder_min") or 30)
     lem_min = int(lem.get("antecedencia_min") or 120)
@@ -2757,9 +2792,14 @@ def ver_configuracoes(
           value="{pausa_min}" aria-describedby="ajuda-pausa">
         <p class=vazio id=ajuda-pausa>Agora: <b>{e(_fmt_minutos(pausa_min))}</b>.
         Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
-        <h3>Horários que a IA usa</h3>
-        <p class=vazio>Formato <code>09:00-19:00</code> ou <code>fechado</code>.</p>
-        <div class=form-row>{dias_h}</div>
+      </div>
+      <div class="card auto-sec" id="funcionamento">
+        <h2>Horário de funcionamento <span class=tag>salão</span></h2>
+        <p class=vazio>Escolha de que horas até que horas o salão abre em cada dia.
+        O bot só oferece vagas dentro disso. Almoço geral (pausa no meio) fica em
+        <a class=text-link href="/bloqueios">Folgas</a> — se não cadastrar almoço,
+        a lista vai <b>do abre ao fecha</b>, sem buraco.</p>
+        {dias_h}
       </div>
       <div class="card auto-sec" id="lembretes">
         <h2>3. Lembretes</h2>
@@ -2929,9 +2969,22 @@ async def salvar_configuracoes(request: Request):
     form = await request.form()
     horarios = {}
     for i in range(7):
-        v = (form.get(f"hora_{i}") or "").strip()
-        if v:
-            horarios[str(i)] = None if v.lower() in ("fechado", "null", "none", "-") else v
+        if form.get(f"fechado_{i}"):
+            horarios[str(i)] = None
+            continue
+        # Compat: ainda aceita hora_0="09:00-19:00" se vier de cliente antigo
+        legado = (form.get(f"hora_{i}") or "").strip()
+        if legado:
+            horarios[str(i)] = (
+                None if legado.lower() in ("fechado", "null", "none", "-") else legado
+            )
+            continue
+        abre = (form.get(f"abre_{i}") or "").strip()[:5]
+        fecha = (form.get(f"fecha_{i}") or "").strip()[:5]
+        if abre and fecha:
+            horarios[str(i)] = f"{abre}-{fecha}"
+        else:
+            horarios[str(i)] = None
     autonomia.salvar_ia({
         "modo": form.get("ia_modo") or "automatico",
         "confirmacao": form.get("ia_confirmacao") or "automatica",

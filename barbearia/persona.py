@@ -156,9 +156,7 @@ def _texto_almoco() -> str:
     fixo = (info or {}).get("fixo")
     if fixo:
         return f"{fixo['inicio']}–{fixo['fim']}"
-    if getattr(config, "ALMOCO", None):
-        return f"{config.ALMOCO[0]}–{config.ALMOCO[1]}"
-    return "não configurado"
+    return "sem pausa cadastrada (horários contínuos do abre ao fecha)"
 
 
 def _periodo(h):

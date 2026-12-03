@@ -27,8 +27,9 @@ HORARIO_FUNCIONAMENTO = {
     6: None,                 # domingo: fechado
 }
 
-# Pausa do almoço (ninguém é agendado nesse intervalo)
-ALMOCO = ("12:00", "13:00")
+# Almoço legado (referência). O painel manda: sem cadastro = sem pausa
+# (agenda contínua do abre ao fecha). Cadastre em Folgas → Almoço do salão.
+ALMOCO = None
 
 # De quanto em quanto tempo oferecer horários (minutos)
 INTERVALO_AGENDA = 30

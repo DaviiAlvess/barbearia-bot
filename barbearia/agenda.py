@@ -220,14 +220,13 @@ def _intervalo_almoco(d: date, barbeiro: str | None) -> tuple[datetime, datetime
         if wd in por:
             bloco = por[wd]
             if not bloco:
-                return None
+                return None  # sem almoço nesse dia → contínuo
             return _hm(d, bloco["inicio"]), _hm(d, bloco["fim"])
-        # dia sem entrada em por_dia → cai no fixo / config
+        # dia sem entrada em por_dia → cai no fixo do salão
     fixo = salao.get("fixo")
     if fixo:
         return _hm(d, fixo["inicio"]), _hm(d, fixo["fim"])
-    if getattr(config, "ALMOCO", None):
-        return _hm(d, config.ALMOCO[0]), _hm(d, config.ALMOCO[1])
+    # Sem almoço cadastrado no painel → do abre ao fecha, sem pausa.
     return None
 
 
