@@ -621,6 +621,38 @@ def test_limpar_texto_preview_tags():
     assert "E aí, Carlos!" in limpo
 
 
+def test_formatar_horas_por_periodo_lista_completa():
+    txt = autonomia._formatar_horas_por_periodo([
+        "09:00", "11:00", "11:30", "13:00", "14:00", "15:00", "18:30",
+    ])
+    assert "manhã: 09:00, 11:00, 11:30" in txt
+    assert "tarde: 13:00, 14:00, 15:00" in txt
+    assert "noite: 18:30" in txt
+    # Não pode ficar só com a tarde
+    assert txt.index("manhã") < txt.index("tarde") < txt.index("noite")
+
+
+def test_preview_instrui_listar_todos_horarios(monkeypatch):
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert "manhã" in instrucoes.lower() or "todos" in instrucoes.lower()
+            blob = historico[-1]["parts"][0]["text"]
+            assert "manhã" in blob.lower() or "Agenda REAL" in blob
+            assert "liste TODOS" in blob or "TODOS os vagos" in blob
+            return {"role": "model", "parts": [{
+                "text": (
+                    "Hoje tem de manhã 11:00 e 11:30; à tarde 13:00, 14:00 e 15:00. "
+                    "Qual você prefere?"
+                ),
+            }]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("davi, quais são os horários?")
+    assert out["ok"]
+    assert "11:00" in out["resposta"] and "13:00" in out["resposta"]
+    assert "manhã" in out["resposta"].lower() or "11:30" in out["resposta"]
+
+
 def test_preview_resposta_cliente_multi_turno(monkeypatch):
     autonomia.salvar_ia({"personalidade": "custom", "tom": "curto"})
     chamadas = []

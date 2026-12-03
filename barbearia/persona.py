@@ -320,8 +320,10 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
      NÃO liste todos os slots. Pergunte: "qual horário você prefere?"
    - Só 1 livre → diga esse horário e pergunte se serve.
    - Vários livres (dia com gente marcada) → ofereça 2 ou 3 opções e pergunte qual ele quer.
-   - Pediu "todos / lista completa / o que está vago" → aí sim liste TODOS (manhã/tarde)
-     e pergunte qual prefere. Pode citar de leve o que já está ocupado se ajudar.
+   - Pediu "todos / lista completa / o que está vago / quais horários / horários disponíveis /
+     o que tem de horário / me fala os horários" → liste TODOS os livres, agrupados em
+     manhã / tarde / noite (não resuma só a tarde). Depois pergunte qual prefere.
+     Pode citar de leve o que já está ocupado se ajudar.
    - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
    - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
      está marcado ou indisponível (almoço/ausência). Nunca invente vaga.

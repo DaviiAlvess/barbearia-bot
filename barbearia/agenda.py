@@ -455,13 +455,15 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     else:
         mensagem = (
             f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
-            "Ofereça 2 ou 3 opções naturais de livres_por_barbeiro e PERGUNTE qual o cliente "
-            "prefere. Se pedir a lista completa, aí sim liste todos (manhã/tarde). "
+            "Se o cliente só estiver marcando sem pedir a lista, ofereça 2 ou 3 opções "
+            "de livres_por_barbeiro e PERGUNTE qual prefere. "
+            "Se perguntar 'quais horários', 'o que tem', 'disponíveis', 'lista' ou "
+            "'todos' → liste TODOS os livres em manhã / tarde / noite e pergunte qual quer. "
             "Horário fora da lista = marcado/indisponível — nunca invente vaga."
         )
         como_falar = (
-            "Tem alguns vagos: cite 2–3 e pergunte qual ele quer; "
-            "lista completa só se pedir."
+            "Tem alguns vagos: no fluxo normal cite 2–3 e pergunte; "
+            "se pediu quais/lista/disponíveis, liste todos (manhã/tarde/noite)."
         )
     return {
         "data": d.isoformat(),

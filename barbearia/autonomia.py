@@ -752,6 +752,30 @@ def _servico_padrao_preview() -> str:
     return nomes[0]
 
 
+def _periodo_do_horario(hhmm: str) -> str:
+    try:
+        h = int(str(hhmm).split(":")[0])
+    except (TypeError, ValueError):
+        return "tarde"
+    if h < 12:
+        return "manhã"
+    if h < 18:
+        return "tarde"
+    return "noite"
+
+
+def _formatar_horas_por_periodo(horas: list[str]) -> str:
+    """Lista completa em manhã / tarde / noite — sem resumir só a tarde."""
+    grupos: dict[str, list[str]] = {"manhã": [], "tarde": [], "noite": []}
+    for h in horas or []:
+        grupos[_periodo_do_horario(h)].append(str(h))
+    partes = []
+    for nome in ("manhã", "tarde", "noite"):
+        if grupos[nome]:
+            partes.append(f"{nome}: {', '.join(grupos[nome])}")
+    return "; ".join(partes) if partes else "(nenhum)"
+
+
 def _linha_livres_dia(data, servico: str) -> str:
     rotulo_dia = agenda.DIAS_SEMANA[data.weekday()]
     data_txt = data.isoformat()
@@ -774,12 +798,16 @@ def _linha_livres_dia(data, servico: str) -> str:
     for barbeiro, horas in livres.items():
         if not horas:
             continue
-        amostra = list(horas[:10])
-        mais = f" (+{len(horas) - 10})" if len(horas) > 10 else ""
-        pedacos.append(f"{barbeiro}: {', '.join(amostra)}{mais}")
+        # Lista TODOS os vagos, por período — o dono precisa ver a agenda completa.
+        pedacos.append(
+            f"{barbeiro} — {_formatar_horas_por_periodo(list(horas))}"
+        )
     if not pedacos:
         return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre para {servico}"
-    return f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}): " + " | ".join(pedacos)
+    return (
+        f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}): "
+        + " | ".join(pedacos)
+    )
 
 
 def _fatos_preview_salao() -> str:
@@ -807,7 +835,10 @@ def _fatos_preview_salao() -> str:
         servico = _servico_padrao_preview()
         hoje = agenda.agora().date()
         linhas = [
-            f"Agenda REAL (serviço base: {servico}) — use SÓ estes horários; não invente:",
+            f"Agenda REAL (serviço base: {servico}) — use SÓ estes horários; não invente.",
+            "Se o cliente pedir horários / o que tem / disponíveis / quais: "
+            "liste TODOS os vagos do dia, separados em manhã, tarde e noite "
+            "(não resuma só a tarde).",
             _linha_livres_dia(hoje, servico),
             _linha_livres_dia(hoje + timedelta(days=1), servico),
         ]
@@ -872,6 +903,9 @@ def preview_resposta_cliente(
         "Horário e preço: use APENAS os dados reais injetados na mensagem "
         "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
         "confirmar na agenda — não invente. "
+        "Se perguntar horários / quais / o que tem / disponíveis: "
+        "liste TODOS os livres do dia em manhã, tarde e noite "
+        "(não cite só 2–3 da tarde). Depois pergunte qual ele prefere. "
         "Se o assunto não for da barbearia, redirecione em uma frase."
     )
     fatos = _fatos_preview_salao()
