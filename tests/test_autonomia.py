@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sys
 from datetime import datetime
 
@@ -645,6 +646,23 @@ def test_preview_resposta_cliente_multi_turno(monkeypatch):
     assert len(chamadas) == 2
 
 
+def test_cookie_teste_tom_aceita_acentos():
+    import painel
+
+    turnos = [
+        {"r": "c", "t": "tem horário amanhã?"},
+        {"r": "b", "t": "E aí! Amanhã tenho às 14:00 com o João."},
+    ]
+    token = painel._cookie_hist_teste_tom(turnos)
+    # Cookie HTTP = latin-1; base64/assinatura precisam ser ASCII.
+    token.encode("latin-1")
+    assert "." in token
+    dados, sig = token.rsplit(".", 1)
+    assert secrets.compare_digest(sig, painel._assinar(dados))
+    payload = painel._decodificar_hist_teste_tom(dados)
+    assert payload and payload[0]["t"].startswith("tem horário")
+
+
 def test_painel_teste_tom_endpoint(monkeypatch):
     import painel
 
@@ -660,7 +678,10 @@ def test_painel_teste_tom_endpoint(monkeypatch):
             self.n += 1
             if self.n == 1:
                 return {"role": "model", "parts": [{"text": "Aqui é só barbearia, fechou?"}]}
-            return {"role": "model", "parts": [{"text": "Corte 45. Quer horário?"}]}
+            return {
+                "role": "model",
+                "parts": [{"text": "Amanhã tenho 13:00, 14:30 e 16:00. Quer marcar?"}],
+            }
 
     fake = FakeGem()
     monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: fake)
@@ -680,16 +701,16 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     assert "quem ganhou o BBB" in r.text
     assert "Continuar conversa" in r.text
     assert "Reiniciar conversa" in r.text
-    # 2ª mensagem na mesma conversa
+    # 2ª mensagem com acentos — antes estourava UnicodeEncodeError no cookie
     post2 = _post(
         c,
         "/configuracoes/teste-tom",
-        data={"teste_pergunta": "quanto custa o corte?"},
+        data={"teste_pergunta": "tem horário amanhã?"},
         follow_redirects=False,
     )
-    assert post2.status_code == 303
+    assert post2.status_code == 303, post2.text[:300]
     r2 = c.get((post2.headers.get("location") or "").split("#")[0])
-    assert "Corte 45" in r2.text
+    assert "13:00" in r2.text
     assert "quem ganhou o BBB" in r2.text  # histórico preservado
     assert "2 mensagem" in r2.text
     assert r2.text.count("Reiniciar conversa") >= 1

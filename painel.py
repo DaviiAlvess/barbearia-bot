@@ -7,6 +7,7 @@ Admin:  ADMIN_USER / ADMIN_SENHA — cria salões e donos em /admin
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import hmac
@@ -2482,6 +2483,19 @@ def _fmt_minutos(n: int) -> str:
     return f"{n} min"
 
 
+def _decodificar_hist_teste_tom(dados: str) -> list | None:
+    """Cookie em base64 (UTF-8) ou JSON ASCII legado."""
+    try:
+        bruto = base64.urlsafe_b64decode(dados.encode("ascii")).decode("utf-8")
+        payload = json.loads(bruto)
+    except (TypeError, ValueError, json.JSONDecodeError, UnicodeError):
+        try:
+            payload = json.loads(dados)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+    return payload if isinstance(payload, list) else None
+
+
 def _ler_hist_teste_tom(request: Request) -> list[dict[str, str]]:
     """Histórico do preview no cookie assinado (só UI — não grava no DB)."""
     raw = (request.cookies.get(COOKIE_TESTE_TOM) or "").strip()
@@ -2490,18 +2504,24 @@ def _ler_hist_teste_tom(request: Request) -> list[dict[str, str]]:
     dados, sig = raw.rsplit(".", 1)
     if not secrets.compare_digest(sig, _assinar(dados)):
         return []
-    try:
-        payload = json.loads(dados)
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return []
-    if not isinstance(payload, list):
+    payload = _decodificar_hist_teste_tom(dados)
+    if payload is None:
         return []
     return autonomia._normalizar_turnos_preview(payload)
 
 
 def _cookie_hist_teste_tom(turnos: list[dict[str, str]]) -> str:
-    dados = json.dumps(turnos, ensure_ascii=False, separators=(",", ":"))
-    return f"{dados}.{_assinar(dados)}"
+    """Base64 ASCII — cookie HTTP não aceita acento (latin-1)."""
+    # Cabe em cookie de browser (~4 KB); corta turnos antigos se passar.
+    atual = list(turnos)
+    while True:
+        dados_json = json.dumps(atual, ensure_ascii=False, separators=(",", ":"))
+        b64 = base64.urlsafe_b64encode(dados_json.encode("utf-8")).decode("ascii")
+        token = f"{b64}.{_assinar(b64)}"
+        if len(token) <= 3500 or len(atual) <= 2:
+            return token
+        # Remove o par mais antigo (cliente+bot).
+        atual = atual[2:] if len(atual) > 2 else atual[-2:]
 
 
 def _set_cookie_teste_tom(resp: Response, request: Request, turnos: list[dict[str, str]] | None):
