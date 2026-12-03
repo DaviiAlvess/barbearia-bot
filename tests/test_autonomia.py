@@ -628,29 +628,34 @@ def test_formatar_horas_por_periodo_lista_completa():
     assert "manhã: 09:00, 11:00, 11:30" in txt
     assert "tarde: 13:00, 14:00, 15:00" in txt
     assert "noite: 18:30" in txt
-    # Não pode ficar só com a tarde
     assert txt.index("manhã") < txt.index("tarde") < txt.index("noite")
+    # Hoje de tarde: só o que ainda existe na lista — sem inventar manhã
+    so_tarde = autonomia._formatar_horas_por_periodo(["13:00", "14:00", "15:00", "18:30"])
+    assert "manhã" not in so_tarde
+    assert "tarde:" in so_tarde and "noite:" in so_tarde
 
 
 def test_preview_instrui_listar_todos_horarios(monkeypatch):
     class FakeGem:
         def gerar(self, instrucoes, historico, ferramentas):
-            assert "manhã" in instrucoes.lower() or "todos" in instrucoes.lower()
+            assert "amanhã" in instrucoes.lower() or "hoje" in instrucoes.lower()
             blob = historico[-1]["parts"][0]["text"]
-            assert "manhã" in blob.lower() or "Agenda REAL" in blob
+            assert "Agenda REAL" in blob
+            assert "HOJE" in blob and "AMANHÃ" in blob
             assert "liste TODOS" in blob or "TODOS os vagos" in blob
             return {"role": "model", "parts": [{
                 "text": (
-                    "Hoje tem de manhã 11:00 e 11:30; à tarde 13:00, 14:00 e 15:00. "
+                    "Hoje ainda tem à tarde 13:00, 14:00 e 15:00. "
                     "Qual você prefere?"
                 ),
             }]}
 
     monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
-    out = autonomia.preview_resposta_cliente("davi, quais são os horários?")
+    out = autonomia.preview_resposta_cliente("davi, quais são os horários de hoje?")
     assert out["ok"]
-    assert "11:00" in out["resposta"] and "13:00" in out["resposta"]
-    assert "manhã" in out["resposta"].lower() or "11:30" in out["resposta"]
+    assert "13:00" in out["resposta"]
+    # Não inventou manhã na resposta de hoje à tarde
+    assert "11:00" not in out["resposta"]
 
 
 def test_preview_resposta_cliente_multi_turno(monkeypatch):

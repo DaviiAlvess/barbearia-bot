@@ -779,6 +779,7 @@ def _formatar_horas_por_periodo(horas: list[str]) -> str:
 def _linha_livres_dia(data, servico: str) -> str:
     rotulo_dia = agenda.DIAS_SEMANA[data.weekday()]
     data_txt = data.isoformat()
+    hoje = agenda.agora().date()
     try:
         r = agenda.horarios_livres(data_txt, servico)
     except Exception as exc:  # noqa: BLE001
@@ -798,14 +799,22 @@ def _linha_livres_dia(data, servico: str) -> str:
     for barbeiro, horas in livres.items():
         if not horas:
             continue
-        # Lista TODOS os vagos, por período — o dono precisa ver a agenda completa.
+        # Já vem sem passado (agenda._cabe). Agrupa só períodos que ainda têm vaga.
         pedacos.append(
             f"{barbeiro} — {_formatar_horas_por_periodo(list(horas))}"
         )
     if not pedacos:
         return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre para {servico}"
+    nota = ""
+    if data == hoje:
+        nota = (
+            f" [hoje — só o que ainda dá pra marcar a partir de "
+            f"{agenda.agora().strftime('%H:%M')}; manhã passada não entra]"
+        )
+    else:
+        nota = " [dia futuro — cite manhã/tarde/noite conforme a lista]"
     return (
-        f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}): "
+        f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}){nota}: "
         + " | ".join(pedacos)
     )
 
@@ -836,9 +845,12 @@ def _fatos_preview_salao() -> str:
         hoje = agenda.agora().date()
         linhas = [
             f"Agenda REAL (serviço base: {servico}) — use SÓ estes horários; não invente.",
-            "Se o cliente pedir horários / o que tem / disponíveis / quais: "
-            "liste TODOS os vagos do dia, separados em manhã, tarde e noite "
-            "(não resuma só a tarde).",
+            "Se pedir horários / quais / o que tem / disponíveis:",
+            "- liste TODOS os vagos que estão na lista do dia perguntado;",
+            "- agrupe só nos períodos que tiverem horário (manhã/tarde/noite);",
+            "- HOJE de tarde/noite: NÃO cite manhã (já passou / não está na lista);",
+            "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
+            "- não resuma em 2–3 se o cliente pediu a lista.",
             _linha_livres_dia(hoje, servico),
             _linha_livres_dia(hoje + timedelta(days=1), servico),
         ]
@@ -904,8 +916,12 @@ def preview_resposta_cliente(
         "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
         "confirmar na agenda — não invente. "
         "Se perguntar horários / quais / o que tem / disponíveis: "
-        "liste TODOS os livres do dia em manhã, tarde e noite "
-        "(não cite só 2–3 da tarde). Depois pergunte qual ele prefere. "
+        "liste TODOS os livres do dia perguntado que estiverem nos dados, "
+        "só nos períodos que existirem (manhã/tarde/noite). "
+        "Hoje às 14h → tarde e noite (sem manhã). "
+        "Amanhã → manhã, tarde e noite conforme a lista. "
+        "Não invente período vazio; não resuma em 2–3 se pediu a lista. "
+        "Depois pergunte qual ele prefere. "
         "Se o assunto não for da barbearia, redirecione em uma frase."
     )
     fatos = _fatos_preview_salao()
