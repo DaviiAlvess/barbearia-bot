@@ -682,11 +682,43 @@ def horarios_funcionamento() -> dict[int, tuple[str, str] | None]:
     return saida
 
 
-def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
+# Máx. de balões no preview (cliente+bot). 16 = ~8 idas e voltas.
+_PREVIEW_MAX_TURNOS = 16
+
+
+def _normalizar_turnos_preview(turnos: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Aceita [{'r':'c'|'b','t':...}] e corta no limite."""
+    saida: list[dict[str, str]] = []
+    for item in turnos or []:
+        if not isinstance(item, dict):
+            continue
+        papel = str(item.get("r") or item.get("papel") or "").strip().lower()
+        if papel in ("c", "cliente", "user"):
+            papel = "c"
+        elif papel in ("b", "bot", "model", "ia"):
+            papel = "b"
+        else:
+            continue
+        texto = str(item.get("t") or item.get("texto") or "").strip()[:1200]
+        if not texto:
+            continue
+        saida.append({"r": papel, "t": texto})
+    if len(saida) > _PREVIEW_MAX_TURNOS:
+        saida = saida[-_PREVIEW_MAX_TURNOS:]
+        while saida and saida[0]["r"] != "c":
+            saida = saida[1:]
+    return saida
+
+
+def preview_resposta_cliente(
+    pergunta: str,
+    historico: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Simula no painel como a IA responderia a um cliente (tom + guardrail).
 
     Usa a config **salva** de Automações + persona real, sem ferramentas e
-    sem gravar conversa — só para o dono comparar tons.
+    sem gravar conversa — só para o dono comparar tons. Aceita histórico
+    multi-turno do preview (cookie/UI) para conversa mais longa.
     """
     texto = (pergunta or "").strip()[:500]
     if not texto:
@@ -697,10 +729,12 @@ def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
             "ok": False,
             "erro": "Cadastre a chave Gemini no Perfil para testar o tom.",
         }
+    prev = _normalizar_turnos_preview(historico)
+    conversa_nova = not prev
     try:
         from barbearia import persona
         instrucoes = persona.montar(
-            None, None, True, pendentes=[], modo_dono=False,
+            None, None, conversa_nova, pendentes=[], modo_dono=False,
         )
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "erro": f"Não montei as instruções: {exc}"}
@@ -708,6 +742,7 @@ def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
         "\n\n[PAINEL DO DONO — TESTE DE TOM]\n"
         "Responda exatamente como no WhatsApp a um cliente real. "
         "Não diga que é teste, demonstração ou simulação. "
+        "Continue a conversa com base no histórico. "
         "Se o assunto não for da barbearia, redirecione em uma frase."
     )
     # Tabela real no contexto — evita inventar preço no preview sem ferramentas.
@@ -728,10 +763,24 @@ def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
             )
     except Exception:  # noqa: BLE001
         fatos = ""
-    hist = [{
+    hist: list[dict[str, Any]] = []
+    for i, turno in enumerate(prev):
+        if turno["r"] == "c":
+            prefixo = fatos if i == 0 else ""
+            hist.append({
+                "role": "user",
+                "parts": [{"text": f"{prefixo}Cliente no WhatsApp: {turno['t']}"}],
+            })
+        else:
+            hist.append({
+                "role": "model",
+                "parts": [{"text": turno["t"]}],
+            })
+    prefixo_novo = fatos if not prev else ""
+    hist.append({
         "role": "user",
-        "parts": [{"text": f"{fatos}Cliente no WhatsApp: {texto}"}],
-    }]
+        "parts": [{"text": f"{prefixo_novo}Cliente no WhatsApp: {texto}"}],
+    })
     try:
         resp = gem.gerar(instrucoes, hist, [])
     except Exception as exc:  # noqa: BLE001
@@ -745,10 +794,13 @@ def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
     if not saida:
         return {"ok": False, "erro": "A IA devolveu resposta vazia. Tente de novo."}
     cfg = ia()
+    turnos = prev + [{"r": "c", "t": texto}, {"r": "b", "t": saida[:1200]}]
+    turnos = _normalizar_turnos_preview(turnos)
     return {
         "ok": True,
         "pergunta": texto,
         "resposta": saida[:1200],
+        "turnos": turnos,
         "tom": (cfg.get("tom") or "")[:200],
         "personalidade": cfg.get("personalidade") or "parceiro",
     }

@@ -579,6 +579,33 @@ def test_preview_resposta_cliente_com_fake(monkeypatch):
     assert out["tom"] == "bem seco e curto"
     assert out["personalidade"] == "custom"
     assert out["pergunta"] == "quanto custa o corte?"
+    assert len(out["turnos"]) == 2
+    assert out["turnos"][0]["r"] == "c" and out["turnos"][1]["r"] == "b"
+
+
+def test_preview_resposta_cliente_multi_turno(monkeypatch):
+    autonomia.salvar_ia({"personalidade": "custom", "tom": "curto"})
+    chamadas = []
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            chamadas.append(historico)
+            # 2ª mensagem: histórico já tem o turno anterior
+            n = len(historico)
+            if n == 1:
+                return {"role": "model", "parts": [{"text": "Oi! Qual seu nome?"}]}
+            assert n >= 3  # user, model, user
+            assert "Marcos" in historico[-1]["parts"][0]["text"]
+            return {"role": "model", "parts": [{"text": "Beleza Marcos, quer marcar?"}]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    t1 = autonomia.preview_resposta_cliente("oi")
+    assert t1["ok"] and "Oi!" in t1["resposta"]
+    t2 = autonomia.preview_resposta_cliente("Marcos", historico=t1["turnos"])
+    assert t2["ok"] and "Marcos" in t2["resposta"]
+    assert len(t2["turnos"]) == 4
+    assert [x["r"] for x in t2["turnos"]] == ["c", "b", "c", "b"]
+    assert len(chamadas) == 2
 
 
 def test_painel_teste_tom_endpoint(monkeypatch):
@@ -589,10 +616,17 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     _login_painel(c)
 
     class FakeGem:
-        def gerar(self, instrucoes, historico, ferramentas):
-            return {"role": "model", "parts": [{"text": "Aqui é só barbearia, fechou?"}]}
+        def __init__(self):
+            self.n = 0
 
-    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+        def gerar(self, instrucoes, historico, ferramentas):
+            self.n += 1
+            if self.n == 1:
+                return {"role": "model", "parts": [{"text": "Aqui é só barbearia, fechou?"}]}
+            return {"role": "model", "parts": [{"text": "Corte 45. Quer horário?"}]}
+
+    fake = FakeGem()
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: fake)
     post = _post(
         c,
         "/configuracoes/teste-tom",
@@ -602,11 +636,35 @@ def test_painel_teste_tom_endpoint(monkeypatch):
     assert post.status_code == 303
     loc = post.headers.get("location") or ""
     assert "#teste-tom" in loc
-    assert "teste_resposta=" in loc
+    assert "painel_teste_tom" in post.cookies
     r = c.get(loc.split("#")[0])
     assert r.status_code == 200
     assert "Aqui é só barbearia" in r.text
     assert "quem ganhou o BBB" in r.text
+    assert "Continuar conversa" in r.text
+    # 2ª mensagem na mesma conversa
+    post2 = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"teste_pergunta": "quanto custa o corte?"},
+        follow_redirects=False,
+    )
+    assert post2.status_code == 303
+    r2 = c.get((post2.headers.get("location") or "").split("#")[0])
+    assert "Corte 45" in r2.text
+    assert "quem ganhou o BBB" in r2.text  # histórico preservado
+    assert "2 mensagem" in r2.text
+    # Limpar
+    limpar = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"acao": "limpar"},
+        follow_redirects=False,
+    )
+    assert limpar.status_code == 303
+    r3 = c.get("/configuracoes")
+    assert "Aqui é só barbearia" not in r3.text
+    assert "Ver como a IA responde" in r3.text
 
 
 def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():

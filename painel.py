@@ -97,7 +97,9 @@ if _STATIC_DIR.is_dir():
 
 COOKIE_SESSAO = "painel_sessao"
 COOKIE_CSRF = "painel_csrf"
+COOKIE_TESTE_TOM = "painel_teste_tom"
 SESSAO_DIAS = 7
+TESTE_TOM_MAX_AGE = 2 * 3600  # 2h — preview no painel, não conversa real
 _caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
 _usuario_req: ContextVar[dict[str, Any] | None] = ContextVar("usuario_req", default=None)
 _csrf_req: ContextVar[str] = ContextVar("csrf_req", default="")
@@ -353,13 +355,16 @@ td small{color:var(--muted)}
   background:var(--white);color:var(--ink);border:1px solid var(--line);font-weight:650}
 .tom-sugestoes button:hover{border-color:var(--navy-mid);background:var(--navy-soft)}
 .tom-chat{display:grid;gap:10px;margin:14px 0 0;padding:12px;border:1px solid var(--line);
-  border-radius:12px;background:#f8fafc;min-width:0}
+  border-radius:12px;background:#f8fafc;min-width:0;max-height:min(52vh,420px);overflow:auto}
 .tom-balao{max-width:min(100%,420px);padding:10px 12px;border-radius:14px;font-size:14px;
   line-height:1.45;word-break:break-word}
 .tom-balao.cliente{justify-self:start;background:var(--white);border:1px solid var(--line);
   color:var(--ink);border-bottom-left-radius:4px}
 .tom-balao.bot{justify-self:end;background:var(--navy);color:#fff;border-bottom-right-radius:4px}
 .tom-meta{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.tom-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.tom-acoes button[name="acao"]{margin:0;padding:8px 12px;font-size:12px;min-height:36px;
+  background:var(--white);color:var(--ink);border:1px solid var(--line);font-weight:650}
 .sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
   display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
   background:linear-gradient(180deg,transparent,#eef1f5 35%)}
@@ -2472,15 +2477,49 @@ def _fmt_minutos(n: int) -> str:
     return f"{n} min"
 
 
+def _ler_hist_teste_tom(request: Request) -> list[dict[str, str]]:
+    """Histórico do preview no cookie assinado (só UI — não grava no DB)."""
+    raw = (request.cookies.get(COOKIE_TESTE_TOM) or "").strip()
+    if not raw or "." not in raw:
+        return []
+    dados, sig = raw.rsplit(".", 1)
+    if not secrets.compare_digest(sig, _assinar(dados)):
+        return []
+    try:
+        payload = json.loads(dados)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    return autonomia._normalizar_turnos_preview(payload)
+
+
+def _cookie_hist_teste_tom(turnos: list[dict[str, str]]) -> str:
+    dados = json.dumps(turnos, ensure_ascii=False, separators=(",", ":"))
+    return f"{dados}.{_assinar(dados)}"
+
+
+def _set_cookie_teste_tom(resp: Response, request: Request, turnos: list[dict[str, str]] | None):
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http")
+    proto = proto.split(",")[0].strip()
+    if turnos:
+        resp.set_cookie(
+            COOKIE_TESTE_TOM, _cookie_hist_teste_tom(turnos),
+            httponly=True, samesite="lax", secure=(proto == "https"),
+            max_age=TESTE_TOM_MAX_AGE,
+        )
+    else:
+        resp.delete_cookie(COOKIE_TESTE_TOM)
+
+
 def _bloco_teste_tom(
     *,
-    pergunta: str = "",
-    resposta: str = "",
+    turnos: list[dict[str, str]] | None = None,
     erro: str = "",
     tom: str = "",
     personalidade: str = "",
 ) -> str:
-    """Card fora do form principal — testa o tom salvo com a Gemini."""
+    """Card fora do form principal — testa o tom salvo com a Gemini (multi-turno)."""
     sugestoes = [
         ("Quanto custa o corte?", "quanto custa o corte?"),
         ("Tem horário amanhã?", "tem horário amanhã de manhã?"),
@@ -2491,32 +2530,49 @@ def _bloco_teste_tom(
         f'<button type=submit name=teste_pergunta value="{e(val)}">{e(rot)}</button>'
         for rot, val in sugestoes
     )
+    turnos = turnos or []
+    baloes = "".join(
+        f'<div class="tom-balao {"cliente" if t.get("r") == "c" else "bot"}">'
+        f'{e(t.get("t") or "")}</div>'
+        for t in turnos
+    )
     chat = ""
-    if pergunta and resposta:
+    if baloes:
+        n_pares = sum(1 for t in turnos if t.get("r") == "c")
         chat = f"""
-        <div class="tom-chat" aria-live="polite">
-          <div class="tom-balao cliente">{e(pergunta)}</div>
-          <div class="tom-balao bot">{e(resposta)}</div>
-        </div>
-        <p class="tom-meta">Personalidade: <b>{e(personalidade or "—")}</b>
+        <div class="tom-chat" id="tom-chat-scroll" aria-live="polite">{baloes}</div>
+        <p class="tom-meta">{n_pares} mensagem(ns) · Personalidade:
+        <b>{e(personalidade or "—")}</b>
         · Tom: <b>{e(tom or "—")}</b>
-        · Resposta como no WhatsApp (só assuntos da barbearia).</p>
+        · Continua como no WhatsApp (só assuntos da barbearia).</p>
+        <script>
+        (function(){{var el=document.getElementById('tom-chat-scroll');
+          if(el) el.scrollTop=el.scrollHeight;}})();
+        </script>
         """
     elif erro:
         chat = f'<p class="erro" style="margin-top:12px">{e(erro)}</p>'
+    limpar = ""
+    if turnos:
+        limpar = (
+            '<button type=submit name=acao value=limpar>Limpar conversa</button>'
+        )
+    rotulo_btn = "Continuar conversa" if turnos else "Ver como a IA responde"
     return f"""
     <div class="card auto-sec" id="teste-tom">
       <h2>Testar tom <span class=tag>preview</span></h2>
-      <p class=vazio>Ajuste personalidade/tom acima, <b>salve</b>, e pergunte aqui como
-      se fosse o cliente. Assim você vê a diferença entre as configs e se a IA
-      só responde coisa da barbearia.</p>
+      <p class=vazio>Ajuste personalidade/tom acima, <b>salve</b>, e converse aqui como
+      se fosse o cliente — dá para mandar várias mensagens seguidas e ver o tom
+      mudando ao longo da conversa (e se a IA só fala de barbearia).</p>
       <form method=post action=/configuracoes/teste-tom class=stack-form>
         <div class="tom-sugestoes" aria-label="Sugestões">{chips}</div>
-        <label>Pergunta do cliente (teste)</label>
+        <label>Mensagem do cliente (teste)</label>
         <textarea name=teste_pergunta maxlength=500 rows=3
-          placeholder="Ex.: quanto tá o degradê? Tem horário sábado?"
-          >{e(pergunta)}</textarea>
-        <button type=submit>Ver como a IA responde</button>
+          placeholder="Ex.: quanto tá o degradê? Tem horário sábado?"></textarea>
+        <div class="tom-acoes">
+          <button type=submit>{rotulo_btn}</button>
+          {limpar}
+        </div>
       </form>
       {chat}
     </div>
@@ -2525,10 +2581,9 @@ def _bloco_teste_tom(
 
 @app.get("/configuracoes", dependencies=[Depends(autenticar_dono)])
 def ver_configuracoes(
+    request: Request,
     ok: str | None = None,
     erro: str | None = None,
-    teste_pergunta: str | None = None,
-    teste_resposta: str | None = None,
     teste_erro: str | None = None,
     teste_tom: str | None = None,
     teste_pers: str | None = None,
@@ -2545,8 +2600,7 @@ def ver_configuracoes(
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
     bloco_teste = _bloco_teste_tom(
-        pergunta=teste_pergunta or "",
-        resposta=teste_resposta or "",
+        turnos=_ler_hist_teste_tom(request),
         erro=teste_erro or "",
         tom=teste_tom or (ia.get("tom") or ""),
         personalidade=teste_pers or (ia.get("personalidade") or ""),
@@ -2909,23 +2963,26 @@ async def salvar_configuracoes(request: Request):
 
 @app.post("/configuracoes/teste-tom", dependencies=[Depends(autenticar_dono)])
 async def post_teste_tom(request: Request):
-    """Preview: dono pergunta como cliente e vê a resposta no tom salvo."""
+    """Preview multi-turno: dono conversa como cliente e vê o tom salvo."""
     form = await request.form()
+    if (form.get("acao") or "").strip() == "limpar":
+        resp = RedirectResponse("/configuracoes#teste-tom", status_code=303)
+        _set_cookie_teste_tom(resp, request, None)
+        return resp
     pergunta = (form.get("teste_pergunta") or "").strip()
-    resultado = autonomia.preview_resposta_cliente(pergunta)
+    hist = _ler_hist_teste_tom(request)
+    resultado = autonomia.preview_resposta_cliente(pergunta, historico=hist)
     if resultado.get("ok"):
         qs = (
-            "teste_pergunta=" + quote(resultado.get("pergunta") or pergunta)
-            + "&teste_resposta=" + quote(resultado.get("resposta") or "")
-            + "&teste_tom=" + quote(resultado.get("tom") or "")
+            "teste_tom=" + quote(resultado.get("tom") or "")
             + "&teste_pers=" + quote(resultado.get("personalidade") or "")
         )
-    else:
-        qs = (
-            "teste_pergunta=" + quote(pergunta)
-            + "&teste_erro=" + quote(resultado.get("erro") or "Não deu para testar.")
-        )
-    return RedirectResponse(f"/configuracoes?{qs}#teste-tom", status_code=303)
+        resp = RedirectResponse(f"/configuracoes?{qs}#teste-tom", status_code=303)
+        _set_cookie_teste_tom(resp, request, resultado.get("turnos") or [])
+        return resp
+    qs = "teste_erro=" + quote(resultado.get("erro") or "Não deu para testar.")
+    resp = RedirectResponse(f"/configuracoes?{qs}#teste-tom", status_code=303)
+    return resp
 
 
 @app.get("/clientes-sumidos", dependencies=[Depends(autenticar_dono)])
