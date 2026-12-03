@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 
 import config
-from barbearia import db
+from barbearia import agenda, db
 
 # Presets de personalidade (primeiro nível no painel). "custom" = tom livre.
 PERSONALIDADES: dict[str, dict[str, Any]] = {
@@ -684,6 +686,18 @@ def horarios_funcionamento() -> dict[int, tuple[str, str] | None]:
 
 # Máx. de balões no preview (cliente+bot). 16 = ~8 idas e voltas.
 _PREVIEW_MAX_TURNOS = 16
+# Sem ferramentas no preview a IA às vezes escreve a chamada como texto.
+_RE_TAG_FERRAMENTA = re.compile(
+    r"\[\s*(?:"
+    r"lembrar_cliente|resolver_data|ver_horarios_livres|agendar|checar_horario|"
+    r"quem_no_horario|agendar_para_cliente|meus_agendamentos|cancelar_agendamento|"
+    r"remarcar_agendamento|entrar_lista_espera|ver_tabela_servicos|ver_fidelidade|"
+    r"registrar_avaliacao|preferencia_mensagens|apagar_meus_dados|"
+    r"chamar_atendente_humano"
+    r")\b[^\]]*\]",
+    re.I,
+)
+_RE_TAG_SNAKE = re.compile(r"\[\s*[a-z][a-z0-9_]*(?:\s+[^\]]*)?\]")
 
 
 def _normalizar_turnos_preview(turnos: list[dict[str, Any]] | None) -> list[dict[str, str]]:
@@ -710,6 +724,115 @@ def _normalizar_turnos_preview(turnos: list[dict[str, Any]] | None) -> list[dict
     return saida
 
 
+def _limpar_texto_preview(texto: str) -> str:
+    """Tira vazamento de ferramentas/markdown — o dono só vê o balão de WhatsApp."""
+    t = (texto or "").strip()
+    if not t:
+        return ""
+    t = _RE_TAG_FERRAMENTA.sub(" ", t)
+    t = _RE_TAG_SNAKE.sub(" ", t)
+    try:
+        from barbearia import humanizar
+        t = humanizar.suavizar_tom(humanizar.limpar(t))
+    except Exception:  # noqa: BLE001
+        t = re.sub(r"[ \t]{2,}", " ", t).strip()
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    return t
+
+
+def _servico_padrao_preview() -> str:
+    nomes = list(db.listar_servicos().keys())
+    if not nomes:
+        return "Corte"
+    for n in nomes:
+        low = n.lower()
+        if "corte" in low and "+" not in low and "barba" not in low:
+            return n
+    return nomes[0]
+
+
+def _linha_livres_dia(data, servico: str) -> str:
+    rotulo_dia = agenda.DIAS_SEMANA[data.weekday()]
+    data_txt = data.isoformat()
+    try:
+        r = agenda.horarios_livres(data_txt, servico)
+    except Exception as exc:  # noqa: BLE001
+        return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem consulta ({exc})"
+    if r.get("fechado"):
+        return (
+            f"• {rotulo_dia} {data.strftime('%d/%m')}: FECHADO"
+            f" — {(r.get('mensagem') or '').strip()}"
+        ).strip()
+    livres = r.get("livres_por_barbeiro") or {}
+    if not livres or int(r.get("total_livres") or 0) == 0:
+        return (
+            f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre "
+            f"para {servico}"
+        )
+    pedacos = []
+    for barbeiro, horas in livres.items():
+        if not horas:
+            continue
+        amostra = list(horas[:10])
+        mais = f" (+{len(horas) - 10})" if len(horas) > 10 else ""
+        pedacos.append(f"{barbeiro}: {', '.join(amostra)}{mais}")
+    if not pedacos:
+        return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre para {servico}"
+    return f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}): " + " | ".join(pedacos)
+
+
+def _fatos_preview_salao() -> str:
+    """Preço + horários reais (hoje/amanhã) — preview sem ferramentas."""
+    blocos: list[str] = []
+    try:
+        tabela = db.tabela_servicos_texto() if hasattr(db, "tabela_servicos_texto") else ""
+        if not tabela:
+            servs = db.listar_servicos() or {}
+            tabela = "\n".join(
+                f"• {nome}: R$ {float(preco):.2f}"
+                for nome, (preco, _min) in servs.items()
+            )
+        if tabela:
+            blocos.append("Preços/serviços reais:\n" + tabela.strip())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        endereco = (db.endereco() or "").strip()
+        if endereco:
+            blocos.append(f"Endereço: {endereco}")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        servico = _servico_padrao_preview()
+        hoje = agenda.agora().date()
+        linhas = [
+            f"Agenda REAL (serviço base: {servico}) — use SÓ estes horários; não invente:",
+            _linha_livres_dia(hoje, servico),
+            _linha_livres_dia(hoje + timedelta(days=1), servico),
+        ]
+        # Se o cliente perguntar de outro serviço, ainda assim listamos Corte + Barba
+        # quando existir, pra não mentir duração.
+        outros = [
+            n for n in db.listar_servicos().keys()
+            if n != servico and "corte" in n.lower()
+        ][:1]
+        for outro in outros:
+            linhas.append(_linha_livres_dia(hoje, outro))
+            linhas.append(_linha_livres_dia(hoje + timedelta(days=1), outro))
+        blocos.append("\n".join(linhas))
+    except Exception:  # noqa: BLE001
+        pass
+    if not blocos:
+        return ""
+    return (
+        "[Dados reais do salão — preços e horários abaixo são da agenda de verdade; "
+        "não invente horário/preço; não escreva nomes de ferramentas nem colchetes]\n"
+        + "\n".join(blocos)
+        + "\n"
+    )
+
+
 def preview_resposta_cliente(
     pergunta: str,
     historico: list[dict[str, Any]] | None = None,
@@ -717,8 +840,8 @@ def preview_resposta_cliente(
     """Simula no painel como a IA responderia a um cliente (tom + guardrail).
 
     Usa a config **salva** de Automações + persona real, sem ferramentas e
-    sem gravar conversa — só para o dono comparar tons. Aceita histórico
-    multi-turno do preview (cookie/UI) para conversa mais longa.
+    sem gravar conversa — só para o dono comparar tons. Injeta preços e
+    horários reais da agenda e limpa vazamento de tags de ferramenta.
     """
     texto = (pergunta or "").strip()[:500]
     if not texto:
@@ -742,44 +865,33 @@ def preview_resposta_cliente(
         "\n\n[PAINEL DO DONO — TESTE DE TOM]\n"
         "Responda exatamente como no WhatsApp a um cliente real. "
         "Não diga que é teste, demonstração ou simulação. "
-        "Continue a conversa com base no histórico. "
+        "Neste preview NÃO há ferramentas: NUNCA escreva nomes como "
+        "lembrar_cliente, resolver_data, ver_horarios_livres, agendar, "
+        "nem qualquer texto entre colchetes []. "
+        "Só texto natural de WhatsApp. "
+        "Horário e preço: use APENAS os dados reais injetados na mensagem "
+        "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
+        "confirmar na agenda — não invente. "
         "Se o assunto não for da barbearia, redirecione em uma frase."
     )
-    # Tabela real no contexto — evita inventar preço no preview sem ferramentas.
-    fatos = ""
-    try:
-        tabela = db.tabela_servicos_texto() if hasattr(db, "tabela_servicos_texto") else ""
-        if not tabela:
-            servs = db.listar_servicos() or {}
-            linhas = [
-                f"• {nome}: R$ {float(preco):.2f}"
-                for nome, (preco, _min) in servs.items()
-            ]
-            tabela = "\n".join(linhas)
-        if tabela:
-            fatos = (
-                "[Dados reais do salão — use só isto para preço/serviço; "
-                f"não invente]\n{tabela}\n"
-            )
-    except Exception:  # noqa: BLE001
-        fatos = ""
+    fatos = _fatos_preview_salao()
     hist: list[dict[str, Any]] = []
-    for i, turno in enumerate(prev):
+    for turno in prev:
         if turno["r"] == "c":
-            prefixo = fatos if i == 0 else ""
             hist.append({
                 "role": "user",
-                "parts": [{"text": f"{prefixo}Cliente no WhatsApp: {turno['t']}"}],
+                "parts": [{"text": f"Cliente no WhatsApp: {turno['t']}"}],
             })
         else:
+            # Histórico já limpo; reforça se cookie antigo trouxe tag.
             hist.append({
                 "role": "model",
-                "parts": [{"text": turno["t"]}],
+                "parts": [{"text": _limpar_texto_preview(turno["t"]) or turno["t"]}],
             })
-    prefixo_novo = fatos if not prev else ""
+    # Fatos sempre no turno atual — agenda muda e o preview não chama ferramentas.
     hist.append({
         "role": "user",
-        "parts": [{"text": f"{prefixo_novo}Cliente no WhatsApp: {texto}"}],
+        "parts": [{"text": f"{fatos}Cliente no WhatsApp: {texto}"}],
     })
     try:
         resp = gem.gerar(instrucoes, hist, [])
@@ -787,10 +899,12 @@ def preview_resposta_cliente(
         return {"ok": False, "erro": f"A IA não respondeu: {exc}"}
     partes = []
     for p in (resp or {}).get("parts") or []:
+        if "functionCall" in p:
+            continue
         t = (p.get("text") or "").strip()
         if t:
             partes.append(t)
-    saida = "\n".join(partes).strip()
+    saida = _limpar_texto_preview("\n".join(partes))
     if not saida:
         return {"ok": False, "erro": "A IA devolveu resposta vazia. Tente de novo."}
     cfg = ia()

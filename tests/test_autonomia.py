@@ -566,7 +566,9 @@ def test_preview_resposta_cliente_com_fake(monkeypatch):
         def gerar(self, instrucoes, historico, ferramentas):
             assert ferramentas == []
             assert "TESTE DE TOM" in instrucoes or "tom" in instrucoes.lower()
-            assert historico and "quanto custa" in historico[0]["parts"][0]["text"].lower()
+            assert "não escreva" in instrucoes.lower() or "colchetes" in instrucoes.lower()
+            assert historico and "quanto custa" in historico[-1]["parts"][0]["text"].lower()
+            assert "Agenda REAL" in historico[-1]["parts"][0]["text"]
             return {
                 "role": "model",
                 "parts": [{"text": "Corte tá 45. Quer marcar?"}],
@@ -581,6 +583,41 @@ def test_preview_resposta_cliente_com_fake(monkeypatch):
     assert out["pergunta"] == "quanto custa o corte?"
     assert len(out["turnos"]) == 2
     assert out["turnos"][0]["r"] == "c" and out["turnos"][1]["r"] == "b"
+
+
+def test_preview_remove_vazamento_de_ferramentas(monkeypatch):
+    autonomia.salvar_ia({"personalidade": "custom", "tom": "leve"})
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            return {
+                "role": "model",
+                "parts": [{
+                    "text": (
+                        "[lembrar_cliente nome=Carlos] [resolver_data hoje] "
+                        "[ver_horarios_livres] E aí, Carlos! Hoje tenho horários "
+                        "a partir das 13:00."
+                    ),
+                }],
+            }
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("tem horário hoje?")
+    assert out["ok"] is True
+    assert "[" not in out["resposta"]
+    assert "lembrar_cliente" not in out["resposta"]
+    assert "ver_horarios_livres" not in out["resposta"]
+    assert "Carlos" in out["resposta"] and "13:00" in out["resposta"]
+
+
+def test_limpar_texto_preview_tags():
+    bruto = (
+        "[lembrar_cliente nome=Carlos] [resolver_data hoje] "
+        "[ver_horarios_livres] E aí, Carlos!"
+    )
+    limpo = autonomia._limpar_texto_preview(bruto)
+    assert "[" not in limpo
+    assert "E aí, Carlos!" in limpo
 
 
 def test_preview_resposta_cliente_multi_turno(monkeypatch):
