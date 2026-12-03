@@ -280,6 +280,19 @@ def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tup
         idade = int(agora - float(cached["ts"]))
         return str(cached["b64"]), idade
 
+    # Bot e painel são containers separados: se a sessão já está connecting,
+    # connect() de novo invalida o QR. Sem forcar, só reusa cache ou devolve vazio
+    # (o botão "Gerar QR novo" chama reiniciar_qr / forcar=True).
+    if not forcar:
+        try:
+            st = (estado_conexao(nome) or "").lower()
+        except Exception:  # noqa: BLE001
+            st = "unknown"
+        if st == "connecting":
+            if cached and cached.get("b64"):
+                return str(cached["b64"]), int(agora - float(cached["ts"]))
+            return "", None
+
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if not b64:
@@ -302,18 +315,32 @@ def logout(instance: str | None = None) -> None:
         log.warning("logout: %s", exc)
 
 
-def reiniciar_qr(instance: str | None = None) -> dict:
-    """Desconecta e pede QR novo."""
+def apagar_instancia(instance: str | None = None) -> None:
+    """Remove a instância na Evolution (limpa sessão Baileys corrompida/401)."""
     nome = _inst(instance)
     _limpar_qr_cache(nome)
-    if estado_conexao(nome) == "missing":
-        garantir_instancia(nome)
-        data = conectar(nome)
-        b64 = _extrair_b64(data)
-        if b64:
-            _qr_cache[nome] = {"b64": b64, "ts": time.time()}
-        return data
-    logout(nome)
+    try:
+        r = _req("DELETE", f"/instance/delete/{nome}", timeout=40)
+        if r.status_code >= 300 and r.status_code != 404:
+            log.warning("delete instance %s: %s", r.status_code, r.text[:200])
+        else:
+            time.sleep(1)
+    except requests.RequestException as exc:
+        log.warning("delete instance: %s", exc)
+
+
+def reiniciar_qr(instance: str | None = None) -> dict:
+    """QR novo de verdade: logout + apaga instância + recria + connect.
+
+    Só logout deixava a sessão presa em ``connecting`` (401 Unauthorized do
+    WhatsApp) com QR que não lia. Apagar a instância limpa as chaves Baileys.
+    """
+    nome = _inst(instance)
+    _limpar_qr_cache(nome)
+    if estado_conexao(nome) != "missing":
+        logout(nome)
+        apagar_instancia(nome)
+    garantir_instancia(nome)
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if b64:
@@ -401,11 +428,16 @@ def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
         ):
             st = estado_conexao(nome)
             log.warning("WhatsApp %s estado=%s — religando antes de reenviar", nome, st)
+            # connecting: novo connect() piora o flap; deixa a outbox esperar.
+            if (st or "").lower() == "connecting":
+                raise ErroEnvio(ultimo or f"estado={st}")
             try:
                 # connecting = aguardando QR; connect de novo só atrapalha o scan.
                 if st not in ("open", "connecting"):
                     conectar(nome)
                     time.sleep(2.0)
+            except ErroEnvio:
+                raise
             except Exception:  # noqa: BLE001
                 log.exception("falha ao religar %s", nome)
             time.sleep(0.8 + tentativa)

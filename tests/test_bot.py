@@ -33,6 +33,8 @@ def ambiente(tmp_path, monkeypatch):
     atendente._recentes.clear()
     tenancy.definir_salao(1)
     db.criar_tabelas()
+    # Testes de agenda antigos assumem almoço 12–13; no painel real sem cadastro = sem pausa.
+    db.salvar_almoco_salao(modo="fixo", fixo={"inicio": "12:00", "fim": "13:00"})
 
 
 class FakeIA:
@@ -64,6 +66,18 @@ def test_almoco_e_folga():
     assert livres["Rafael"][0] == "08:00" and livres["Rafael"][-1] == "16:30"
 
 
+def test_sem_almoco_lista_do_abre_ao_fecha():
+    """Sem almoço cadastrado → vagos contínuos dentro do expediente."""
+    db.salvar_almoco_salao(modo="fixo", fixo=None, por_dia={})
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    livres = r["livres_por_barbeiro"]["Rafael"]
+    assert "12:00" in livres and "12:30" in livres
+    assert livres[0] == "08:00" and livres[-1] == "16:30"
+    assert agenda._intervalo_almoco(
+        datetime.fromisoformat(SABADO).date(), "Rafael",
+    ) is None
+
+
 def test_dia_todo_vago_pede_horario_do_cliente():
     r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
     assert r["dia_todo_vago"] is True and r["total_ocupados"] == 0
@@ -77,6 +91,17 @@ def test_dia_todo_vago_pede_horario_do_cliente():
     r2 = agenda.horarios_livres(SABADO, "Corte", "Rafael")
     assert r2["dia_todo_vago"] is False and r2["total_ocupados"] >= 1
     assert "2 ou 3" in r2["mensagem"] or "pergunte" in r2["mensagem"].lower()
+
+
+def test_dia_todo_vago_falso_com_reserva_temp():
+    """Pré-reserva ativa ocupa faixa: não pode dizer 'dia todo livre'."""
+    db.reservar_horario_temp(
+        "5575111111111", "Rafael", f"{SABADO} 14:00", f"{SABADO} 14:30", ttl_seg=120,
+    )
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    assert r["dia_todo_vago"] is False
+    assert "14:00" not in r["livres_por_barbeiro"]["Rafael"]
+    db.liberar_reservas_telefone("5575111111111")
 
 
 def test_hoje_nao_oferece_horario_passado():
@@ -192,7 +217,10 @@ def test_interpretar_data_nao_alucina_dia_semana():
 
 
 def test_remarcar_e_lista_de_espera():
+    from barbearia import autonomia
+
     # sábado do Diego lotado por um cliente; outro entra na espera
+    autonomia.salvar_fila({"avisar_espera": True})
     ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
     ferramentas.executar("entrar_lista_espera", {"data": SABADO, "servico": "Corte", "barbeiro": "Diego"}, "espera")
     enviados = []
@@ -212,6 +240,24 @@ def test_cancelar_so_o_proprio():
     assert ferramentas.executar("cancelar_agendamento", {"id": ag["id"]}, TEL)["ok"]
 
 
+def test_historico_recente_atendido_falta_cancelou(monkeypatch):
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 8, 0))
+    feito = agenda.agendar(TEL, "Ana", "2026-11-19", "09:00", "Corte", "Rafael")
+    falta = agenda.agendar("5575999990000", "Beto", "2026-11-19", "10:00", "Corte", "Rafael")
+    cancel = agenda.agendar("5575888880000", "Cia", SABADO, "11:00", "Corte", "Diego")
+    futuro = agenda.agendar("5575777770000", "Futuro", SABADO, "14:00", "Corte", "Diego")
+    agenda.marcar_falta(falta["id"])
+    agenda.cancelar("5575888880000", cancel["id"])
+    # depois das 10:30 do dia 19: o das 09:00 já é atendido; sábado ainda futuro
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 12, 0))
+    hist = agenda.historico_recente(45)
+    rotulos = {i["id"]: i["rotulo"] for i in hist}
+    assert rotulos[feito["id"]] == "Atendido"
+    assert rotulos[falta["id"]] == "Faltou"
+    assert rotulos[cancel["id"]] == "Cancelou"
+    assert futuro["id"] not in rotulos
+
+
 def test_fidelidade(monkeypatch):
     for i in range(3):
         agenda.agendar(TEL, "Ana", SABADO, f"0{8 + i}:00", "Corte", "Rafael")
@@ -221,6 +267,9 @@ def test_fidelidade(monkeypatch):
 
 
 def test_lembretes(monkeypatch):
+    from barbearia import autonomia
+
+    autonomia.salvar_lembrete({"modo": "automatico"})
     agenda.agendar(TEL, "Carlos Souza", "2026-11-20", "15:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 18, 30))
     bot = Atendente(FakeIA([]))
@@ -443,7 +492,7 @@ def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
     assert n == 1
     assert db.contar_fila_envio() == 0
 
-    # falha → volta pra fila com tentativa
+    # falha de conexão → adia sem queimar tentativa (flap)
     db.enfileirar_envio(TEL, "segunda tentativa", instance="barbearia", erro="x", delay_seg=0)
     with db.conexao() as con:
         con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
@@ -455,7 +504,19 @@ def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
     assert operacao.drenar_fila(1, "barbearia") == 0
     assert db.contar_fila_envio() == 1
     pend = db.pendentes_envio(agora=_time.time() + 999)
-    assert pend and pend[0]["tentativas"] >= 1
+    assert pend and int(pend[0]["tentativas"]) == 0
+
+    # erro de negócio → incrementa tentativa
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
+
+    def falha_negocio(*a, **k):
+        raise ErroEnvio("400: invalid number")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha_negocio)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    pend2 = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend2 and int(pend2[0]["tentativas"]) >= 1
 
 
 def test_gemini_preserva_thought_signature():
@@ -731,7 +792,7 @@ def test_avaliacao_pos_atendimento(monkeypatch):
 
     monkeypatch.setenv("TELEFONE_DONO", "dono")
     # texto fixo: montar_aviso não consome o FakeIA (estilo ia chamaria Gemini antes)
-    autonomia.salvar_pos({"estilo": "fixo"})
+    autonomia.salvar_pos({"estilo": "fixo", "modo": "automatico"})
     agenda.agendar(TEL, "Marcos Lima", SABADO, "09:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
     enviados = []
@@ -781,6 +842,9 @@ def test_followup_conversa_esquecida(monkeypatch):
     """Conversa parada no meio do agendamento recebe um toque; não repete; respeita quem já marcou."""
     import time as _time
 
+    from barbearia import autonomia
+
+    autonomia.salvar_followup({"modo": "automatico"})
     ia = FakeIA([
         ("ver_horarios_livres", {"data": SABADO, "servico": "Corte", "barbeiro": "Rafael"}),
         "Sábado com o Rafael tenho 08:00 e 09:00.\n\nQual fica melhor?",
@@ -810,8 +874,10 @@ def test_followup_cliente_sem_resposta_do_bot():
     """Se o cliente falou e o bot não devolveu texto, retoma em ~90s."""
     import time as _time
 
+    from barbearia import autonomia
     from barbearia.atendente import _cliente_aguardando_resposta
 
+    autonomia.salvar_followup({"modo": "automatico"})
     hist = [{"role": "user", "parts": [{"text": "quero marcar corte"}]}]
     assert _cliente_aguardando_resposta(hist) is True
     db.salvar_conversa(TEL, hist, _time.time() - 120)
@@ -819,6 +885,33 @@ def test_followup_cliente_sem_resposta_do_bot():
     msgs = Atendente(FakeIA([])).mensagens_programadas()
     assert len(msgs) == 1 and msgs[0][0] == TEL
     assert "tô aqui" in msgs[0][1].lower() or "demora" in msgs[0][1].lower() or "voltei" in msgs[0][1].lower()
+
+
+def test_followup_e_lembrete_desligados_por_padrao():
+    from barbearia import autonomia
+
+    assert autonomia.lembrete().get("modo") == "manual"
+    assert autonomia.pos().get("modo") == "off"
+    assert autonomia.followup().get("modo") == "off"
+    assert autonomia.fila().get("avisar_espera") is False
+    assert Atendente(FakeIA([])).mensagens_programadas() == []
+
+
+def test_garantir_disparos_seguros_limpa_fila_uma_vez():
+    from barbearia import autonomia
+
+    autonomia.salvar_lembrete({"modo": "automatico"})
+    autonomia.salvar_pos({"modo": "automatico"})
+    autonomia.salvar_followup({"modo": "automatico"})
+    autonomia.salvar_fila({"avisar_espera": True})
+    db.enfileirar_envio(TEL, "spam antigo", delay_seg=0)
+    assert autonomia.garantir_disparos_seguros() is True
+    assert autonomia.lembrete()["modo"] == "manual"
+    assert autonomia.pos()["modo"] == "off"
+    assert autonomia.followup()["modo"] == "off"
+    assert autonomia.fila()["avisar_espera"] is False
+    assert db.contar_fila_envio() == 0
+    assert autonomia.garantir_disparos_seguros() is False  # só uma vez
 
 
 def test_persona_sempre_ve_agendamentos_pendentes():
@@ -1051,10 +1144,11 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and db.eh_sem_bot("75988887777")
     r = _post(c, "/sem-chat/remover", data={"telefone": "75988887777"}, follow_redirects=False)
     assert r.status_code == 303 and not db.eh_sem_bot("75988887777")
-    # tabela de valores: adicionar / salvar / remover com botões
+    # serviços: preço + tempo (min) — agenda usa a duração
     servicos_html = c.get("/servicos")
     assert servicos_html.status_code == 200
-    assert "Tabela de valores" in servicos_html.text
+    assert "Serviços" in servicos_html.text
+    assert "Tempo (min)" in servicos_html.text
     assert "Adicionar serviço" in servicos_html.text
     assert "Remover" in servicos_html.text
     r = _post(c,
@@ -1069,13 +1163,13 @@ def test_painel(monkeypatch):
         data={
             "nome": ["Corte", "Barba", "Corte kids"],
             "preco": ["42", "22.5", "40"],
-            "minutos": ["30", "30", "30"],
+            "minutos": ["45", "25", "30"],
         },
         follow_redirects=False,
     )
     assert r.status_code == 303 and "ok=1" in r.headers["location"]
-    assert db.listar_servicos()["Corte"] == (42.0, 30)
-    assert db.listar_servicos()["Barba"] == (22.5, 30)
+    assert db.listar_servicos()["Corte"] == (42.0, 45)
+    assert db.listar_servicos()["Barba"] == (22.5, 25)
     r = _post(c, "/servicos/remover", data={"nome": "Corte kids"}, follow_redirects=False)
     assert r.status_code == 303 and "ok=rm" in r.headers["location"]
     assert "Corte kids" not in db.listar_servicos()
@@ -1133,7 +1227,7 @@ def test_painel(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "segredo")
     monkeypatch.setenv(
         "GOOGLE_REDIRECT_URI",
-        "https://barbearia.condoorganize.com/integracoes/google/callback",
+        "https://barbergestao.universalizeautomacao.com.br/integracoes/google/callback",
     )
     integ2 = c.get("/integracoes")
     assert "Conectar Google Agenda" in integ2.text
@@ -1267,19 +1361,62 @@ def test_painel_whatsapp_qr(monkeypatch):
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
     chamado = {"logout": 0, "conectar": 0}
+    evo._qr_cache.clear()
 
     def _logout(instance=None):
         chamado["logout"] += 1
+        evo._limpar_qr_cache(instance)
 
     def _conectar(instance=None):
         chamado["conectar"] += 1
-        return {}
+        return {"base64": "data:image/png;base64,QUFBQQ=="}
 
     monkeypatch.setattr(evo, "logout", _logout)
     monkeypatch.setattr(evo, "conectar", _conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
     r = _post(c, "/whatsapp/desconectar", follow_redirects=False)
     assert r.status_code == 303 and "/whatsapp" in r.headers["location"]
     assert chamado["logout"] == 1 and chamado["conectar"] == 1
+    assert evo._qr_cache, "desconectar deve cachear o QR retornado pelo connect"
+
+
+def test_desconectar_whatsapp_cacheia_qr_em_connecting(monkeypatch):
+    """P0: desconectar nao pode deixar connecting sem QR no cache do painel."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import evolution as evo
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    evo._qr_cache.clear()
+    chamados = {"connect": 0}
+
+    monkeypatch.setattr(evo, "logout", lambda instance=None: evo._limpar_qr_cache(instance))
+
+    def _conectar(instance=None):
+        chamados["connect"] += 1
+        return {"base64": "data:image/png;base64,QUFBQQ=="}
+
+    monkeypatch.setattr(evo, "conectar", _conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(c, "/whatsapp/desconectar", follow_redirects=False)
+    assert r.status_code == 303
+    assert chamados["connect"] == 1
+    b64, idade = evo.obter_qr_base64("barbearia")  # sem forcar
+    assert b64 and idade is not None and idade >= 0
+    assert chamados["connect"] == 1  # reusa cache; nao thrash
+    st = evo.status_para_painel("barbearia")
+    assert st.get("temQr") is True and st.get("estado") == "connecting"
+    monkeypatch.setattr(
+        evo, "qr_png_bytes",
+        lambda instance=None: __import__("base64").b64decode("QUFBQQ=="),
+    )
+    pagina = c.get("/whatsapp")
+    assert pagina.status_code == 200 and "Escaneie o QR" in pagina.text
+    assert "Aguardando o QR" not in pagina.text
 
 
 def test_evolution_extrair_mensagem():
@@ -1620,6 +1757,33 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert "Cliente do Diego" in home2  # vê a agenda
     assert f"name=id value={outro['id']}" not in home2  # sem botões no card alheio
     assert f"name=id value={marcado[0]['id']}" in home2  # age no próprio
+    assert "Meu resultado" in home2
+    assert TEL not in home2  # telefone do Diego mascarado
+    assert "••••" in home2
+
+
+def test_whatsapp_connecting_sem_qr_orienta_gerar(monkeypatch):
+    """Connecting sem cache não pode mentir 'Evolution gerando' em loop."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import evolution as evo
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    evo._qr_cache.clear()
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "conectar", lambda instance=None: (_ for _ in ()).throw(AssertionError("não connect")))
+    monkeypatch.setattr(
+        evo, "status_para_painel",
+        lambda instance=None: {"conectado": False, "temQr": False, "estado": "connecting"},
+    )
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = c.get("/whatsapp")
+    assert r.status_code == 200
+    assert "Gerar QR novo" in r.text
+    assert "connecting" in r.text.lower()
+    assert "Aguardando o QR… a Evolution ainda está gerando." not in r.text
 
 
 def test_painel_senha_env_nao_sobrescreve_hash(monkeypatch):
@@ -1705,6 +1869,7 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
         return {"base64": f"data:image/png;base64,QUSE{chamados['n']}"}
 
     monkeypatch.setattr(evo, "conectar", _fake_conectar)
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "close")
     b1, idade1 = evo.obter_qr_base64("salao-teste")
     b2, idade2 = evo.obter_qr_base64("salao-teste")
     assert chamados["n"] == 1
@@ -1712,6 +1877,48 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
 
     b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
+
+
+def test_reiniciar_qr_apaga_instancia_presa(monkeypatch):
+    """Gerar QR novo limpa sessão 401/connecting e recria a instância."""
+    from barbearia import evolution as evo
+
+    evo._qr_cache.clear()
+    passos: list[str] = []
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "logout", lambda instance=None: passos.append("logout"))
+    monkeypatch.setattr(evo, "apagar_instancia", lambda instance=None: passos.append("delete"))
+    monkeypatch.setattr(evo, "garantir_instancia", lambda instance=None: passos.append("create"))
+    monkeypatch.setattr(
+        evo, "conectar",
+        lambda instance=None: (passos.append("connect") or {"base64": "data:image/png;base64,QQ=="}),
+    )
+    data = evo.reiniciar_qr("salao-teste")
+    assert passos == ["logout", "delete", "create", "connect"]
+    assert data.get("base64")
+    assert evo._qr_cache["salao-teste"]["b64"]
+
+
+def test_qr_painel_nao_conecta_em_connecting(monkeypatch):
+    """Painel com cache vazio em connecting não chama connect (evita thrash vs bot)."""
+    from barbearia import evolution as evo
+
+    evo._qr_cache.clear()
+    chamados = {"n": 0}
+
+    def _fake_conectar(instance=None):
+        chamados["n"] += 1
+        return {"base64": "x"}
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "conectar", _fake_conectar)
+    b64, idade = evo.obter_qr_base64("salao-teste")
+    assert b64 == "" and idade is None and chamados["n"] == 0
+    st = evo.status_para_painel("salao-teste")
+    assert st.get("estado") == "connecting" and st.get("temQr") is False and chamados["n"] == 0
+    b2, _ = evo.obter_qr_base64("salao-teste", forcar=True)
+    assert chamados["n"] == 1 and b2 == "x"
 
 
 def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
@@ -1757,8 +1964,405 @@ def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
     assert not evo.eh_eco_envio(TEL, "mensagem do dono diferente")
 
 
+def test_admin_definir_salao_none_nao_herda_env(monkeypatch):
+    """definir_salao(None) no painel admin não pode cair no SALAO_ID do processo."""
+    from barbearia import db, tenancy
+
+    monkeypatch.setenv("SALAO_ID", "1")
+    tenancy.definir_salao(1)
+    db.salvar_config("nome_salao", "Antes")
+    tenancy.definir_salao(None)
+    assert tenancy.salao_id(obrigatorio=False) is None
+    with pytest.raises(tenancy.SemSalao):
+        tenancy.salao_id(obrigatorio=True)
+    with pytest.raises(tenancy.SemSalao):
+        db.salvar_config("nome_salao", "AlteradoViaAdmin")
+    tenancy.definir_salao(1)
+    assert db.nome_salao() == "Antes"
+
+
 def test_instance_evolution_nao_pode_colidir():
     from barbearia import contas
     sid2 = contas.criar_salao("loja-inst", "Loja Inst", "Rua Y", "5575990002222")
     with pytest.raises(ValueError, match="já está"):
         contas._assert_instance_livre(contas.instance_evolution(1), sid2)
+
+
+def test_webhook_sem_instance_nao_cai_no_salao_1_com_multi():
+    """P0 tenancy: com 2+ salões, payload sem instance não processa no salão 1."""
+    import bot_whatsapp
+    from barbearia import contas
+
+    sid2 = contas.criar_salao("centro-wh", "Centro WH", "Rua Z", "5575990003333")
+    assert sid2 != 1
+    assert len(contas.listar_saloes(apenas_ativos=True)) >= 2
+
+    visto = []
+
+    class _Pool:
+        def submit(self, fn, *a, **k):
+            visto.append(a)
+
+    bot_whatsapp._pool = _Pool()
+    bot_whatsapp._vistos.clear()
+
+    payload = {
+        "event": "messages.upsert",
+        # sem instance / instanceName
+        "data": {
+            "key": {
+                "remoteJid": f"{TEL}@s.whatsapp.net",
+                "fromMe": False,
+                "id": "SEM-INST-1",
+            },
+            "message": {"conversation": "oi sem instance"},
+            "messageType": "conversation",
+        },
+    }
+    bot_whatsapp.tratar_mensagem(payload)
+    assert visto == []
+    assert bot_whatsapp._instance_do_webhook(payload) is None
+
+    # com instance do salão 2, roteia certo
+    payload["instance"] = contas.instance_evolution(sid2)
+    payload["data"]["key"]["id"] = "COM-INST-2"
+    bot_whatsapp.tratar_mensagem(payload)
+    assert len(visto) == 1 and visto[0][2] == sid2
+
+
+def test_webhook_legado_um_salao_aceita_fallback_instance(monkeypatch):
+    """Instalação antiga (1 salão): sem instance no payload ainda usa EVOLUTION_INSTANCE."""
+    import bot_whatsapp
+    from barbearia import contas
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(evo, "INSTANCE", "barbearia")
+    assert [s["id"] for s in contas.listar_saloes(apenas_ativos=True)] == [1]
+    assert bot_whatsapp._instance_do_webhook({"event": "messages.upsert"}) == "barbearia"
+
+
+def test_assert_instance_livre_bloqueia_salao_inativo():
+    from barbearia import contas
+
+    sid2 = contas.criar_salao("velha-inst", "Velha", "Rua W", "5575990004444")
+    nome = contas.instance_evolution(sid2)
+    contas.desativar_salao(sid2)
+    sid3 = contas.criar_salao("nova-inst", "Nova", "Rua V", "5575990005555")
+    with pytest.raises(ValueError, match="inativo"):
+        contas._assert_instance_livre(nome, sid3)
+
+
+def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
+    """estado=connecting: enfileira na hora; garantir_conexao não chama connect."""
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    chamados = {"send": 0, "connect": 0}
+
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(
+        operacao.evo, "conectar",
+        lambda instance=None: chamados.__setitem__("connect", chamados["connect"] + 1) or {},
+    )
+
+    def boom(*a, **k):
+        chamados["send"] += 1
+        raise ErroEnvio("should not run")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", boom)
+
+    ok = operacao.enviar_ou_enfileirar(TEL, "Oi, fila connecting", instance="barbearia", salao_id=1)
+    assert ok is False
+    assert chamados["send"] == 0
+    assert db.contar_fila_envio(1) == 1
+    assert operacao.garantir_conexao("barbearia") == "connecting"
+    assert chamados["connect"] == 0
+    assert operacao.drenar_fila(1, "barbearia") == 0
+
+
+def test_drenar_flap_nao_queima_tentativa(monkeypatch):
+    """Erro de conexão na drenagem adia sem incrementar tentativas."""
+    import time as _time
+
+    from barbearia import operacao
+    from barbearia.evolution import ErroEnvio
+
+    eid = db.enfileirar_envio(TEL, "reenvio flap", instance="barbearia", erro="x", delay_seg=0)
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0, tentativas = 0 WHERE id = ?", (eid,))
+
+    monkeypatch.setattr(operacao, "garantir_conexao", lambda instance: "open")
+
+    def falha(*a, **k):
+        raise ErroEnvio("Connection Closed 1006")
+
+    monkeypatch.setattr(operacao.evo, "enviar_texto", falha)
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    pend = db.pendentes_envio(agora=_time.time() + 999)
+    assert pend and int(pend[0]["tentativas"]) == 0
+    assert db.contar_fila_envio(1) == 1
+
+
+def test_health_nao_enumera_saloes_nem_instances(monkeypatch):
+    """ /health redigido: sem lista de salão/instance (evita enumeração). """
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(
+        bot_whatsapp.contas, "listar_saloes",
+        lambda apenas_ativos=True: [{"id": 1, "nome": "X"}],
+    )
+    monkeypatch.setattr(bot_whatsapp.contas, "instance_evolution", lambda sid: "segredo-inst")
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(db, "contar_fila_envio", lambda salao_id=None: 3)
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "x")
+
+    body = bot_whatsapp.health()
+    assert set(body) <= {"ok", "saloes_ativos", "com_alerta", "webhook_protegido"}
+    blob = str(body)
+    assert "segredo-inst" not in blob
+    assert "salao_id" not in blob
+    assert body["ok"] is False and body["com_alerta"] == 1
+
+
+def test_reabre_programada_clube(monkeypatch):
+    """Falha após claim da cobrança do clube deve reabrir o dia."""
+    from barbearia import autonomia
+    from barbearia.atendente import Atendente
+
+    autonomia.salvar_clube({
+        "ativo": True, "cobranca_modo": "automatico", "dias_antes_cobranca": 5,
+        "estilo": "fixo", "modelo_cobranca": "Oi {nome} pague {valor}", "pix": "pix@x",
+    })
+    with db.conexao() as con:
+        cur = con.execute(
+            """INSERT INTO clube_planos (salao_id, nome, valor_mensal, ativo)
+               VALUES (1, 'Mensal', 50, 1)"""
+        )
+        pid = int(cur.lastrowid)
+        cur = con.execute(
+            """INSERT INTO clube_membros
+               (salao_id, telefone, nome, plano_id, valor, dia_cobranca, inicio,
+                proximo_vencimento, ativo)
+               VALUES (1, ?, 'Gui', ?, 50, 10, '2026-11-01', '2026-11-20', 1)""",
+            (TEL, pid),
+        )
+        mid = int(cur.lastrowid)
+
+    bot = Atendente(FakeIA([]), enviar=lambda t, x: (_ for _ in ()).throw(RuntimeError("down")))
+    # claim manual + reopen path
+    autonomia.marcar_cobranca_enviada(mid)
+    with db.conexao() as con:
+        row = dict(con.execute("SELECT ultima_cobranca_em FROM clube_membros WHERE id=?", (mid,)).fetchone())
+    assert row["ultima_cobranca_em"]
+    bot._reabrir_programada({"tipo": "clube", "id": mid})
+    with db.conexao() as con:
+        row2 = dict(con.execute("SELECT ultima_cobranca_em FROM clube_membros WHERE id=?", (mid,)).fetchone())
+    assert row2["ultima_cobranca_em"] in (None, "")
+
+
+def test_dono_admin_403_html_sem_salao(monkeypatch):
+    """Dono em /admin recebe 403 HTML (não 500 por nav/clube sem salão)."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app, raise_server_exceptions=True)
+    _login_painel(c)
+    r = c.get("/admin")
+    assert r.status_code == 403
+    assert "Sem permissão" in r.text
+
+
+def test_trocar_horarios_so_dono(monkeypatch):
+    """Barbeiro não troca horários via POST mesmo conhecendo os IDs."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    _post(dono, "/profissionais/acesso", data={
+        "barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12",
+    })
+    a = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    b = agenda.agendar("5575999000111", "Bia", SABADO, "11:00", "Corte", "Rafael")
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    assert _post(barb, "/login", data={
+        "username": "rafael", "senha": "rafa12", "next": "/",
+    }, follow_redirects=False).status_code == 303
+    barb.get("/")
+    r = _post(barb, "/agenda/trocar", data={
+        "id_a": str(a["id"]), "id_b": str(b["id"]), "data": SABADO,
+    }, follow_redirects=False)
+    assert r.status_code == 403
+    assert agenda.obter_agendamento(a["id"])["inicio"].endswith("10:00")
+    assert agenda.obter_agendamento(b["id"])["inicio"].endswith("11:00")
+    assert contas.autenticar("rafael", "rafa12")
+
+
+def test_ics_barbeiro_so_propria_agenda(monkeypatch):
+    """Barbeiro baixa .ics só com os próprios clientes."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    dono = TestClient(painel.app)
+    _login_painel(dono)
+    _post(dono, "/profissionais/acesso", data={
+        "barbeiro_nome": "Rafael", "username": "rafael", "senha": "rafa12",
+    })
+    agenda.agendar(TEL, "ClienteRafa", SABADO, "10:00", "Corte", "Rafael")
+    agenda.agendar("5575999000222", "ClienteDiego", SABADO, "10:00", "Corte", "Diego")
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    _post(barb, "/login", data={"username": "rafael", "senha": "rafa12", "next": "/"},
+          follow_redirects=False)
+    ics = barb.get("/calendario/baixar.ics")
+    assert ics.status_code == 200
+    assert "ClienteRafa" in ics.text
+    assert "ClienteDiego" not in ics.text
+    assert "Diego" not in ics.text
+
+
+def test_sessao_cai_ao_trocar_senha(monkeypatch):
+    """Cookie antigo deixa de valer depois que a senha muda no banco."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    assert c.get("/").status_code == 200
+    contas.alterar_senha("dono", "nova88")
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code == 303
+    assert "/login" in (r.headers.get("location") or "")
+
+
+def test_painel_secret_impede_forja_com_senha(monkeypatch, tmp_path):
+    """Com PAINEL_SECRET, HMAC baseado em PAINEL_SENHA não autentica."""
+    import hashlib
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    monkeypatch.setenv("PAINEL_SECRET", "segredo-dedicado-de-teste-xyz")
+    contas.garantir_plataforma()
+    h = contas.senha_hash_de("dono")
+    fp = hashlib.sha256(h.encode()).hexdigest()[:16]
+    dados = f"dono|dono|1|{int(time.time())}|{fp}"
+
+    def _assina(mat: str) -> str:
+        dig = hashlib.sha256(f"barbearia-painel|{mat}".encode()).digest()
+        return hmac.new(dig, dados.encode(), hashlib.sha256).hexdigest()
+
+    forjado_senha = f"{dados}.{_assina('s3nha|admin123')}"
+    ok_secret = f"{dados}.{_assina('segredo-dedicado-de-teste-xyz')}"
+    r_bad = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: forjado_senha}).get(
+        "/", follow_redirects=False,
+    )
+    r_ok = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: ok_secret}).get(
+        "/", follow_redirects=False,
+    )
+    assert r_bad.status_code == 303 and "/login" in (r_bad.headers.get("location") or "")
+    assert r_ok.status_code == 200
+
+
+def test_hmac_nao_usa_painel_senha_sem_secret(monkeypatch, tmp_path):
+    """Sem PAINEL_SECRET o app usa arquivo local — senha do .env não assina cookie."""
+    import hashlib
+    import hmac
+    import time
+
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import contas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    monkeypatch.setenv("ADMIN_SENHA", "admin123")
+    monkeypatch.delenv("PAINEL_SECRET", raising=False)
+    # Garante que o arquivo de segredo nasce no tmp do teste (ao lado do DB).
+    contas.garantir_plataforma()
+    c = TestClient(painel.app)
+    _login_painel(c)
+    assert (tmp_path / ".painel_secret").is_file()
+    h = contas.senha_hash_de("dono")
+    fp = hashlib.sha256(h.encode()).hexdigest()[:16]
+    dados = f"dono|dono|1|{int(time.time())}|{fp}"
+    dig = hashlib.sha256(b"barbearia-painel|s3nha|admin123").digest()
+    forjado = f"{dados}.{hmac.new(dig, dados.encode(), hashlib.sha256).hexdigest()}"
+    r = TestClient(painel.app, cookies={painel.COOKIE_SESSAO: forjado}).get(
+        "/", follow_redirects=False,
+    )
+    assert r.status_code == 303 and "/login" in (r.headers.get("location") or "")
+    assert c.get("/").status_code == 200
+
+
+def test_csrf_403_grava_cookie_e_origem(monkeypatch):
+    """403 de CSRF já devolve cookie novo; Origin divergente também bloqueia."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = c.post(
+        "/salao",
+        data={"nome": "Hack", "endereco": "x", "telefone_dono": "5575999990000"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 403
+    assert "painel_csrf=" in (r.headers.get("set-cookie") or "")
+    novo = c.cookies.get(painel.COOKIE_CSRF)
+    assert novo
+    r_ok = c.post(
+        "/salao",
+        data={
+            "nome": "Ok CSRF refresh",
+            "endereco": "Rua C, 3",
+            "telefone_dono": "5575999990000",
+            "csrf_token": novo,
+        },
+        follow_redirects=False,
+    )
+    assert r_ok.status_code == 303 and db.nome_salao() == "Ok CSRF refresh"
+
+    r_origem = c.post(
+        "/salao",
+        data={
+            "nome": "Evil",
+            "endereco": "x",
+            "telefone_dono": "5575999990000",
+            "csrf_token": _csrf(c),
+        },
+        headers={"Origin": "https://evil.example"},
+        follow_redirects=False,
+    )
+    assert r_origem.status_code == 403
+    assert "origem" in r_origem.text.lower()
+
+
+def test_remarcar_mesmo_horario_nao_conflita_consigo():
+    """Remarcar para o próprio slot (ou sobreposição do próprio id) não falha."""
+    marcado = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    # mesmo horário / mesma duração — sem except_ids isso bloqueava
+    r = agenda.remarcar(TEL, marcado["id"], SABADO, "10:00", "Rafael")
+    assert r["ok"] is True
+    novo = agenda.obter_agendamento(r["novo"]["id"])
+    assert novo["inicio"].endswith("10:00")

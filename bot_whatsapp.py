@@ -243,10 +243,29 @@ def _payload_mensagem(payload: dict) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _instance_do_webhook(payload: dict) -> str | None:
+    """Resolve a instância do payload. Sem nome claro, não inventa salão.
+
+    Em instalação de um salão só, ainda aceita o fallback EVOLUTION_INSTANCE
+    (legado). Com 2+ salões ativos, evento sem instância é descartado — senão
+    tudo caía no salão 1 (barbearia) e misturava tenants.
+    """
+    instance = evo.instancia_do_payload(payload)
+    if instance:
+        return instance
+    ativos = contas.listar_saloes(apenas_ativos=True)
+    if len(ativos) == 1:
+        return (evo.INSTANCE or "").strip() or None
+    return None
+
+
 def tratar_mensagem(payload: dict) -> None:
     try:
         ev = _evento_nome(payload)
-        instance = evo.instancia_do_payload(payload) or evo.INSTANCE
+        instance = _instance_do_webhook(payload)
+        if not instance:
+            log.warning("Webhook sem instância reconhecível — ignorado (ev=%s)", ev or "?")
+            return
         salao_id = contas.salao_da_instance(instance)
 
         # Sessão oscilou: religa e tenta destravar a fila na hora
@@ -254,6 +273,14 @@ def tratar_mensagem(payload: dict) -> None:
             if not salao_id:
                 return
             log.warning("CONNECTION_UPDATE salão %s instance=%s", salao_id, instance)
+            token = tenancy.definir_salao(int(salao_id))
+            try:
+                from barbearia import autonomia
+                autonomia.garantir_disparos_seguros()
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_disparos_seguros no CONNECTION_UPDATE salão %s", salao_id)
+            finally:
+                tenancy.limpar_salao(token)
             try:
                 info = operacao.ciclo_salao({"id": salao_id})
                 log.info("Pós-conexão salão %s: %s", salao_id, info)
@@ -361,13 +388,25 @@ async def lifespan(_app: FastAPI):
         log.exception("Falha geral ao preparar Evolution")
     # Religar + drenar fila + retomar conversas no boot
     try:
+        from barbearia import autonomia
         for salao in contas.listar_saloes(apenas_ativos=True):
+            sid = int(salao["id"])
+            token = tenancy.definir_salao(sid)
+            try:
+                if autonomia.garantir_disparos_seguros():
+                    log.info(
+                        "Salão %s: disparos frios desligados (lembrete/pós/follow-up/espera)",
+                        sid,
+                    )
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_disparos_seguros salão %s", sid)
+            finally:
+                tenancy.limpar_salao(token)
             try:
                 info = operacao.ciclo_salao(salao)
                 log.info("Boot operação salão %s: %s", salao.get("id"), info)
             except Exception:  # noqa: BLE001
                 log.exception("Boot operação salão %s", salao.get("id"))
-            sid = int(salao["id"])
             instance = contas.instance_evolution(sid)
             token = tenancy.definir_salao(sid)
             try:

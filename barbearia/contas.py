@@ -91,6 +91,7 @@ def autenticar(username: str, senha: str) -> dict[str, Any] | None:
         "papel": row["papel"],
         "salao_id": row["salao_id"],
         "barbeiro_nome": row["barbeiro_nome"],
+        "senha_hash": row["senha_hash"],
     }
 
 
@@ -153,18 +154,23 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
 
 
 def _assert_instance_livre(nome: str, salao_id: int) -> None:
+    """Bloqueia colisão mesmo com salão inativo (índice único no banco)."""
     nome_l = (nome or "").strip().lower()
     if not nome_l:
         return
     with db.conexao() as con:
         row = con.execute(
-            """SELECT id FROM saloes
-               WHERE lower(evolution_instance) = ? AND id != ? AND ativo = 1""",
+            """SELECT id, ativo FROM saloes
+               WHERE lower(evolution_instance) = ? AND id != ?
+                 AND evolution_instance IS NOT NULL
+                 AND trim(evolution_instance) != ''""",
             (nome_l, int(salao_id)),
         ).fetchone()
         if row:
+            estado = "ativo" if row["ativo"] else "inativo"
             raise ValueError(
-                f"Instância WhatsApp '{nome}' já está ligada ao salão {int(row['id'])}."
+                f"Instância WhatsApp '{nome}' já está ligada ao salão "
+                f"{int(row['id'])} ({estado})."
             )
 
 
@@ -391,6 +397,16 @@ def obter_usuario(username: str) -> dict[str, Any] | None:
             ((username or "").strip().lower(),),
         ).fetchone()
     return dict(row) if row else None
+
+
+def senha_hash_de(username: str) -> str | None:
+    """Hash armazenado — só para invalidar sessão após troca de senha."""
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT senha_hash FROM usuarios WHERE lower(username) = ?",
+            ((username or "").strip().lower(),),
+        ).fetchone()
+    return row["senha_hash"] if row else None
 
 
 def acesso_barbeiro(salao_id: int, barbeiro_nome: str) -> dict[str, Any] | None:

@@ -559,6 +559,32 @@ def marcar_envio_falha(envio_id: int, erro: str, *, delay_seg: float = 15.0) -> 
         )
 
 
+def adiar_envio(envio_id: int, erro: str, *, delay_seg: float = 8.0) -> None:
+    """Adia reenvio sem incrementar tentativas (flap de conexão)."""
+    import time as _time
+    agora = _time.time()
+    with conexao() as con:
+        con.execute(
+            """UPDATE fila_envio SET proximo_em = ?, ultimo_erro = ?
+               WHERE id = ?""",
+            (agora + max(2.0, float(delay_seg)), (erro or "")[:300], int(envio_id)),
+        )
+
+
+def descartar_fila_envio_pendente(salao_id: int | None = None) -> int:
+    """Marca pendentes como enviados (descarta) — evita rajada ao reconectar."""
+    import time as _time
+    sid = int(salao_id if salao_id is not None else _sid())
+    agora = _time.time()
+    with conexao() as con:
+        cur = con.execute(
+            """UPDATE fila_envio SET enviado_em = ?, ultimo_erro = 'descartado_disparos_seguros'
+               WHERE salao_id = ? AND enviado_em IS NULL""",
+            (agora, sid),
+        )
+        return int(cur.rowcount or 0)
+
+
 def contar_fila_envio(salao_id: int | None = None) -> int:
     sid = int(salao_id if salao_id is not None else _sid())
     with conexao() as con:
@@ -935,24 +961,23 @@ def almoco_salao() -> dict[str, Any]:
       "fixo": {"inicio","fim"} | null,
       "por_dia": {"0": {...}|null, ...}
     }
+
+    Sem cadastro no painel → sem pausa (agenda contínua do abre ao fecha).
+    Não herda mais config.ALMOCO automaticamente.
     """
-    import config
-    padrao = None
-    if getattr(config, "ALMOCO", None):
-        padrao = {"inicio": config.ALMOCO[0], "fim": config.ALMOCO[1]}
     bruto = obter_config("almoco_json")
     if not bruto:
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     try:
         dados = json.loads(bruto)
     except json.JSONDecodeError:
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     if not isinstance(dados, dict):
-        return {"modo": "fixo", "fixo": padrao, "por_dia": {}}
+        return {"modo": "fixo", "fixo": None, "por_dia": {}}
     modo = "por_dia" if dados.get("modo") == "por_dia" else "fixo"
     return {
         "modo": modo,
-        "fixo": _normalizar_almoco_bloco(dados.get("fixo")) or padrao,
+        "fixo": _normalizar_almoco_bloco(dados.get("fixo")),
         "por_dia": _normalizar_almoco_por_dia(dados.get("por_dia")),
     }
 

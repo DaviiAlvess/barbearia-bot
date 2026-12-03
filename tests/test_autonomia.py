@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sys
 from datetime import datetime
 
@@ -22,6 +23,7 @@ def _env_autonomia(tmp_path, monkeypatch):
     atendente._recentes.clear()
     tenancy.definir_salao(1)
     db.criar_tabelas()
+    db.salvar_almoco_salao(modo="fixo", fixo={"inicio": "12:00", "fim": "13:00"})
 
 
 def test_clube_desligado_por_padrao():
@@ -72,6 +74,33 @@ def test_personalidade_preset_aplica_tom_e_flags():
     assert "parceiro" in ia["tom"].lower() or "barbearia" in ia["tom"].lower()
 
 
+def test_tom_legado_sem_personalidade_nao_e_apagado_no_save():
+    """Configs antigas sem chave personalidade não podem perder o tom custom."""
+    import json
+
+    db.salvar_config(
+        "autonomia_ia",
+        json.dumps({
+            "modo": "automatico",
+            "tom": "sotaque baiano forte, chama de meu rei",
+            "conhecimento": "Tem estacionamento.",
+            "confirmacao": "automatica",
+        }, ensure_ascii=False),
+    )
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "custom"
+    assert "sotaque baiano" in ia["tom"]
+
+    autonomia.salvar_ia({
+        "personalidade": "parceiro",  # UI legada / default
+        "tom": "sotaque baiano forte, chama de meu rei",
+        "conhecimento": "Tem estacionamento.",
+    })
+    ia2 = autonomia.ia()
+    assert ia2["personalidade"] == "custom"
+    assert "sotaque baiano" in ia2["tom"]
+
+
 def test_persona_inclui_formalidade_e_emoji():
     from barbearia import persona
 
@@ -88,6 +117,53 @@ def test_persona_inclui_formalidade_e_emoji():
     assert "não use emoji" in txt.lower() or "Emoji: não" in txt
     assert "Lucas" in txt
     assert "Pix" in txt
+    # Nome das Automações manda na identidade (não fica preso em config.NOME_ATENDENTE).
+    assert "Você é o Lucas," in txt
+    assert "profissional" in txt.lower() or "objetivo" in txt.lower() or "educado" in txt.lower()
+
+
+def test_persona_preset_vip_nao_forca_tom_parceiro():
+    """Prompt fixo não pode mentir 'simpático/firme/leve' por cima do VIP."""
+    from barbearia import persona
+
+    autonomia.salvar_ia({"personalidade": "vip"})
+    txt = persona.montar()
+    assert "VIP" in txt or "vip" in txt.lower() or "refinada" in txt.lower() or "acolhedor" in txt.lower()
+    assert "Não use emoji" in txt or "não use emoji" in txt.lower()
+    # Linha antiga genérica de parceiro não deve sobrescrever o tom VIP.
+    assert "Tom: simpático, firme, leve. Resolve." not in txt
+    assert "Registro VIP" in txt or "refinado" in txt.lower()
+    # Não pode obrigar gíria de parceiro em cima do VIP.
+    assert 'Pode "beleza", "fechou"' not in txt
+
+
+def test_persona_descontraido_e_profissional_diferem():
+    from barbearia import persona
+
+    autonomia.salvar_ia({"personalidade": "descontraido"})
+    a = persona.montar()
+    autonomia.salvar_ia({"personalidade": "profissional"})
+    b = persona.montar()
+    assert "Descontraído" in a or "descontraído" in a.lower() or "amigo" in a.lower()
+    assert "Profissional" in b or "objetivo" in b.lower()
+    assert "Registro descontraído" in a or "humor leve" in a.lower()
+    assert "Registro profissional" in b or "sem gíria" in b.lower()
+    assert a != b
+
+
+def test_salvar_so_personalidade_puxa_flags_do_preset():
+    autonomia.salvar_ia({"personalidade": "vip"})
+    ia = autonomia.ia()
+    assert ia["personalidade"] == "vip"
+    assert ia["formalidade"] == "respeitoso"
+    assert ia["usar_emoji"] is False
+    assert ia["tamanho_resposta"] == "completa"
+    autonomia.salvar_ia({"personalidade": "descontraido"})
+    ia2 = autonomia.ia()
+    assert ia2["personalidade"] == "descontraido"
+    assert "descontraído" in ia2["tom"].lower() or "amigo" in ia2["tom"].lower()
+    assert ia2["formalidade"] == "leve"
+    assert ia2["usar_emoji"] is True
 
 
 def test_agendar_pode_ficar_pendente(monkeypatch):
@@ -101,6 +177,9 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     assert "16:00" not in livres["livres_por_barbeiro"]["Rafael"]
     fut = agenda.agendamentos_futuros(TEL)
     assert any(x["id"] == r["id"] and x.get("aguarda_aprovacao") for x in fut)
+    # chips da semana contam pendente (senão o dia parece vazio no painel)
+    chip = agenda.resumo_dias(inicio=datetime.strptime(SABADO, "%Y-%m-%d").date(), dias=1)[0]
+    assert chip["quantidade"] >= 1
     agenda.cancelar(TEL, r["id"])
     assert agenda.obter_agendamento(r["id"])["status"] == "cancelado"
 
@@ -109,6 +188,23 @@ def test_agendar_pode_ficar_pendente(monkeypatch):
     agenda.confirmar_pendente(r2["id"])
     ag = agenda.obter_agendamento(r2["id"])
     assert ag and ag["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+
+
+def test_confirmar_pendente_rejeita_mesmo_horario_de_outro():
+    """Exclusão por horário (não por id) liberava double-book no mesmo slot."""
+    autonomia.salvar_ia({"confirmacao": "manual"})
+    pend = agenda.agendar(TEL, "Pendente", SABADO, "11:00", "Corte", "Rafael")
+    with db.conexao() as con:
+        con.execute(
+            """INSERT INTO agendamentos
+               (salao_id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim, status)
+               VALUES (1, '5575222222222', 'Outro', 'Rafael', 'Corte', 30, ?, ?, 'confirmado')""",
+            (f"{SABADO} 11:00", f"{SABADO} 11:30"),
+        )
+    with pytest.raises(agenda.ErroAgenda, match="já marcado|Não dá para confirmar"):
+        agenda.confirmar_pendente(pend["id"])
+    assert agenda.obter_agendamento(pend["id"])["status"] == "pendente"
     autonomia.salvar_ia({"confirmacao": "automatica"})
 
 
@@ -188,7 +284,11 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
     assert "IA humaniza" in r.text and "Texto fixo" in r.text
     assert "responde como pessoa" in r.text
-    # Salva personalidade + chips via POST
+    assert "Testar tom" in r.text and 'action=/configuracoes/teste-tom' in r.text
+    assert "Quanto custa o corte?" in r.text
+    assert "Horário de funcionamento" in r.text
+    assert 'name="abre_1"' in r.text and 'name="fecha_5"' in r.text
+    # Salva personalidade + chips + horário via POST
     post = _post(
         c,
         "/configuracoes",
@@ -204,6 +304,18 @@ def test_painel_configuracoes_e_clube(monkeypatch):
             "ia_conhecimento": "Tem café.",
             "ia_extras": "",
             "ia_pausa_min": "30",
+            "fechado_0": "1",
+            "abre_1": "10:00",
+            "fecha_1": "18:00",
+            "abre_2": "09:00",
+            "fecha_2": "19:00",
+            "abre_3": "09:00",
+            "fecha_3": "19:00",
+            "abre_4": "09:00",
+            "fecha_4": "20:00",
+            "abre_5": "08:00",
+            "fecha_5": "17:00",
+            "fechado_6": "1",
             "lem_modo": "automatico",
             "lem_estilo": "ia",
             "lem_min": "120",
@@ -235,6 +347,8 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert ia["usar_emoji"] is True
     assert ia["tamanho_resposta"] == "media"
     assert "café" in ia["conhecimento"].lower() or "café" in ia["conhecimento"]
+    assert autonomia.horarios_funcionamento()[1] == ("10:00", "18:00")
+    assert autonomia.horarios_funcionamento()[0] is None
     assert c.get("/clube", follow_redirects=False).status_code == 303
     autonomia.salvar_clube({"ativo": True})
     try:
@@ -311,6 +425,145 @@ def test_painel_pedir_avaliacao_manual(monkeypatch):
     assert int(agenda.obter_agendamento(ag["id"])["pedido_avaliacao"] or 0) == 1
 
 
+def test_painel_cancelar_avisa_lista_espera(monkeypatch):
+    """Cancelar na Agenda deve avisar lista de espera (UI promete isso)."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    agenda.entrar_lista_espera("5575999990099", SABADO, "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+
+    def fake_enviar(telefone, texto):
+        enviados.append((telefone, texto))
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", fake_enviar)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/cancelar",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert enviados and enviados[0][0] == "5575999990099"
+    assert "vaga" in enviados[0][1].lower() or "abriu" in enviados[0][1].lower()
+    assert agenda.quem_esperava(SABADO, "Diego") == []
+
+
+def test_lista_espera_nao_marca_avisado_se_envio_falha(monkeypatch):
+    """Falha no WhatsApp não pode silenciar a espera para sempre (avisado=1 cedo)."""
+    import painel
+    from barbearia import ferramentas
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
+    livres = agenda.horarios_livres(SABADO, "Corte", "Diego")["livres_por_barbeiro"]["Diego"]
+    ids = []
+    for i, hora in enumerate(livres):
+        ids.append(
+            agenda.agendar(f"55758800{i:04d}", f"C{i}", SABADO, hora, "Corte", "Diego")["id"]
+        )
+    assert agenda.horarios_livres(SABADO, "Corte", "Diego")["total_livres"] == 0
+    espera_tel = "5575999990088"
+    agenda.entrar_lista_espera(espera_tel, SABADO, "Corte", "Diego")
+
+    def boom(telefone, texto):
+        raise RuntimeError("whatsapp down")
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", boom)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/cancelar",
+        data={"id": ids[0], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert agenda.obter_agendamento(ids[0])["status"] == "cancelado"
+    with db.conexao() as con:
+        row = con.execute(
+            "SELECT avisado FROM lista_espera WHERE telefone = ?", (espera_tel,),
+        ).fetchone()
+    assert int(row["avisado"] or 0) == 0
+    pendentes = agenda.quem_esperava(SABADO, "Diego")
+    assert any(p["telefone"] == espera_tel for p in pendentes)
+    enviados: list[tuple[str, str]] = []
+    ferramentas.avisar_lista_espera(
+        SABADO, "Diego", lambda t, m: enviados.append((t, m)),
+    )
+    assert enviados and enviados[0][0] == espera_tel
+    assert agenda.quem_esperava(SABADO, "Diego") == []
+
+
+def test_remarcar_preserva_status_confirmado_com_aprovacao_manual():
+    """Remarcar não pode cancelar confirmado e deixar só pendente no lugar."""
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    assert ag["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "manual"})
+    r = agenda.remarcar(TEL, ag["id"], SABADO, "11:00", "Rafael")
+    novo = agenda.obter_agendamento(r["novo"]["id"])
+    antigo = agenda.obter_agendamento(ag["id"])
+    assert antigo["status"] == "cancelado"
+    assert novo["status"] == "confirmado"
+    autonomia.salvar_ia({"confirmacao": "automatica"})
+
+
+def test_painel_falta_avisa_lista_espera(monkeypatch):
+    """Falta libera horário — lista de espera precisa ser avisada (paridade cancelar)."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    agenda.entrar_lista_espera("5575999990098", SABADO, "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+
+    def fake_enviar(telefone, texto):
+        enviados.append((telefone, texto))
+
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", fake_enviar)
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/falta",
+        data={"id": ag["id"], "data": SABADO, "avisar": "0"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert any(t == "5575999990098" for t, _ in enviados)
+    assert agenda.obter_agendamento(ag["id"])["status"] == "falta"
+
+
+def test_painel_lembrete_manual_nao_envia_vazio(monkeypatch):
+    """Modelo vazio + estilo fixo não pode mandar balão em branco."""
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_lembrete({
+        "estilo": "fixo", "modelo": "", "incluir_endereco": False, "maps_url": "",
+    })
+    ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
+    enviados: list[tuple[str, str]] = []
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: enviados.append((t, x)))
+    c = TestClient(painel.app)
+    _login_painel(c)
+    r = _post(
+        c,
+        "/agenda/lembrete",
+        data={"id": ag["id"], "data": SABADO},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert enviados and (enviados[0][1] or "").strip()
+    assert "Ana" in enviados[0][1] or "10:00" in enviados[0][1]
+
+
 def test_estilo_fixo_e_ia_no_aviso():
     autonomia.salvar_lembrete({
         "estilo": "fixo",
@@ -344,6 +597,231 @@ def test_estilo_fixo_e_ia_no_aviso():
     autonomia.salvar_lembrete({"estilo": "ia"})
 
 
+def test_preview_resposta_cliente_sem_chave():
+    out = autonomia.preview_resposta_cliente("")
+    assert out["ok"] is False and "pergunta" in out["erro"].lower()
+    out2 = autonomia.preview_resposta_cliente("quanto custa?")
+    assert out2["ok"] is False
+    assert "gemini" in out2["erro"].lower() or "chave" in out2["erro"].lower()
+
+
+def test_preview_resposta_cliente_com_fake(monkeypatch):
+    autonomia.salvar_ia({
+        "personalidade": "custom",
+        "tom": "bem seco e curto",
+        "conhecimento": "Estacionamento na frente.",
+    })
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert ferramentas == []
+            assert "TESTE DE TOM" in instrucoes or "tom" in instrucoes.lower()
+            assert "não escreva" in instrucoes.lower() or "colchetes" in instrucoes.lower()
+            assert historico and "quanto custa" in historico[-1]["parts"][0]["text"].lower()
+            assert "Agenda REAL" in historico[-1]["parts"][0]["text"]
+            return {
+                "role": "model",
+                "parts": [{"text": "Corte tá 45. Quer marcar?"}],
+            }
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("quanto custa o corte?")
+    assert out["ok"] is True
+    assert "45" in out["resposta"]
+    assert out["tom"] == "bem seco e curto"
+    assert out["personalidade"] == "custom"
+    assert out["pergunta"] == "quanto custa o corte?"
+    assert len(out["turnos"]) == 2
+    assert out["turnos"][0]["r"] == "c" and out["turnos"][1]["r"] == "b"
+
+
+def test_preview_remove_vazamento_de_ferramentas(monkeypatch):
+    autonomia.salvar_ia({"personalidade": "custom", "tom": "leve"})
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            return {
+                "role": "model",
+                "parts": [{
+                    "text": (
+                        "[lembrar_cliente nome=Carlos] [resolver_data hoje] "
+                        "[ver_horarios_livres] E aí, Carlos! Hoje tenho horários "
+                        "a partir das 13:00."
+                    ),
+                }],
+            }
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("tem horário hoje?")
+    assert out["ok"] is True
+    assert "[" not in out["resposta"]
+    assert "lembrar_cliente" not in out["resposta"]
+    assert "ver_horarios_livres" not in out["resposta"]
+    assert "Carlos" in out["resposta"] and "13:00" in out["resposta"]
+
+
+def test_limpar_texto_preview_tags():
+    bruto = (
+        "[lembrar_cliente nome=Carlos] [resolver_data hoje] "
+        "[ver_horarios_livres] E aí, Carlos!"
+    )
+    limpo = autonomia._limpar_texto_preview(bruto)
+    assert "[" not in limpo
+    assert "E aí, Carlos!" in limpo
+
+
+def test_formatar_horas_por_periodo_lista_completa():
+    txt = autonomia._formatar_horas_por_periodo([
+        "09:00", "11:00", "11:30", "13:00", "14:00", "15:00", "18:30",
+    ])
+    assert "manhã: 09:00, 11:00, 11:30" in txt
+    assert "tarde: 13:00, 14:00, 15:00" in txt
+    assert "noite: 18:30" in txt
+    assert txt.index("manhã") < txt.index("tarde") < txt.index("noite")
+    # Hoje de tarde: só o que ainda existe na lista — sem inventar manhã
+    so_tarde = autonomia._formatar_horas_por_periodo(["13:00", "14:00", "15:00", "18:30"])
+    assert "manhã" not in so_tarde
+    assert "tarde:" in so_tarde and "noite:" in so_tarde
+
+
+def test_preview_instrui_listar_todos_horarios(monkeypatch):
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert "amanhã" in instrucoes.lower() or "hoje" in instrucoes.lower()
+            blob = historico[-1]["parts"][0]["text"]
+            assert "Agenda REAL" in blob
+            assert "HOJE" in blob and "AMANHÃ" in blob
+            assert "liste TODOS" in blob or "TODOS os vagos" in blob
+            assert "min cadastrados" in blob or "Duração de cada serviço" in blob
+            return {"role": "model", "parts": [{
+                "text": (
+                    "Hoje ainda tem à tarde 13:00, 14:00 e 15:00. "
+                    "Qual você prefere?"
+                ),
+            }]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("davi, quais são os horários de hoje?")
+    assert out["ok"]
+    assert "13:00" in out["resposta"]
+    # Não inventou manhã na resposta de hoje à tarde
+    assert "11:00" not in out["resposta"]
+
+
+def test_duracao_cadastrada_muda_horarios_livres():
+    db.salvar_servicos({"Corte": (40.0, 30), "Corte longo": (70.0, 90)})
+    curtos = agenda.horarios_livres(SABADO, "Corte")["total_livres"]
+    longos = agenda.horarios_livres(SABADO, "Corte longo")["total_livres"]
+    assert curtos > longos
+
+
+def test_preview_resposta_cliente_multi_turno(monkeypatch):
+    autonomia.salvar_ia({"personalidade": "custom", "tom": "curto"})
+    chamadas = []
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            chamadas.append(historico)
+            # 2ª mensagem: histórico já tem o turno anterior
+            n = len(historico)
+            if n == 1:
+                return {"role": "model", "parts": [{"text": "Oi! Qual seu nome?"}]}
+            assert n >= 3  # user, model, user
+            assert "Marcos" in historico[-1]["parts"][0]["text"]
+            return {"role": "model", "parts": [{"text": "Beleza Marcos, quer marcar?"}]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    t1 = autonomia.preview_resposta_cliente("oi")
+    assert t1["ok"] and "Oi!" in t1["resposta"]
+    t2 = autonomia.preview_resposta_cliente("Marcos", historico=t1["turnos"])
+    assert t2["ok"] and "Marcos" in t2["resposta"]
+    assert len(t2["turnos"]) == 4
+    assert [x["r"] for x in t2["turnos"]] == ["c", "b", "c", "b"]
+    assert len(chamadas) == 2
+
+
+def test_cookie_teste_tom_aceita_acentos():
+    import painel
+
+    turnos = [
+        {"r": "c", "t": "tem horário amanhã?"},
+        {"r": "b", "t": "E aí! Amanhã tenho às 14:00 com o João."},
+    ]
+    token = painel._cookie_hist_teste_tom(turnos)
+    # Cookie HTTP = latin-1; base64/assinatura precisam ser ASCII.
+    token.encode("latin-1")
+    assert "." in token
+    dados, sig = token.rsplit(".", 1)
+    assert secrets.compare_digest(sig, painel._assinar(dados))
+    payload = painel._decodificar_hist_teste_tom(dados)
+    assert payload and payload[0]["t"].startswith("tem horário")
+
+
+def test_painel_teste_tom_endpoint(monkeypatch):
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+
+    class FakeGem:
+        def __init__(self):
+            self.n = 0
+
+        def gerar(self, instrucoes, historico, ferramentas):
+            self.n += 1
+            if self.n == 1:
+                return {"role": "model", "parts": [{"text": "Aqui é só barbearia, fechou?"}]}
+            return {
+                "role": "model",
+                "parts": [{"text": "Amanhã tenho 13:00, 14:30 e 16:00. Quer marcar?"}],
+            }
+
+    fake = FakeGem()
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: fake)
+    post = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"teste_pergunta": "quem ganhou o BBB?"},
+        follow_redirects=False,
+    )
+    assert post.status_code == 303
+    loc = post.headers.get("location") or ""
+    assert "#teste-tom" in loc
+    assert "painel_teste_tom" in post.cookies
+    r = c.get(loc.split("#")[0])
+    assert r.status_code == 200
+    assert "Aqui é só barbearia" in r.text
+    assert "quem ganhou o BBB" in r.text
+    assert "Continuar conversa" in r.text
+    assert "Reiniciar conversa" in r.text
+    # 2ª mensagem com acentos — antes estourava UnicodeEncodeError no cookie
+    post2 = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"teste_pergunta": "tem horário amanhã?"},
+        follow_redirects=False,
+    )
+    assert post2.status_code == 303, post2.text[:300]
+    r2 = c.get((post2.headers.get("location") or "").split("#")[0])
+    assert "13:00" in r2.text
+    assert "quem ganhou o BBB" in r2.text  # histórico preservado
+    assert "2 mensagem" in r2.text
+    assert r2.text.count("Reiniciar conversa") >= 1
+    # Reiniciar
+    limpar = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"acao": "limpar"},
+        follow_redirects=False,
+    )
+    assert limpar.status_code == 303
+    r3 = c.get("/configuracoes")
+    assert "Aqui é só barbearia" not in r3.text
+    assert "Ver como a IA responde" in r3.text
+    assert "Reiniciar conversa" not in r3.text
+
+
 def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
     from barbearia import contas
 
@@ -354,7 +832,10 @@ def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
     try:
         assert autonomia.ia().get("conhecimento", "") == ""
         assert autonomia.clube().get("ativo") is False
-        assert autonomia.lembrete().get("modo") == "automatico"
+        assert autonomia.lembrete().get("modo") == "manual"
+        assert autonomia.pos().get("modo") == "off"
+        assert autonomia.followup().get("modo") == "off"
+        assert autonomia.fila().get("avisar_espera") is False
         assert autonomia.ia().get("modo") == "automatico"
         assert db.listar_servicos()  # defaults do config
         assert db.listar_barbeiros()

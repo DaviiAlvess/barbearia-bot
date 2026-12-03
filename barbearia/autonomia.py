@@ -1,16 +1,20 @@
 """Autonomia do dono: flags Automático/Manual e textos configuráveis.
 
 Tudo vive em `configuracoes` (JSON por chave) + tabelas auxiliares.
-Padrões seguros: IA ligada, lembrete automático, clube OFF.
+Padrões seguros: IA responde quem manda mensagem; disparos frios OFF
+(lembrete/pós/follow-up/lista de espera) até o dono ligar no painel.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import re
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 
 import config
-from barbearia import db
+from barbearia import agenda, db
 
 # Presets de personalidade (primeiro nível no painel). "custom" = tom livre.
 PERSONALIDADES: dict[str, dict[str, Any]] = {
@@ -73,7 +77,7 @@ _IA = {
 }
 
 _LEMBRETE = {
-    "modo": "automatico",  # automatico | manual  (quando manda)
+    "modo": "manual",  # automatico | manual  (quando manda) — padrão: só na Agenda
     "estilo": "ia",  # ia | fixo  (como escreve o texto)
     "antecedencia_min": 120,
     "modelo": (
@@ -86,6 +90,7 @@ _LEMBRETE = {
 
 _FILA = {
     "estilo": "ia",
+    "avisar_espera": False,  # lista de espera: OFF até o dono ligar
     "modelo_proximo": (
         "Fala {nome}, liberei aqui mais cedo! Se quiser já pode encostar "
         "pro seu {servico} com {barbeiro}."
@@ -94,6 +99,10 @@ _FILA = {
         "Fala {nome}, deu uma enrolada aqui. Seu horário com {barbeiro} "
         "deve rodar uns {atraso_min} min. Qualquer coisa te aviso."
     ),
+}
+
+_FOLLOWUP = {
+    "modo": "off",  # off | automatico — cobrir conversa parada; padrão OFF
 }
 
 _RETENCAO = {
@@ -107,7 +116,7 @@ _RETENCAO = {
 }
 
 _POS = {
-    "modo": "automatico",  # automatico | manual | off
+    "modo": "off",  # automatico | manual | off — padrão: não pede avaliação sozinho
     "estilo": "ia",
     "minutos_apos": 30,
     "modelo": (
@@ -158,8 +167,26 @@ def _save(chave: str, dados: dict[str, Any]) -> None:
     db.salvar_config(chave, json.dumps(dados, ensure_ascii=False))
 
 
+def _alinhar_personalidade(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Se o tom salvo não bate com o preset, trata como Personalizado.
+
+    Configs antigas (antes dos presets) não tinham a chave `personalidade` e
+    caíam no default "parceiro" — isso mentia na UI e, ao salvar, destruía o tom.
+    """
+    pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+    if pers not in PERSONALIDADES:
+        pers = "custom"
+    tom = str(cfg.get("tom") or "").strip()
+    if pers != "custom":
+        preset_tom = str(PERSONALIDADES[pers].get("tom") or "").strip()
+        if tom and preset_tom and tom != preset_tom:
+            pers = "custom"
+    cfg["personalidade"] = pers
+    return cfg
+
+
 def ia() -> dict[str, Any]:
-    return _load("autonomia_ia", _IA)
+    return _alinhar_personalidade(_load("autonomia_ia", _IA))
 
 
 def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
@@ -177,14 +204,24 @@ def salvar_ia(dados: dict[str, Any]) -> dict[str, Any]:
     atual["personalidade"] = pers
     preset = PERSONALIDADES[pers]
     if pers != "custom" and preset.get("tom"):
-        # Preset manda no tom; chips do form ainda permitem afinar formalidade/emoji/tamanho.
-        atual["tom"] = preset["tom"]
-        if "formalidade" not in dados:
-            atual["formalidade"] = preset.get("formalidade") or "leve"
-        if "usar_emoji" not in dados:
-            atual["usar_emoji"] = bool(preset.get("usar_emoji"))
-        if "tamanho_resposta" not in dados:
-            atual["tamanho_resposta"] = preset.get("tamanho_resposta") or "curta"
+        preset_tom = str(preset.get("tom") or "").strip()
+        tom_atual = str(atual.get("tom") or "").strip()
+        # Só promove a Personalizado se o form/API mandou `tom` diferente do preset.
+        # Troca só de personalidade (sem `tom` em dados) aplica o texto do preset.
+        # Evita apagar tom legado quando a UI ainda manda "parceiro" + tom custom.
+        if "tom" in dados and tom_atual and preset_tom and tom_atual != preset_tom:
+            pers = "custom"
+            atual["personalidade"] = "custom"
+        else:
+            # Preset manda no tom. Chips (formalidade/emoji/tamanho) vêm do form
+            # (a UI sincroniza ao clicar no preset) ou do próprio preset se omitidos.
+            atual["tom"] = preset["tom"]
+            if "formalidade" not in dados:
+                atual["formalidade"] = preset.get("formalidade") or "leve"
+            if "usar_emoji" not in dados:
+                atual["usar_emoji"] = bool(preset.get("usar_emoji"))
+            if "tamanho_resposta" not in dados:
+                atual["tamanho_resposta"] = preset.get("tamanho_resposta") or "curta"
     if atual.get("formalidade") not in ("leve", "equilibrado", "respeitoso"):
         atual["formalidade"] = "leve"
     if atual.get("tamanho_resposta") not in ("curta", "media", "completa"):
@@ -214,7 +251,7 @@ def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual"):
-        atual["modo"] = "automatico"
+        atual["modo"] = "manual"
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["antecedencia_min"] = max(5, min(int(atual.get("antecedencia_min") or 120), 24 * 60))
@@ -226,7 +263,9 @@ def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
 
 
 def fila() -> dict[str, Any]:
-    return _load("autonomia_fila", _FILA)
+    atual = _load("autonomia_fila", _FILA)
+    atual["avisar_espera"] = bool(atual.get("avisar_espera"))
+    return atual
 
 
 def salvar_fila(dados: dict[str, Any]) -> dict[str, Any]:
@@ -235,8 +274,35 @@ def salvar_fila(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
+    atual["avisar_espera"] = bool(atual.get("avisar_espera"))
     _save("autonomia_fila", atual)
     return atual
+
+
+def followup() -> dict[str, Any]:
+    atual = _load("autonomia_followup", _FOLLOWUP)
+    if atual.get("modo") not in ("off", "automatico"):
+        atual["modo"] = "off"
+    return atual
+
+
+def salvar_followup(dados: dict[str, Any]) -> dict[str, Any]:
+    atual = followup()
+    for k in _FOLLOWUP:
+        if k in dados:
+            atual[k] = dados[k]
+    if atual.get("modo") not in ("off", "automatico"):
+        atual["modo"] = "off"
+    _save("autonomia_followup", atual)
+    return atual
+
+
+def followup_automatico() -> bool:
+    return followup().get("modo") == "automatico"
+
+
+def avisar_lista_espera_ligado() -> bool:
+    return bool(fila().get("avisar_espera"))
 
 
 def retencao() -> dict[str, Any]:
@@ -269,7 +335,7 @@ def salvar_pos(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual", "off"):
-        atual["modo"] = "automatico"
+        atual["modo"] = "off"
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["minutos_apos"] = max(5, min(int(atual.get("minutos_apos") or 30), 24 * 60))
@@ -277,6 +343,25 @@ def salvar_pos(dados: dict[str, Any]) -> dict[str, Any]:
         atual["minutos_apos"] = 30
     _save("autonomia_pos", atual)
     return atual
+
+
+def garantir_disparos_seguros() -> bool:
+    """Uma vez por salão: desliga disparos frios herdados (lembrete/pós/follow-up/espera).
+
+    Evita o padrão antigo (lembrete+pós+follow-up ON) explodir mensagens assim que
+    o WhatsApp reconecta. O dono religa o que quiser em Automações.
+    """
+    if (db.obter_config("autonomia_disparos_seguros_v1") or "").strip() == "1":
+        return False
+    salvar_lembrete({**lembrete(), "modo": "manual"})
+    salvar_pos({**pos(), "modo": "off"})
+    salvar_followup({"modo": "off"})
+    salvar_fila({**fila(), "avisar_espera": False})
+    # Limpa fila acumulada durante connecting (senão drena spam no open).
+    with contextlib.suppress(Exception):
+        db.descartar_fila_envio_pendente()
+    db.salvar_config("autonomia_disparos_seguros_v1", "1")
+    return True
 
 
 def falta() -> dict[str, Any]:
@@ -428,6 +513,15 @@ def cobrancas_clube_pendentes(
         if len(saida) >= 8:
             break
     return saida
+
+
+def reabrir_cobranca(membro_id: int) -> None:
+    """Se o envio da cobrança falhar após o claim, libera novo disparo no dia."""
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE clube_membros SET ultima_cobranca_em = NULL WHERE salao_id = ? AND id = ?",
+            (db._sid(), int(membro_id)),
+        )
 
 
 def marcar_cobranca_enviada(membro_id: int) -> None:
@@ -589,3 +683,337 @@ def horarios_funcionamento() -> dict[int, tuple[str, str] | None]:
         else:
             saida[i] = config.HORARIO_FUNCIONAMENTO.get(i)
     return saida
+
+
+# Máx. de balões no preview (cliente+bot). 16 = ~8 idas e voltas.
+_PREVIEW_MAX_TURNOS = 16
+# Sem ferramentas no preview a IA às vezes escreve a chamada como texto.
+_RE_TAG_FERRAMENTA = re.compile(
+    r"\[\s*(?:"
+    r"lembrar_cliente|resolver_data|ver_horarios_livres|agendar|checar_horario|"
+    r"quem_no_horario|agendar_para_cliente|meus_agendamentos|cancelar_agendamento|"
+    r"remarcar_agendamento|entrar_lista_espera|ver_tabela_servicos|ver_fidelidade|"
+    r"registrar_avaliacao|preferencia_mensagens|apagar_meus_dados|"
+    r"chamar_atendente_humano"
+    r")\b[^\]]*\]",
+    re.I,
+)
+_RE_TAG_SNAKE = re.compile(r"\[\s*[a-z][a-z0-9_]*(?:\s+[^\]]*)?\]")
+
+
+def _normalizar_turnos_preview(turnos: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Aceita [{'r':'c'|'b','t':...}] e corta no limite."""
+    saida: list[dict[str, str]] = []
+    for item in turnos or []:
+        if not isinstance(item, dict):
+            continue
+        papel = str(item.get("r") or item.get("papel") or "").strip().lower()
+        if papel in ("c", "cliente", "user"):
+            papel = "c"
+        elif papel in ("b", "bot", "model", "ia"):
+            papel = "b"
+        else:
+            continue
+        texto = str(item.get("t") or item.get("texto") or "").strip()[:1200]
+        if not texto:
+            continue
+        saida.append({"r": papel, "t": texto})
+    if len(saida) > _PREVIEW_MAX_TURNOS:
+        saida = saida[-_PREVIEW_MAX_TURNOS:]
+        while saida and saida[0]["r"] != "c":
+            saida = saida[1:]
+    return saida
+
+
+def _limpar_texto_preview(texto: str) -> str:
+    """Tira vazamento de ferramentas/markdown — o dono só vê o balão de WhatsApp."""
+    t = (texto or "").strip()
+    if not t:
+        return ""
+    t = _RE_TAG_FERRAMENTA.sub(" ", t)
+    t = _RE_TAG_SNAKE.sub(" ", t)
+    try:
+        from barbearia import humanizar
+        t = humanizar.suavizar_tom(humanizar.limpar(t))
+    except Exception:  # noqa: BLE001
+        t = re.sub(r"[ \t]{2,}", " ", t).strip()
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    return t
+
+
+def _servico_padrao_preview() -> str:
+    nomes = list(db.listar_servicos().keys())
+    if not nomes:
+        return "Corte"
+    for n in nomes:
+        low = n.lower()
+        if "corte" in low and "+" not in low and "barba" not in low:
+            return n
+    return nomes[0]
+
+
+def _periodo_do_horario(hhmm: str) -> str:
+    try:
+        h = int(str(hhmm).split(":")[0])
+    except (TypeError, ValueError):
+        return "tarde"
+    if h < 12:
+        return "manhã"
+    if h < 18:
+        return "tarde"
+    return "noite"
+
+
+def _formatar_horas_por_periodo(horas: list[str]) -> str:
+    """Lista completa em manhã / tarde / noite — sem resumir só a tarde."""
+    grupos: dict[str, list[str]] = {"manhã": [], "tarde": [], "noite": []}
+    for h in horas or []:
+        grupos[_periodo_do_horario(h)].append(str(h))
+    partes = []
+    for nome in ("manhã", "tarde", "noite"):
+        if grupos[nome]:
+            partes.append(f"{nome}: {', '.join(grupos[nome])}")
+    return "; ".join(partes) if partes else "(nenhum)"
+
+
+def _linha_livres_dia(data, servico: str) -> str:
+    rotulo_dia = agenda.DIAS_SEMANA[data.weekday()]
+    data_txt = data.isoformat()
+    hoje = agenda.agora().date()
+    try:
+        r = agenda.horarios_livres(data_txt, servico)
+    except Exception as exc:  # noqa: BLE001
+        return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem consulta ({exc})"
+    if r.get("fechado"):
+        return (
+            f"• {rotulo_dia} {data.strftime('%d/%m')}: FECHADO"
+            f" — {(r.get('mensagem') or '').strip()}"
+        ).strip()
+    livres = r.get("livres_por_barbeiro") or {}
+    if not livres or int(r.get("total_livres") or 0) == 0:
+        return (
+            f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre "
+            f"para {servico}"
+        )
+    pedacos = []
+    for barbeiro, horas in livres.items():
+        if not horas:
+            continue
+        # Já vem sem passado (agenda._cabe). Agrupa só períodos que ainda têm vaga.
+        pedacos.append(
+            f"{barbeiro} — {_formatar_horas_por_periodo(list(horas))}"
+        )
+    if not pedacos:
+        return f"• {rotulo_dia} {data.strftime('%d/%m')}: sem horário livre para {servico}"
+    nota = ""
+    if data == hoje:
+        nota = (
+            f" [hoje — só o que ainda dá pra marcar a partir de "
+            f"{agenda.agora().strftime('%H:%M')}; manhã passada não entra]"
+        )
+    else:
+        nota = " [dia futuro — cite manhã/tarde/noite conforme a lista]"
+    return (
+        f"• {rotulo_dia} {data.strftime('%d/%m')} ({servico}){nota}: "
+        + " | ".join(pedacos)
+    )
+
+
+def _fatos_preview_salao() -> str:
+    """Preço + horários reais (hoje/amanhã) — preview sem ferramentas."""
+    blocos: list[str] = []
+    try:
+        tabela = db.tabela_servicos_texto() if hasattr(db, "tabela_servicos_texto") else ""
+        if not tabela:
+            servs = db.listar_servicos() or {}
+            tabela = "\n".join(
+                f"• {nome}: R$ {float(preco):.2f}"
+                for nome, (preco, _min) in servs.items()
+            )
+        if tabela:
+            blocos.append("Preços e tempos cadastrados pelo salão:\n" + tabela.strip())
+        # Reforço explícito da duração (base da agenda).
+        durs = []
+        for nome, (_preco, mins) in (db.listar_servicos() or {}).items():
+            durs.append(f"{nome} = {int(mins)} min")
+        if durs:
+            blocos.append(
+                "Duração de cada serviço (cadastrada no painel — base dos horários livres): "
+                + "; ".join(durs)
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        endereco = (db.endereco() or "").strip()
+        if endereco:
+            blocos.append(f"Endereço: {endereco}")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mapa = horarios_funcionamento()
+        partes_h = []
+        for i, nome in enumerate(agenda.DIAS_SEMANA):
+            faixa = mapa.get(i)
+            if not faixa:
+                partes_h.append(f"{nome}: fechado")
+            else:
+                partes_h.append(f"{nome}: {faixa[0]}–{faixa[1]}")
+        if partes_h:
+            blocos.append(
+                "Horário de funcionamento do salão (só ofereça vagas dentro disso):\n"
+                + "; ".join(partes_h)
+            )
+        alm = db.almoco_salao()
+        fixo = alm.get("fixo")
+        if fixo:
+            blocos.append(
+                f"Almoço do salão: {fixo['inicio']}–{fixo['fim']} "
+                "(não ofereça horário nessa pausa)."
+            )
+        else:
+            blocos.append(
+                "Almoço: sem pausa cadastrada — liste os vagos do abre ao fecha, contínuo."
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        servico = _servico_padrao_preview()
+        _, mins_base = (db.listar_servicos() or {}).get(servico, (0, 30))
+        hoje = agenda.agora().date()
+        linhas = [
+            f"Agenda REAL (serviço base: {servico}, {int(mins_base)} min cadastrados) — "
+            "slots já calculados com ESSA duração e com o expediente/almoço do salão; "
+            "não invente horário.",
+            "Se pedir horários / quais / o que tem / disponíveis:",
+            "- liste TODOS os vagos que estão na lista do dia perguntado;",
+            "- agrupe só nos períodos que tiverem horário (manhã/tarde/noite);",
+            "- HOJE de tarde/noite: NÃO cite manhã (já passou / não está na lista);",
+            "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
+            "- sem almoço cadastrado: cite do início ao fim do expediente;",
+            "- não resuma em 2–3 se o cliente pediu a lista;",
+            "- se o cliente mudar o serviço, os vagos mudam (duração diferente).",
+            _linha_livres_dia(hoje, servico),
+            _linha_livres_dia(hoje + timedelta(days=1), servico),
+        ]
+        # Se o cliente perguntar de outro serviço, ainda assim listamos Corte + Barba
+        # quando existir, pra não mentir duração.
+        outros = [
+            n for n in db.listar_servicos()
+            if n != servico and "corte" in n.lower()
+        ][:1]
+        for outro in outros:
+            linhas.append(_linha_livres_dia(hoje, outro))
+            linhas.append(_linha_livres_dia(hoje + timedelta(days=1), outro))
+        blocos.append("\n".join(linhas))
+    except Exception:  # noqa: BLE001
+        pass
+    if not blocos:
+        return ""
+    return (
+        "[Dados reais do salão — preços e horários abaixo são da agenda de verdade; "
+        "não invente horário/preço; não escreva nomes de ferramentas nem colchetes]\n"
+        + "\n".join(blocos)
+        + "\n"
+    )
+
+
+def preview_resposta_cliente(
+    pergunta: str,
+    historico: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Simula no painel como a IA responderia a um cliente (tom + guardrail).
+
+    Usa a config **salva** de Automações + persona real, sem ferramentas e
+    sem gravar conversa — só para o dono comparar tons. Injeta preços e
+    horários reais da agenda e limpa vazamento de tags de ferramenta.
+    """
+    texto = (pergunta or "").strip()[:500]
+    if not texto:
+        return {"ok": False, "erro": "Escreva uma pergunta como se fosse o cliente."}
+    gem = _cliente_gemini()
+    if gem is None:
+        return {
+            "ok": False,
+            "erro": "Cadastre a chave Gemini no Perfil para testar o tom.",
+        }
+    prev = _normalizar_turnos_preview(historico)
+    conversa_nova = not prev
+    try:
+        from barbearia import persona
+        instrucoes = persona.montar(
+            None, None, conversa_nova, pendentes=[], modo_dono=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "erro": f"Não montei as instruções: {exc}"}
+    cfg_prev = ia()
+    pers_prev = str(cfg_prev.get("personalidade") or "parceiro")
+    meta_prev = PERSONALIDADES.get(pers_prev) or {}
+    rotulo_prev = str(meta_prev.get("rotulo") or pers_prev)
+    instrucoes += (
+        "\n\n[PAINEL DO DONO — TESTE DE TOM]\n"
+        f"Personalidade ATIVA: {rotulo_prev}. "
+        "A resposta DEVE mudar de jeito conforme essa personalidade "
+        "(Parceiro ≠ Descontraído ≠ Profissional ≠ VIP). "
+        "Responda exatamente como no WhatsApp a um cliente real. "
+        "Não diga que é teste, demonstração ou simulação. "
+        "Neste preview NÃO há ferramentas: NUNCA escreva nomes como "
+        "lembrar_cliente, resolver_data, ver_horarios_livres, agendar, "
+        "nem qualquer texto entre colchetes []. "
+        "Só texto natural de WhatsApp. "
+        "Horário e preço: use APENAS os dados reais injetados na mensagem "
+        "(agenda do salão). Se não tiver o horário na lista, diga que precisa "
+        "confirmar na agenda — não invente. "
+        "Se perguntar horários / quais / o que tem / disponíveis: "
+        "liste TODOS os livres do dia perguntado que estiverem nos dados, "
+        "só nos períodos que existirem (manhã/tarde/noite). "
+        "Hoje às 14h → tarde e noite (sem manhã). "
+        "Amanhã → manhã, tarde e noite conforme a lista. "
+        "Não invente período vazio; não resuma em 2–3 se pediu a lista. "
+        "Depois pergunte qual ele prefere. "
+        "Se o assunto não for da barbearia, redirecione em uma frase."
+    )
+    fatos = _fatos_preview_salao()
+    hist: list[dict[str, Any]] = []
+    for turno in prev:
+        if turno["r"] == "c":
+            hist.append({
+                "role": "user",
+                "parts": [{"text": f"Cliente no WhatsApp: {turno['t']}"}],
+            })
+        else:
+            # Histórico já limpo; reforça se cookie antigo trouxe tag.
+            hist.append({
+                "role": "model",
+                "parts": [{"text": _limpar_texto_preview(turno["t"]) or turno["t"]}],
+            })
+    # Fatos sempre no turno atual — agenda muda e o preview não chama ferramentas.
+    hist.append({
+        "role": "user",
+        "parts": [{"text": f"{fatos}Cliente no WhatsApp: {texto}"}],
+    })
+    try:
+        resp = gem.gerar(instrucoes, hist, [])
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "erro": f"A IA não respondeu: {exc}"}
+    partes = []
+    for p in (resp or {}).get("parts") or []:
+        if "functionCall" in p:
+            continue
+        t = (p.get("text") or "").strip()
+        if t:
+            partes.append(t)
+    saida = _limpar_texto_preview("\n".join(partes))
+    if not saida:
+        return {"ok": False, "erro": "A IA devolveu resposta vazia. Tente de novo."}
+    cfg = ia()
+    turnos = prev + [{"r": "c", "t": texto}, {"r": "b", "t": saida[:1200]}]
+    turnos = _normalizar_turnos_preview(turnos)
+    return {
+        "ok": True,
+        "pergunta": texto,
+        "resposta": saida[:1200],
+        "turnos": turnos,
+        "tom": (cfg.get("tom") or "")[:200],
+        "personalidade": cfg.get("personalidade") or "parceiro",
+    }

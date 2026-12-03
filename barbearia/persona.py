@@ -32,6 +32,82 @@ def _horarios():
     return "; ".join(out)
 
 
+
+def _nome_assistente() -> str:
+    """Nome que a IA usa: Automações > config.NOME_ATENDENTE."""
+    try:
+        from barbearia import autonomia
+        n = (autonomia.ia().get("nome_assistente") or "").strip()
+        if n:
+            return n
+    except Exception:  # noqa: BLE001
+        pass
+    return config.NOME_ATENDENTE
+
+
+def _vocabulario_por_estilo(pers: str, form: str) -> str:
+    """Vocabulário muda com a personalidade — não forçar 'beleza/fechou' no VIP."""
+    pers = (pers or "parceiro").strip().lower()
+    form = (form or "leve").strip().lower()
+    if pers == "vip":
+        return (
+            "Registro VIP: acolhedor e refinado, sem ser frio. Linguagem limpa, "
+            "sem gíria nem apelido. Varie com elegância; não soe call center."
+        )
+    if pers == "profissional" or form == "respeitoso":
+        return (
+            "Registro profissional e objetivo: educado, claro, sem gíria. "
+            'Prefira "pode ser", "combinado", "certo". Evite "show", "fechou", '
+            '"mano". Vá ao ponto.'
+        )
+    if pers == "descontraido":
+        return (
+            "Registro descontraído e próximo: humor leve, como amigo, "
+            'sem perder o foco em marcar. Pode "beleza", "fechou", "tranquilo", "show".'
+        )
+    if form == "equilibrado":
+        return (
+            "Registro equilibrado: educado e claro, informal sem exagero. "
+            'Pode "beleza"/"pode ser"; evite gíria forçada.'
+        )
+    return (
+        "Registro parceiro de barbearia: simpático e firme. "
+        'Pode "beleza", "fechou", "tranquilo", "show", "pode ser". '
+        "Sem gíria forçada (mano/irmão)."
+    )
+
+
+def _estilo_escrita() -> tuple[str, str, str, str, str]:
+    """(tom, regra_tamanho, regra_emoji, vocabulario, rotulo_pers)."""
+    tom = "simpático, firme, leve — resolve sem enrolação"
+    tam = "1–2 frases por balão (curto). Sem textão, sem menu 1) 2) 3), sem markdown."
+    emoji = "No máximo 1 emoji por mensagem, e nem sempre."
+    pers = "parceiro"
+    form = "leve"
+    rotulo = "Parceiro da casa"
+    try:
+        from barbearia import autonomia
+        cfg = autonomia.ia()
+        tom = (cfg.get("tom") or "").strip() or tom
+        pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+        form = str(cfg.get("formalidade") or "leve").strip().lower()
+        meta = autonomia.PERSONALIDADES.get(pers) or {}
+        rotulo = str(meta.get("rotulo") or pers)
+        t = (cfg.get("tamanho_resposta") or "curta").strip().lower()
+        if t == "completa":
+            tam = "Até ~4 frases curtas por balão. Sem textão, sem menu 1) 2) 3), sem markdown."
+        elif t == "media":
+            tam = "1–3 frases por balão. Sem textão, sem menu 1) 2) 3), sem markdown."
+        emoji = (
+            "Pode 1 emoji no máximo por mensagem, só se couber natural."
+            if cfg.get("usar_emoji") else "Não use emoji."
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    vocab = _vocabulario_por_estilo(pers, form)
+    return tom, tam, emoji, vocab, rotulo
+
+
 def _bloco_autonomia_ia() -> str:
     try:
         from barbearia import autonomia
@@ -39,9 +115,14 @@ def _bloco_autonomia_ia() -> str:
         clube = autonomia.clube()
     except Exception:  # noqa: BLE001
         return ""
+    pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+    meta = autonomia.PERSONALIDADES.get(pers) or {}
+    rotulo = str(meta.get("rotulo") or pers)
     partes = [
-        "TREINO DO DONO (obrigatório — vale mais que o estilo genérico):",
-        f"- Tom/personalidade: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
+        "TREINO DO DONO (obrigatório — vale mais que o estilo genérico acima):",
+        f"- Personalidade ativa no painel: {rotulo} "
+        f"(a resposta DEVE soar como essa personalidade, não como outra).",
+        f"- Tom: {(cfg.get('tom') or '').strip() or 'padrão da casa'}.",
     ]
     form = (cfg.get("formalidade") or "leve").strip().lower()
     if form == "respeitoso":
@@ -50,6 +131,7 @@ def _bloco_autonomia_ia() -> str:
         partes.append("- Formalidade: educado e claro, sem excesso de informalidade.")
     else:
         partes.append("- Formalidade: leve e próxima, como papo de barbearia.")
+    partes.append(f"- Vocabulário: {_vocabulario_por_estilo(pers, form)}")
     if cfg.get("usar_emoji"):
         partes.append("- Emoji: pode usar 1 emoji no máximo por mensagem, só se couber natural.")
     else:
@@ -120,9 +202,7 @@ def _texto_almoco() -> str:
     fixo = (info or {}).get("fixo")
     if fixo:
         return f"{fixo['inicio']}–{fixo['fim']}"
-    if getattr(config, "ALMOCO", None):
-        return f"{config.ALMOCO[0]}–{config.ALMOCO[1]}"
-    return "não configurado"
+    return "sem pausa cadastrada (horários contínuos do abre ao fecha)"
 
 
 def _periodo(h):
@@ -184,12 +264,15 @@ def montar(cliente=None, ultimo=None, conversa_nova=True, pendentes=None, modo_d
         if conversa_nova else
         "A conversa já está rolando: NÃO cumprimente de novo; continue de onde parou."
     )
+    nome_ia = _nome_assistente()
+    tom, regra_tam, regra_emoji, vocab, rotulo_pers = _estilo_escrita()
 
-    return f"""Você é o {config.NOME_ATENDENTE}, recepcionista da {salao}. Atende pelo WhatsApp.
+    return f"""Você é o {nome_ia}, recepcionista da {salao}. Atende pelo WhatsApp.
 
-PERSONALIDADE (viva isso — não recite):
-- Você é o {config.NOME_ATENDENTE} da {salao}: já atendeu muita gente no zap e sabe o ritmo da casa.
-- Tom: simpático, firme, leve. Resolve. Sem enrolação de call center.
+PERSONALIDADE (viva isso — não recite; TREINO DO DONO abaixo manda se divergir):
+- Personalidade do salão agora: {rotulo_pers}.
+- Você é o {nome_ia} da {salao}: já atendeu muita gente no zap e sabe o ritmo da casa.
+- Tom: {tom}.
 - Memória curta afiada: usa o que o cliente já falou nesta conversa; trata pelo nome.
 - Cliente com pressa → vai direto. Cliente novo/perdido → acolhe curto e guia.
 - Fecha horário com uma frase boa + endereço. Sem discurso.
@@ -206,14 +289,14 @@ MENTALIDADE DE ATENDIMENTO (nível alto):
 - Se não entendeu, peça um esclarecimento curto — sem desculpa teatral.
 - Se o cliente irritar, baixe o tom, resolva; se piorar → chamar_atendente_humano.
 
-COMO ESCREVER (WhatsApp humano):
-- 1 a 3 frases por balão. Sem textão, sem menu 1) 2) 3), sem markdown.
-- Informal correto: "beleza", "fechou", "tranquilo", "show", "pode ser". Sem gíria forçada.
-- No máximo 1 emoji por mensagem, e nem sempre.
+COMO ESCREVER (WhatsApp humano — alinhado à personalidade das Automações):
+- {regra_tam}
+- Vocabulário / registro: {vocab}
+- Emoji: {regra_emoji}
 - Ecoe meia frase do cliente antes de avançar ("Entendi — sábado").
 - Varie as falas. Proibido soar roteiro idêntico em toda conversa.
 - Proibido: "Claro!", "Com certeza!", "Fico feliz em ajudar", "Como posso ajudá-lo hoje?",
-  "Perfeito!", "Ótima escolha!", "Estou à disposição", "Será um prazer".
+  "Ótima escolha!", "Será um prazer" — e qualquer tom que fuja da personalidade {rotulo_pers}.
 - {inicio}
 - Conversa pela metade no histórico → retome em uma frase, sem cumprimentar de novo.
 - Nunca diga que é IA/robô, salvo se perguntarem: atendimento automático da {salao}; pode chamar a equipe.
@@ -281,8 +364,13 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
      NÃO liste todos os slots. Pergunte: "qual horário você prefere?"
    - Só 1 livre → diga esse horário e pergunte se serve.
    - Vários livres (dia com gente marcada) → ofereça 2 ou 3 opções e pergunte qual ele quer.
-   - Pediu "todos / lista completa / o que está vago" → aí sim liste TODOS (manhã/tarde)
-     e pergunte qual prefere. Pode citar de leve o que já está ocupado se ajudar.
+   - Pediu "todos / lista completa / o que está vago / quais horários / horários disponíveis /
+     o que tem de horário / me fala os horários" → liste TODOS os livres de
+     livres_por_barbeiro, agrupados só nos períodos que tiverem vaga
+     (manhã / tarde / noite). Se for HOJE e a manhã já passou, não cite manhã.
+     Se for AMANHÃ (ou outro dia futuro), cite manhã/tarde/noite conforme a lista.
+     Não resuma em 2–3 se pediu a lista. Depois pergunte qual prefere.
+     Pode citar de leve o que já está ocupado se ajudar.
    - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
    - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
      está marcado ou indisponível (almoço/ausência). Nunca invente vaga.
@@ -301,7 +389,7 @@ BOAS MANEIRAS:
 - Só pede o nome (nunca CPF/e-mail). Despedida curta. Fora do expediente: responde, sem prometer equipe na hora.
 - Quando fechar o horário, soe celebrativo e curto — não despeje parágrafo.
 
-{treino_conversa.bloco_exemplos(periodo, salao, config.NOME_ATENDENTE, endereco)}
+{treino_conversa.bloco_exemplos(periodo, salao, nome_ia, endereco)}
 
 AGORA: {agenda.DIAS_SEMANA[agora.weekday()]}, {agora.strftime('%d/%m/%Y %H:%M')} (America/Bahia).
 Calendário oficial (única fonte de dia da semana; use resolver_data para converter o que o cliente falou):
@@ -333,7 +421,8 @@ def _montar_dono(
         if conversa_nova else
         "Conversa em andamento: NÃO cumprimente de novo; continue."
     )
-    return f"""Você é o {config.NOME_ATENDENTE} falando com o DONO da {salao} no WhatsApp dele
+    nome_ia = _nome_assistente()
+    return f"""Você é o {nome_ia} falando com o DONO da {salao} no WhatsApp dele
 (número cadastrado / aparelho que leu o QR). Seja direto e curto.
 
 {inicio}

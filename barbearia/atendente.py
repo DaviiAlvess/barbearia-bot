@@ -536,8 +536,14 @@ class Atendente:
 
     def _programadas_detalhadas(self) -> list[dict]:
         """Itens com meta para reabrir claim se o envio falhar."""
-        # De noite: ainda retoma marcação no meio / cliente sem resposta (não deixa no vácuo).
+        # De noite: só follow-up urgente se o dono ligou essa automação.
         if em_horario_de_silencio():
+            try:
+                from barbearia import autonomia
+                if not autonomia.followup_automatico():
+                    return []
+            except Exception:  # noqa: BLE001
+                return []
             return [
                 {"telefone": t, "texto": x, "tipo": "followup"}
                 for t, x in self._followups_esquecidos(
@@ -596,8 +602,13 @@ class Atendente:
                 })
         except Exception:  # noqa: BLE001
             log.exception("Falha ao montar retenção/clube programados")
-        for t, x in self._followups_esquecidos():
-            saida.append({"telefone": t, "texto": x, "tipo": "followup"})
+        try:
+            from barbearia import autonomia
+            if autonomia.followup_automatico():
+                for t, x in self._followups_esquecidos():
+                    saida.append({"telefone": t, "texto": x, "tipo": "followup"})
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao montar follow-ups")
         return saida
 
     def _followups_esquecidos(
@@ -706,6 +717,9 @@ class Atendente:
                 agenda.reabrir_lembrete(int(item["id"]), item.get("lembrete_tipo"))
             elif item.get("tipo") == "avaliacao" and item.get("id"):
                 agenda.reabrir_avaliacao(int(item["id"]))
+            elif item.get("tipo") == "clube" and item.get("id"):
+                from barbearia import autonomia
+                autonomia.reabrir_cobranca(int(item["id"]))
         except Exception:  # noqa: BLE001
             log.exception("Falha ao reabrir programada %s", item)
 

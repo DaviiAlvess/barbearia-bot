@@ -220,14 +220,13 @@ def _intervalo_almoco(d: date, barbeiro: str | None) -> tuple[datetime, datetime
         if wd in por:
             bloco = por[wd]
             if not bloco:
-                return None
+                return None  # sem almoço nesse dia → contínuo
             return _hm(d, bloco["inicio"]), _hm(d, bloco["fim"])
-        # dia sem entrada em por_dia → cai no fixo / config
+        # dia sem entrada em por_dia → cai no fixo do salão
     fixo = salao.get("fixo")
     if fixo:
         return _hm(d, fixo["inicio"]), _hm(d, fixo["fim"])
-    if getattr(config, "ALMOCO", None):
-        return _hm(d, config.ALMOCO[0]), _hm(d, config.ALMOCO[1])
+    # Sem almoço cadastrado no painel → do abre ao fecha, sem pausa.
     return None
 
 
@@ -379,9 +378,12 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     livres_por = {}
     ocupados_por = {}
     bloqueios_por = {}
+    # Inclui pré-reservas (reservas_temp) — senão dia_todo_vago mente com hold ativo
+    faixas_ocupadas = 0
     with db.conexao() as con:
         for b in equipe:
             ocup = _ocupados(con, b, d)
+            faixas_ocupadas += len(ocup)
             ocupados_por[b] = _ocupados_detalhe(con, b, d)
             alm = _intervalo_almoco(d, b)
             faixas = _faixas_bloqueadas(d, b)
@@ -416,7 +418,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             primeiro = livres[0]
         if ultimo is None or livres[-1] > ultimo:
             ultimo = livres[-1]
-    dia_todo_vago = total_livres > 0 and total_ocupados == 0
+    dia_todo_vago = total_livres > 0 and faixas_ocupadas == 0
     if total_livres == 0:
         mensagem = (
             f"Não tem horário livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
@@ -452,13 +454,18 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     else:
         mensagem = (
             f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
-            "Ofereça 2 ou 3 opções naturais de livres_por_barbeiro e PERGUNTE qual o cliente "
-            "prefere. Se pedir a lista completa, aí sim liste todos (manhã/tarde). "
+            "Se o cliente só estiver marcando sem pedir a lista, ofereça 2 ou 3 opções "
+            "de livres_por_barbeiro e PERGUNTE qual prefere. "
+            "Se perguntar 'quais horários', 'o que tem', 'disponíveis', 'lista' ou "
+            "'todos' → liste TODOS os de livres_por_barbeiro, só nos períodos que "
+            "tiverem vaga (manhã/tarde/noite). Hoje de tarde = sem manhã; "
+            "amanhã = manhã/tarde/noite conforme a lista. Pergunte qual quer. "
             "Horário fora da lista = marcado/indisponível — nunca invente vaga."
         )
         como_falar = (
-            "Tem alguns vagos: cite 2–3 e pergunte qual ele quer; "
-            "lista completa só se pedir."
+            "Tem alguns vagos: no fluxo normal cite 2–3 e pergunte; "
+            "se pediu quais/lista/disponíveis, liste todos os que ainda estão "
+            "livres (hoje sem período passado; amanhã manhã/tarde/noite)."
         )
     return {
         "data": d.isoformat(),
@@ -596,7 +603,8 @@ def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
     }
 
 
-def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
+def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
+            exceto_ids: set[int] | None = None, status_forcado: str | None = None):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
@@ -609,26 +617,32 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None):
     preco, minutos = servicos()[servico]
     fim = inicio + timedelta(minutes=minutos)
     candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
+    ignorar = {int(x) for x in (exceto_ids or set())}
 
     # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
     # ao abrir segunda conexão dentro da transação (autonomia/faltas/reservas).
     from barbearia import autonomia
-    status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
-    try:
-        lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
-        if lim > 0 and db.faltas_cliente(telefone) >= lim:
-            status = "pendente"
-    except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).warning(
-            "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
-        )
+    if status_forcado in ("confirmado", "pendente"):
+        status = status_forcado
+    else:
+        status = "confirmado" if autonomia.confirmacao_automatica() else "pendente"
+        try:
+            lim = int(autonomia.falta().get("exigir_confirmacao_apos") or 0)
+            if lim > 0 and db.faltas_cliente(telefone) >= lim:
+                status = "pendente"
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
+            )
 
     motivos: list[str] = []
     with db.conexao(imediata=True) as con:
         for b in candidatos:
             if b not in barbeiros_do_dia(d):
                 continue
-            ocup = _ocupados(con, b, d)
+            ocup = (
+                _ocupados_exceto(con, b, d, ignorar) if ignorar else _ocupados(con, b, d)
+            )
             if _cabe(inicio, fim, d, ocup, b):
                 cur = con.execute(
                     """INSERT INTO agendamentos
@@ -739,8 +753,16 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
         ).fetchone()
     if not row:
         raise ErroAgenda("Não achei esse agendamento entre os horários desse cliente.")
-    novo = agendar(telefone, row["nome_cliente"], nova_data, nova_hora, row["servico"],
-                   barbeiro or row["barbeiro"])
+    # Ignora o próprio horário ao checar conflito (senão remarcar no mesmo slot falha).
+    # Mantém o status do antigo: com confirmação manual, remarcar não pode
+    # cancelar um confirmado e deixar só um pendente no lugar.
+    status_antigo = row["status"] if row["status"] in ("confirmado", "pendente") else "confirmado"
+    novo = agendar(
+        telefone, row["nome_cliente"], nova_data, nova_hora, row["servico"],
+        barbeiro or row["barbeiro"],
+        exceto_ids={int(agendamento_id)},
+        status_forcado=status_antigo,
+    )
     cancelar(telefone, agendamento_id)
     return {"ok": True, "antigo": row["inicio"], "antigo_barbeiro": row["barbeiro"], "novo": novo}
 
@@ -759,7 +781,11 @@ def entrar_lista_espera(telefone, data_txt, servico, barbeiro=None):
 
 
 def quem_esperava(data_iso, barbeiro):
-    """Depois de um cancelamento: devolve quem está na espera daquele dia e marca como avisado."""
+    """Depois de um cancelamento: quem ainda espera aquele dia e tem horário livre.
+
+    Não marca `avisado` aqui — só depois do WhatsApp sair com sucesso
+    (`marcar_lista_espera_avisado`), senão falha de envio silencia a pessoa para sempre.
+    """
     sid = _sid()
     with db.conexao() as con:
         rows = con.execute(
@@ -767,19 +793,32 @@ def quem_esperava(data_iso, barbeiro):
                AND (barbeiro IS NULL OR barbeiro = ?) ORDER BY id""",
             (sid, data_iso, barbeiro),
         ).fetchall()
-        avisar = []
-        for r in rows:
-            try:
-                livres = horarios_livres(r["data"], r["servico"], r["barbeiro"])
-            except ErroAgenda:
-                continue
-            horas = [h for hs in livres.get("livres_por_barbeiro", {}).values() for h in hs]
-            if horas:
-                con.execute("UPDATE lista_espera SET avisado = 1 WHERE salao_id = ? AND id = ?",
-                            (sid, r["id"]))
-                avisar.append({"telefone": r["telefone"], "data": r["data"], "servico": r["servico"],
-                               "horarios": sorted(set(horas))[:3]})
+    avisar = []
+    for r in rows:
+        try:
+            livres = horarios_livres(r["data"], r["servico"], r["barbeiro"])
+        except ErroAgenda:
+            continue
+        horas = [h for hs in livres.get("livres_por_barbeiro", {}).values() for h in hs]
+        if horas:
+            avisar.append({
+                "id": r["id"],
+                "telefone": r["telefone"],
+                "data": r["data"],
+                "servico": r["servico"],
+                "horarios": sorted(set(horas))[:3],
+            })
     return avisar
+
+
+def marcar_lista_espera_avisado(espera_id: int) -> bool:
+    """Marca entrada da lista como avisada (idempotente). True se ainda estava pendente."""
+    with db.conexao(imediata=True) as con:
+        cur = con.execute(
+            "UPDATE lista_espera SET avisado = 1 WHERE salao_id = ? AND id = ? AND avisado = 0",
+            (_sid(), int(espera_id)),
+        )
+        return cur.rowcount > 0
 
 
 # ---------- fidelidade ----------
@@ -938,8 +977,12 @@ def resumo_dias(inicio: date | None = None, dias: int = 7) -> list[dict]:
         for i in range(dias):
             d = base + timedelta(days=i)
             row = con.execute(
-                """SELECT COUNT(*) AS n, COALESCE(SUM(preco), 0) AS total FROM agendamentos
-                   WHERE salao_id = ? AND status = 'confirmado' AND inicio LIKE ?""",
+                """SELECT
+                      COUNT(*) AS n,
+                      COALESCE(SUM(CASE WHEN status = 'confirmado' THEN preco ELSE 0 END), 0) AS total
+                   FROM agendamentos
+                   WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
+                     AND inicio LIKE ?""",
                 (sid, d.isoformat() + "%"),
             ).fetchone()
             saida.append({
@@ -1143,10 +1186,9 @@ def confirmar_pendente(agendamento_id: int) -> dict:
         ini = datetime.strptime(row["inicio"], FMT)
         fim = datetime.strptime(row["fim"], FMT)
         d = ini.date()
-        ocup = [
-            (a, b) for a, b in _ocupados(con, row["barbeiro"], d)
-            if not (a == ini and b == fim)
-        ]
+        # Exclui pelo ID (não por horário): outro no mesmo início/fim
+        # não pode ser confundido com "eu mesmo".
+        ocup = _ocupados_exceto(con, row["barbeiro"], d, {int(agendamento_id)})
         motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"])
         if motivo:
             raise ErroAgenda(
@@ -1288,6 +1330,48 @@ def obter_agendamento(agendamento_id: int) -> dict | None:
             (_sid(), agendamento_id),
         ).fetchone()
         return dict(row) if row else None
+
+
+def historico_recente(dias: int = 45, *, limite: int = 80) -> list[dict]:
+    """Registro do salão: atendidos (já passaram), faltas e cancelados.
+
+    Corte feito continua com status ``confirmado`` depois do horário — não há
+    status ``concluido``. Aqui rotulamos o passado confirmado como atendido.
+    """
+    dias_n = max(1, min(int(dias), 180))
+    lim = max(1, min(int(limite), 200))
+    agora_s = agora().strftime(FMT)
+    desde = (agora() - timedelta(days=dias_n)).strftime(FMT)
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT id, telefone, nome_cliente, barbeiro, servico, preco,
+                      inicio, fim, status, pedido_avaliacao, nota
+               FROM agendamentos
+               WHERE salao_id = ?
+                 AND inicio >= ?
+                 AND (
+                   status IN ('cancelado', 'falta')
+                   OR (status = 'confirmado' AND fim < ?)
+                 )
+               ORDER BY inicio DESC
+               LIMIT ?""",
+            (_sid(), desde, agora_s, lim),
+        ).fetchall()
+    saida: list[dict] = []
+    for r in rows:
+        item = dict(r)
+        st = item.get("status") or ""
+        if st == "falta":
+            item["rotulo"] = "Faltou"
+            item["classe"] = "falta"
+        elif st == "cancelado":
+            item["rotulo"] = "Cancelou"
+            item["classe"] = "cancelou"
+        else:
+            item["rotulo"] = "Atendido"
+            item["classe"] = "atendido"
+        saida.append(item)
+    return saida
 
 
 def clientes_sumidos(dias: int = 20) -> list[dict]:

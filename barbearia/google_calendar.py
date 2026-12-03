@@ -55,7 +55,7 @@ def configurado() -> bool:
 
 def redirect_uri() -> str:
     return (os.getenv("GOOGLE_REDIRECT_URI")
-            or "https://barbearia.condoorganize.com/integracoes/google/callback").strip()
+            or "https://barbergestao.universalizeautomacao.com.br/integracoes/google/callback").strip()
 
 
 def _client() -> tuple[str, str]:

@@ -228,13 +228,61 @@ DECLARACOES = [
 
 
 def avisar_lista_espera(data_iso, barbeiro, enviar):
+    """Avisa quem espera; só marca avisado após envio OK (ou opt-out / sem bot)."""
+    import logging
+    log = logging.getLogger(__name__)
+    try:
+        from barbearia import autonomia
+        if not autonomia.avisar_lista_espera_ligado():
+            return
+    except Exception:  # noqa: BLE001
+        return
     for a in agenda.quem_esperava(data_iso, barbeiro):
-        if not db.aceita_mensagens(a["telefone"]):
+        espera_id = a.get("id")
+        if not db.aceita_mensagens(a["telefone"]) or db.eh_sem_bot(a["telefone"]):
+            # Não quer mensagem: tira da fila sem spam em cancelamentos futuros.
+            if espera_id is not None:
+                agenda.marcar_lista_espera_avisado(espera_id)
             continue
         dia = agenda.ler_data(a["data"])
-        enviar(a["telefone"],
-               f"Opa! Abriu vaga {agenda.DIAS_SEMANA[dia.weekday()]} ({dia.strftime('%d/%m')}) "
-               f"pra {a['servico'].lower()}: {', '.join(a['horarios'])}. Quer que eu reserve algum?")
+        horarios = ", ".join(a.get("horarios") or [])
+        fallback = (
+            f"Opa! Abriu vaga {agenda.DIAS_SEMANA[dia.weekday()]} ({dia.strftime('%d/%m')}) "
+            f"pra {a['servico'].lower()}: {horarios}. Quer que eu reserve algum?"
+        )
+        txt = fallback
+        try:
+            from barbearia import autonomia
+            # Sem campo dedicado na UI: humaniza com o tom da casa (estilo IA + fallback fixo).
+            txt = autonomia.montar_aviso(
+                estilo="ia",
+                modelo=(
+                    "Opa! Abriu vaga {dia_semana} ({data}) pra {servico}: {hora}. "
+                    "Quer que eu reserve algum?"
+                ),
+                tarefa=(
+                    "Avisar cliente da lista de espera que abriu vaga e oferecer reservar horário."
+                ),
+                nome=((db.obter_cliente(a["telefone"]) or {}).get("nome") or "").split(" ")[0]
+                or "cliente",
+                dia_semana=agenda.DIAS_SEMANA[dia.weekday()],
+                data=dia.strftime("%d/%m"),
+                servico=(a.get("servico") or "").lower(),
+                hora=horarios,
+                barbeiro=barbeiro or "",
+            ) or fallback
+        except Exception:  # noqa: BLE001
+            txt = fallback
+        try:
+            enviar(a["telefone"], txt)
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "Falha ao enviar aviso de lista de espera para %s (id=%s); mantém avisado=0",
+                a.get("telefone"), espera_id,
+            )
+            continue
+        if espera_id is not None:
+            agenda.marcar_lista_espera_avisado(espera_id)
 
 
 def executar(nome, args, telefone, enviar=None):
