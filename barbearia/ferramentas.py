@@ -231,6 +231,12 @@ def avisar_lista_espera(data_iso, barbeiro, enviar):
     """Avisa quem espera; só marca avisado após envio OK (ou opt-out / sem bot)."""
     import logging
     log = logging.getLogger(__name__)
+    try:
+        from barbearia import autonomia
+        if not autonomia.avisar_lista_espera_ligado():
+            return
+    except Exception:  # noqa: BLE001
+        return
     for a in agenda.quem_esperava(data_iso, barbeiro):
         espera_id = a.get("id")
         if not db.aceita_mensagens(a["telefone"]) or db.eh_sem_bot(a["telefone"]):

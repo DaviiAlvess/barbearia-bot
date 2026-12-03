@@ -1565,7 +1565,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         <div class=card>
           <h3>Lista de espera</h3>
           <ul class=gcal-lista>{lis}</ul>
-          <p class=vazio>Quando abrir vaga (cancelamento ou falta), o bot avisa automaticamente.
+          <p class=vazio>Se ligado em Automações, ao abrir vaga (cancelamento ou falta) o bot avisa.
           Você também pode chamar pelo WhatsApp.</p>
         </div>"""
     if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
@@ -2469,6 +2469,7 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     pos = autonomia.pos()
     fal = autonomia.falta()
     clube = autonomia.clube()
+    fu = autonomia.followup()
     msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
@@ -2501,6 +2502,8 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     status = (
         _pill(ia.get("modo") != "manual", "IA no Zap")
         + _pill(lem.get("modo") == "automatico", "Lembretes")
+        + _pill(fu.get("modo") == "automatico", "Follow-up")
+        + _pill(bool(fila.get("avisar_espera")), "Lista espera")
         + _pill(ret.get("modo") == "automatico", "Clientes sumidos")
         + _pill(pos.get("modo") == "automatico", "Pós-atendimento")
         + _pill(bool(clube.get("ativo")), "Clube")
@@ -2597,11 +2600,12 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
       </div>
       <div class="card auto-sec" id="lembretes">
         <h2>3. Lembretes</h2>
+        <p class=vazio>Padrão: desligado (só na Agenda). A IA continua respondendo quem manda mensagem.</p>
         <div class=choice-grid>
-          {_choice("lem_modo", "automatico", lem.get("modo") or "automatico",
-                   "Manda sozinho", "Avisa o cliente antes do horário.")}
-          {_choice("lem_modo", "manual", lem.get("modo") or "automatico",
+          {_choice("lem_modo", "manual", lem.get("modo") or "manual",
                    "Só na Agenda", "Você dispara quando quiser.")}
+          {_choice("lem_modo", "automatico", lem.get("modo") or "manual",
+                   "Manda sozinho", "Avisa o cliente antes do horário.")}
         </div>
         <label>Avisar o cliente com quantos minutos de antecedência?</label>
         <input name=lem_min type=number min=5 max=1440 step=5
@@ -2623,6 +2627,10 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
       </div>
       <div class="card auto-sec" id="fila">
         <h2>4. Fila (próximo / atraso)</h2>
+        <label class=toggle-row><input type=checkbox name=fila_espera value=1
+          {"checked" if fila.get("avisar_espera") else ""}>
+          Avisar lista de espera sozinho (padrão: desligado)</label>
+        <p class=vazio>Se desligado, ninguém da fila recebe Zap automático em cancelamento/falta.</p>
         <div class=chip-row>
           {_chip("fila_estilo", "ia", fila.get("estilo") or "ia", "IA humaniza")}
           {_chip("fila_estilo", "fixo", fila.get("estilo") or "ia", "Texto fixo")}
@@ -2668,12 +2676,21 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <label>Texto / guia da mensagem de falta</label>
         <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
         <div class=choice-grid>
-          {_choice("pos_modo", "off", pos.get("modo") or "automatico",
+          {_choice("pos_modo", "off", pos.get("modo") or "off",
                    "Pós off", "Não pede avaliação.")}
-          {_choice("pos_modo", "manual", pos.get("modo") or "automatico",
+          {_choice("pos_modo", "manual", pos.get("modo") or "off",
                    "Pós manual", "Você dispara com “Pedir avaliação” na Agenda.")}
-          {_choice("pos_modo", "automatico", pos.get("modo") or "automatico",
+          {_choice("pos_modo", "automatico", pos.get("modo") or "off",
                    "Pós automático", "Pede nota / Google sozinho.")}
+        </div>
+        <h3>Follow-up de conversa</h3>
+        <p class=vazio>Cobrar quem parou no meio do papo. Padrão: desligado — o bot só fala
+        de novo se a pessoa mandar mensagem.</p>
+        <div class=choice-grid>
+          {_choice("fu_modo", "off", fu.get("modo") or "off",
+                   "Follow-up off", "Não manda toque sozinho.")}
+          {_choice("fu_modo", "automatico", fu.get("modo") or "off",
+                   "Follow-up on", "Retoma conversa parada.")}
         </div>
         <label>Quantos minutos depois do horário pedir avaliação / Google?</label>
         <input name=pos_min type=number min=5 max=1440 step=5
@@ -2766,7 +2783,7 @@ async def salvar_configuracoes(request: Request):
         "horarios": horarios,
     })
     autonomia.salvar_lembrete({
-        "modo": form.get("lem_modo") or "automatico",
+        "modo": form.get("lem_modo") or "manual",
         "estilo": form.get("lem_estilo") or "ia",
         "antecedencia_min": form.get("lem_min") or 120,
         "modelo": form.get("lem_modelo") or "",
@@ -2775,8 +2792,12 @@ async def salvar_configuracoes(request: Request):
     })
     autonomia.salvar_fila({
         "estilo": form.get("fila_estilo") or "ia",
+        "avisar_espera": form.get("fila_espera") in ("1", "on"),
         "modelo_proximo": form.get("fila_proximo") or "",
         "modelo_atraso": form.get("fila_atraso") or "",
+    })
+    autonomia.salvar_followup({
+        "modo": form.get("fu_modo") or "off",
     })
     autonomia.salvar_retencao({
         "modo": form.get("ret_modo") or "manual",
@@ -2790,7 +2811,7 @@ async def salvar_configuracoes(request: Request):
         "modelo": form.get("fal_modelo") or "",
     })
     autonomia.salvar_pos({
-        "modo": form.get("pos_modo") or "automatico",
+        "modo": form.get("pos_modo") or "off",
         "estilo": form.get("pos_estilo") or "ia",
         "minutos_apos": form.get("pos_min") or 30,
         "link_google": form.get("pos_link") or "",

@@ -250,6 +250,9 @@ def test_fidelidade(monkeypatch):
 
 
 def test_lembretes(monkeypatch):
+    from barbearia import autonomia
+
+    autonomia.salvar_lembrete({"modo": "automatico"})
     agenda.agendar(TEL, "Carlos Souza", "2026-11-20", "15:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 18, 30))
     bot = Atendente(FakeIA([]))
@@ -772,7 +775,7 @@ def test_avaliacao_pos_atendimento(monkeypatch):
 
     monkeypatch.setenv("TELEFONE_DONO", "dono")
     # texto fixo: montar_aviso não consome o FakeIA (estilo ia chamaria Gemini antes)
-    autonomia.salvar_pos({"estilo": "fixo"})
+    autonomia.salvar_pos({"estilo": "fixo", "modo": "automatico"})
     agenda.agendar(TEL, "Marcos Lima", SABADO, "09:00", "Corte", "Rafael")
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 45))
     enviados = []
@@ -822,6 +825,9 @@ def test_followup_conversa_esquecida(monkeypatch):
     """Conversa parada no meio do agendamento recebe um toque; não repete; respeita quem já marcou."""
     import time as _time
 
+    from barbearia import autonomia
+
+    autonomia.salvar_followup({"modo": "automatico"})
     ia = FakeIA([
         ("ver_horarios_livres", {"data": SABADO, "servico": "Corte", "barbeiro": "Rafael"}),
         "Sábado com o Rafael tenho 08:00 e 09:00.\n\nQual fica melhor?",
@@ -851,8 +857,10 @@ def test_followup_cliente_sem_resposta_do_bot():
     """Se o cliente falou e o bot não devolveu texto, retoma em ~90s."""
     import time as _time
 
+    from barbearia import autonomia
     from barbearia.atendente import _cliente_aguardando_resposta
 
+    autonomia.salvar_followup({"modo": "automatico"})
     hist = [{"role": "user", "parts": [{"text": "quero marcar corte"}]}]
     assert _cliente_aguardando_resposta(hist) is True
     db.salvar_conversa(TEL, hist, _time.time() - 120)
@@ -860,6 +868,33 @@ def test_followup_cliente_sem_resposta_do_bot():
     msgs = Atendente(FakeIA([])).mensagens_programadas()
     assert len(msgs) == 1 and msgs[0][0] == TEL
     assert "tô aqui" in msgs[0][1].lower() or "demora" in msgs[0][1].lower() or "voltei" in msgs[0][1].lower()
+
+
+def test_followup_e_lembrete_desligados_por_padrao():
+    from barbearia import autonomia
+
+    assert autonomia.lembrete().get("modo") == "manual"
+    assert autonomia.pos().get("modo") == "off"
+    assert autonomia.followup().get("modo") == "off"
+    assert autonomia.fila().get("avisar_espera") is False
+    assert Atendente(FakeIA([])).mensagens_programadas() == []
+
+
+def test_garantir_disparos_seguros_limpa_fila_uma_vez():
+    from barbearia import autonomia
+
+    autonomia.salvar_lembrete({"modo": "automatico"})
+    autonomia.salvar_pos({"modo": "automatico"})
+    autonomia.salvar_followup({"modo": "automatico"})
+    autonomia.salvar_fila({"avisar_espera": True})
+    db.enfileirar_envio(TEL, "spam antigo", delay_seg=0)
+    assert autonomia.garantir_disparos_seguros() is True
+    assert autonomia.lembrete()["modo"] == "manual"
+    assert autonomia.pos()["modo"] == "off"
+    assert autonomia.followup()["modo"] == "off"
+    assert autonomia.fila()["avisar_espera"] is False
+    assert db.contar_fila_envio() == 0
+    assert autonomia.garantir_disparos_seguros() is False  # só uma vez
 
 
 def test_persona_sempre_ve_agendamentos_pendentes():

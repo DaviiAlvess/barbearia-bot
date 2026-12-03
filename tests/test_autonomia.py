@@ -378,6 +378,7 @@ def test_painel_cancelar_avisa_lista_espera(monkeypatch):
     import painel
 
     monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
     ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
     agenda.entrar_lista_espera("5575999990099", SABADO, "Corte", "Diego")
     enviados: list[tuple[str, str]] = []
@@ -406,6 +407,7 @@ def test_lista_espera_nao_marca_avisado_se_envio_falha(monkeypatch):
     from barbearia import ferramentas
 
     monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
     livres = agenda.horarios_livres(SABADO, "Corte", "Diego")["livres_por_barbeiro"]["Diego"]
     ids = []
     for i, hora in enumerate(livres):
@@ -464,6 +466,7 @@ def test_painel_falta_avisa_lista_espera(monkeypatch):
     import painel
 
     monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    autonomia.salvar_fila({"avisar_espera": True})
     ag = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Diego")
     agenda.entrar_lista_espera("5575999990098", SABADO, "Corte", "Diego")
     enviados: list[tuple[str, str]] = []
@@ -552,7 +555,10 @@ def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
     try:
         assert autonomia.ia().get("conhecimento", "") == ""
         assert autonomia.clube().get("ativo") is False
-        assert autonomia.lembrete().get("modo") == "automatico"
+        assert autonomia.lembrete().get("modo") == "manual"
+        assert autonomia.pos().get("modo") == "off"
+        assert autonomia.followup().get("modo") == "off"
+        assert autonomia.fila().get("avisar_espera") is False
         assert autonomia.ia().get("modo") == "automatico"
         assert db.listar_servicos()  # defaults do config
         assert db.listar_barbeiros()

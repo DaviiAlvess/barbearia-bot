@@ -571,6 +571,20 @@ def adiar_envio(envio_id: int, erro: str, *, delay_seg: float = 8.0) -> None:
         )
 
 
+def descartar_fila_envio_pendente(salao_id: int | None = None) -> int:
+    """Marca pendentes como enviados (descarta) — evita rajada ao reconectar."""
+    import time as _time
+    sid = int(salao_id if salao_id is not None else _sid())
+    agora = _time.time()
+    with conexao() as con:
+        cur = con.execute(
+            """UPDATE fila_envio SET enviado_em = ?, ultimo_erro = 'descartado_disparos_seguros'
+               WHERE salao_id = ? AND enviado_em IS NULL""",
+            (agora, sid),
+        )
+        return int(cur.rowcount or 0)
+
+
 def contar_fila_envio(salao_id: int | None = None) -> int:
     sid = int(salao_id if salao_id is not None else _sid())
     with conexao() as con:

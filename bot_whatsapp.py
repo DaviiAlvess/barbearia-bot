@@ -273,6 +273,14 @@ def tratar_mensagem(payload: dict) -> None:
             if not salao_id:
                 return
             log.warning("CONNECTION_UPDATE salão %s instance=%s", salao_id, instance)
+            token = tenancy.definir_salao(int(salao_id))
+            try:
+                from barbearia import autonomia
+                autonomia.garantir_disparos_seguros()
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_disparos_seguros no CONNECTION_UPDATE salão %s", salao_id)
+            finally:
+                tenancy.limpar_salao(token)
             try:
                 info = operacao.ciclo_salao({"id": salao_id})
                 log.info("Pós-conexão salão %s: %s", salao_id, info)
@@ -380,13 +388,25 @@ async def lifespan(_app: FastAPI):
         log.exception("Falha geral ao preparar Evolution")
     # Religar + drenar fila + retomar conversas no boot
     try:
+        from barbearia import autonomia
         for salao in contas.listar_saloes(apenas_ativos=True):
+            sid = int(salao["id"])
+            token = tenancy.definir_salao(sid)
+            try:
+                if autonomia.garantir_disparos_seguros():
+                    log.info(
+                        "Salão %s: disparos frios desligados (lembrete/pós/follow-up/espera)",
+                        sid,
+                    )
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_disparos_seguros salão %s", sid)
+            finally:
+                tenancy.limpar_salao(token)
             try:
                 info = operacao.ciclo_salao(salao)
                 log.info("Boot operação salão %s: %s", salao.get("id"), info)
             except Exception:  # noqa: BLE001
                 log.exception("Boot operação salão %s", salao.get("id"))
-            sid = int(salao["id"])
             instance = contas.instance_evolution(sid)
             token = tenancy.definir_salao(sid)
             try:

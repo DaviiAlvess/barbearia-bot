@@ -1,10 +1,12 @@
 """Autonomia do dono: flags Automático/Manual e textos configuráveis.
 
 Tudo vive em `configuracoes` (JSON por chave) + tabelas auxiliares.
-Padrões seguros: IA ligada, lembrete automático, clube OFF.
+Padrões seguros: IA responde quem manda mensagem; disparos frios OFF
+(lembrete/pós/follow-up/lista de espera) até o dono ligar no painel.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 from copy import deepcopy
 from typing import Any
@@ -73,7 +75,7 @@ _IA = {
 }
 
 _LEMBRETE = {
-    "modo": "automatico",  # automatico | manual  (quando manda)
+    "modo": "manual",  # automatico | manual  (quando manda) — padrão: só na Agenda
     "estilo": "ia",  # ia | fixo  (como escreve o texto)
     "antecedencia_min": 120,
     "modelo": (
@@ -86,6 +88,7 @@ _LEMBRETE = {
 
 _FILA = {
     "estilo": "ia",
+    "avisar_espera": False,  # lista de espera: OFF até o dono ligar
     "modelo_proximo": (
         "Fala {nome}, liberei aqui mais cedo! Se quiser já pode encostar "
         "pro seu {servico} com {barbeiro}."
@@ -94,6 +97,10 @@ _FILA = {
         "Fala {nome}, deu uma enrolada aqui. Seu horário com {barbeiro} "
         "deve rodar uns {atraso_min} min. Qualquer coisa te aviso."
     ),
+}
+
+_FOLLOWUP = {
+    "modo": "off",  # off | automatico — cobrir conversa parada; padrão OFF
 }
 
 _RETENCAO = {
@@ -107,7 +114,7 @@ _RETENCAO = {
 }
 
 _POS = {
-    "modo": "automatico",  # automatico | manual | off
+    "modo": "off",  # automatico | manual | off — padrão: não pede avaliação sozinho
     "estilo": "ia",
     "minutos_apos": 30,
     "modelo": (
@@ -241,7 +248,7 @@ def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual"):
-        atual["modo"] = "automatico"
+        atual["modo"] = "manual"
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["antecedencia_min"] = max(5, min(int(atual.get("antecedencia_min") or 120), 24 * 60))
@@ -253,7 +260,9 @@ def salvar_lembrete(dados: dict[str, Any]) -> dict[str, Any]:
 
 
 def fila() -> dict[str, Any]:
-    return _load("autonomia_fila", _FILA)
+    atual = _load("autonomia_fila", _FILA)
+    atual["avisar_espera"] = bool(atual.get("avisar_espera"))
+    return atual
 
 
 def salvar_fila(dados: dict[str, Any]) -> dict[str, Any]:
@@ -262,8 +271,35 @@ def salvar_fila(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
+    atual["avisar_espera"] = bool(atual.get("avisar_espera"))
     _save("autonomia_fila", atual)
     return atual
+
+
+def followup() -> dict[str, Any]:
+    atual = _load("autonomia_followup", _FOLLOWUP)
+    if atual.get("modo") not in ("off", "automatico"):
+        atual["modo"] = "off"
+    return atual
+
+
+def salvar_followup(dados: dict[str, Any]) -> dict[str, Any]:
+    atual = followup()
+    for k in _FOLLOWUP:
+        if k in dados:
+            atual[k] = dados[k]
+    if atual.get("modo") not in ("off", "automatico"):
+        atual["modo"] = "off"
+    _save("autonomia_followup", atual)
+    return atual
+
+
+def followup_automatico() -> bool:
+    return followup().get("modo") == "automatico"
+
+
+def avisar_lista_espera_ligado() -> bool:
+    return bool(fila().get("avisar_espera"))
 
 
 def retencao() -> dict[str, Any]:
@@ -296,7 +332,7 @@ def salvar_pos(dados: dict[str, Any]) -> dict[str, Any]:
         if k in dados:
             atual[k] = dados[k]
     if atual.get("modo") not in ("automatico", "manual", "off"):
-        atual["modo"] = "automatico"
+        atual["modo"] = "off"
     atual["estilo"] = _estilo_ok(atual.get("estilo"))
     try:
         atual["minutos_apos"] = max(5, min(int(atual.get("minutos_apos") or 30), 24 * 60))
@@ -304,6 +340,25 @@ def salvar_pos(dados: dict[str, Any]) -> dict[str, Any]:
         atual["minutos_apos"] = 30
     _save("autonomia_pos", atual)
     return atual
+
+
+def garantir_disparos_seguros() -> bool:
+    """Uma vez por salão: desliga disparos frios herdados (lembrete/pós/follow-up/espera).
+
+    Evita o padrão antigo (lembrete+pós+follow-up ON) explodir mensagens assim que
+    o WhatsApp reconecta. O dono religa o que quiser em Automações.
+    """
+    if (db.obter_config("autonomia_disparos_seguros_v1") or "").strip() == "1":
+        return False
+    salvar_lembrete({**lembrete(), "modo": "manual"})
+    salvar_pos({**pos(), "modo": "off"})
+    salvar_followup({"modo": "off"})
+    salvar_fila({**fila(), "avisar_espera": False})
+    # Limpa fila acumulada durante connecting (senão drena spam no open).
+    with contextlib.suppress(Exception):
+        db.descartar_fila_envio_pendente()
+    db.salvar_config("autonomia_disparos_seguros_v1", "1")
+    return True
 
 
 def falta() -> dict[str, Any]:
