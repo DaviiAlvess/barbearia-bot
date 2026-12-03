@@ -189,16 +189,10 @@ def interpretar_hora(txt: str) -> dict:
             f"Não entendi a hora '{bruto}'. Use 13:00, 15h, 1 da tarde, etc."
         )
 
-    if hh >= 13:
+    if hh >= 13 or manha:
         pass
-    elif manha:
-        pass
-    elif tarde and 1 <= hh <= 6:
-        hh += 12
-    elif noite and 1 <= hh <= 11:
-        hh += 12
-    elif 1 <= hh <= 7:
-        # "1h"/"às 2" sozinho na barbearia = 13:00/14:00
+    elif (tarde and 1 <= hh <= 6) or (noite and 1 <= hh <= 11) or (1 <= hh <= 7):
+        # "1h"/"às 2" / "1 da tarde" → 13:00/14:00 (24h)
         hh += 12
 
     if not (0 <= hh <= 23 and 0 <= mm <= 59):
