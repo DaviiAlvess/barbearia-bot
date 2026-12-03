@@ -1826,6 +1826,27 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
 
 
+def test_reiniciar_qr_apaga_instancia_presa(monkeypatch):
+    """Gerar QR novo limpa sessão 401/connecting e recria a instância."""
+    from barbearia import evolution as evo
+
+    evo._qr_cache.clear()
+    passos: list[str] = []
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(evo, "logout", lambda instance=None: passos.append("logout"))
+    monkeypatch.setattr(evo, "apagar_instancia", lambda instance=None: passos.append("delete"))
+    monkeypatch.setattr(evo, "garantir_instancia", lambda instance=None: passos.append("create"))
+    monkeypatch.setattr(
+        evo, "conectar",
+        lambda instance=None: (passos.append("connect") or {"base64": "data:image/png;base64,QQ=="}),
+    )
+    data = evo.reiniciar_qr("salao-teste")
+    assert passos == ["logout", "delete", "create", "connect"]
+    assert data.get("base64")
+    assert evo._qr_cache["salao-teste"]["b64"]
+
+
 def test_qr_painel_nao_conecta_em_connecting(monkeypatch):
     """Painel com cache vazio em connecting não chama connect (evita thrash vs bot)."""
     from barbearia import evolution as evo

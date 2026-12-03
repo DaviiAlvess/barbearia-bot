@@ -3721,11 +3721,10 @@ def ver_whatsapp(ok: str | None = None):
     estado = (st.get("estado") or "").lower()
     if estado == "connecting":
         aviso_qr = (
-            '<p class=aviso>WhatsApp pedindo leitura do QR (connecting), mas este painel '
-            'ainda não tem a imagem em cache.</p>'
-            '<p class=vazio>Toque em <b>Gerar QR novo</b> para exibir o código sem invalidar '
-            'a sessão no meio do caminho — ou espere e atualize se outro aparelho já estiver '
-            'pareando.</p>'
+            '<p class=aviso>WhatsApp está em pareamento (connecting), mas o QR não apareceu '
+            'neste painel.</p>'
+            '<p class=vazio>Toque em <b>Gerar QR novo</b> — isso limpa a sessão antiga e '
+            'mostra um código fresco. Escaneie em seguida (Aparelhos conectados).</p>'
         )
         refresh = 8
     else:

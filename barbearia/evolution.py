@@ -315,18 +315,32 @@ def logout(instance: str | None = None) -> None:
         log.warning("logout: %s", exc)
 
 
-def reiniciar_qr(instance: str | None = None) -> dict:
-    """Desconecta e pede QR novo."""
+def apagar_instancia(instance: str | None = None) -> None:
+    """Remove a instância na Evolution (limpa sessão Baileys corrompida/401)."""
     nome = _inst(instance)
     _limpar_qr_cache(nome)
-    if estado_conexao(nome) == "missing":
-        garantir_instancia(nome)
-        data = conectar(nome)
-        b64 = _extrair_b64(data)
-        if b64:
-            _qr_cache[nome] = {"b64": b64, "ts": time.time()}
-        return data
-    logout(nome)
+    try:
+        r = _req("DELETE", f"/instance/delete/{nome}", timeout=40)
+        if r.status_code >= 300 and r.status_code != 404:
+            log.warning("delete instance %s: %s", r.status_code, r.text[:200])
+        else:
+            time.sleep(1)
+    except requests.RequestException as exc:
+        log.warning("delete instance: %s", exc)
+
+
+def reiniciar_qr(instance: str | None = None) -> dict:
+    """QR novo de verdade: logout + apaga instância + recria + connect.
+
+    Só logout deixava a sessão presa em ``connecting`` (401 Unauthorized do
+    WhatsApp) com QR que não lia. Apagar a instância limpa as chaves Baileys.
+    """
+    nome = _inst(instance)
+    _limpar_qr_cache(nome)
+    if estado_conexao(nome) != "missing":
+        logout(nome)
+        apagar_instancia(nome)
+    garantir_instancia(nome)
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if b64:
