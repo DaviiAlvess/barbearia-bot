@@ -348,6 +348,18 @@ td small{color:var(--muted)}
 .auto-sec h2{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .auto-sec h2 .tag{font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.06em;
   text-transform:uppercase;color:var(--muted)}
+.tom-sugestoes{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.tom-sugestoes button{margin:0;padding:8px 12px;font-size:12px;min-height:36px;
+  background:var(--white);color:var(--ink);border:1px solid var(--line);font-weight:650}
+.tom-sugestoes button:hover{border-color:var(--navy-mid);background:var(--navy-soft)}
+.tom-chat{display:grid;gap:10px;margin:14px 0 0;padding:12px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;min-width:0}
+.tom-balao{max-width:min(100%,420px);padding:10px 12px;border-radius:14px;font-size:14px;
+  line-height:1.45;word-break:break-word}
+.tom-balao.cliente{justify-self:start;background:var(--white);border:1px solid var(--line);
+  color:var(--ink);border-bottom-left-radius:4px}
+.tom-balao.bot{justify-self:end;background:var(--navy);color:#fff;border-bottom-right-radius:4px}
+.tom-meta{margin:8px 0 0;font-size:12px;color:var(--muted)}
 .sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
   display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
   background:linear-gradient(180deg,transparent,#eef1f5 35%)}
@@ -2460,8 +2472,67 @@ def _fmt_minutos(n: int) -> str:
     return f"{n} min"
 
 
+def _bloco_teste_tom(
+    *,
+    pergunta: str = "",
+    resposta: str = "",
+    erro: str = "",
+    tom: str = "",
+    personalidade: str = "",
+) -> str:
+    """Card fora do form principal — testa o tom salvo com a Gemini."""
+    sugestoes = [
+        ("Quanto custa o corte?", "quanto custa o corte?"),
+        ("Tem horário amanhã?", "tem horário amanhã de manhã?"),
+        ("Onde fica?", "qual o endereço da barbearia?"),
+        ("Fora do assunto", "quem ganhou o BBB ontem?"),
+    ]
+    chips = "".join(
+        f'<button type=submit name=teste_pergunta value="{e(val)}">{e(rot)}</button>'
+        for rot, val in sugestoes
+    )
+    chat = ""
+    if pergunta and resposta:
+        chat = f"""
+        <div class="tom-chat" aria-live="polite">
+          <div class="tom-balao cliente">{e(pergunta)}</div>
+          <div class="tom-balao bot">{e(resposta)}</div>
+        </div>
+        <p class="tom-meta">Personalidade: <b>{e(personalidade or "—")}</b>
+        · Tom: <b>{e(tom or "—")}</b>
+        · Resposta como no WhatsApp (só assuntos da barbearia).</p>
+        """
+    elif erro:
+        chat = f'<p class="erro" style="margin-top:12px">{e(erro)}</p>'
+    return f"""
+    <div class="card auto-sec" id="teste-tom">
+      <h2>Testar tom <span class=tag>preview</span></h2>
+      <p class=vazio>Ajuste personalidade/tom acima, <b>salve</b>, e pergunte aqui como
+      se fosse o cliente. Assim você vê a diferença entre as configs e se a IA
+      só responde coisa da barbearia.</p>
+      <form method=post action=/configuracoes/teste-tom class=stack-form>
+        <div class="tom-sugestoes" aria-label="Sugestões">{chips}</div>
+        <label>Pergunta do cliente (teste)</label>
+        <textarea name=teste_pergunta maxlength=500 rows=3
+          placeholder="Ex.: quanto tá o degradê? Tem horário sábado?"
+          >{e(pergunta)}</textarea>
+        <button type=submit>Ver como a IA responde</button>
+      </form>
+      {chat}
+    </div>
+    """
+
+
 @app.get("/configuracoes", dependencies=[Depends(autenticar_dono)])
-def ver_configuracoes(ok: str | None = None, erro: str | None = None):
+def ver_configuracoes(
+    ok: str | None = None,
+    erro: str | None = None,
+    teste_pergunta: str | None = None,
+    teste_resposta: str | None = None,
+    teste_erro: str | None = None,
+    teste_tom: str | None = None,
+    teste_pers: str | None = None,
+):
     ia = autonomia.ia()
     lem = autonomia.lembrete()
     fila = autonomia.fila()
@@ -2473,6 +2544,13 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
     msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
+    bloco_teste = _bloco_teste_tom(
+        pergunta=teste_pergunta or "",
+        resposta=teste_resposta or "",
+        erro=teste_erro or "",
+        tom=teste_tom or (ia.get("tom") or ""),
+        personalidade=teste_pers or (ia.get("personalidade") or ""),
+    )
     dias_h = ""
     for i, nome in enumerate(agenda.DIAS_SEMANA):
         atual = (ia.get("horarios") or {}).get(str(i), "")
@@ -2736,6 +2814,7 @@ def ver_configuracoes(ok: str | None = None, erro: str | None = None):
         <button type=submit>Salvar automações</button>
       </div>
     </form>
+    {bloco_teste}
     <script>
     (function () {{
       var presets = {presets_json};
@@ -2826,6 +2905,27 @@ async def salvar_configuracoes(request: Request):
         "modelo_cobranca": form.get("clube_modelo") or "",
     })
     return RedirectResponse("/configuracoes?ok=" + quote("Automações salvas."), status_code=303)
+
+
+@app.post("/configuracoes/teste-tom", dependencies=[Depends(autenticar_dono)])
+async def post_teste_tom(request: Request):
+    """Preview: dono pergunta como cliente e vê a resposta no tom salvo."""
+    form = await request.form()
+    pergunta = (form.get("teste_pergunta") or "").strip()
+    resultado = autonomia.preview_resposta_cliente(pergunta)
+    if resultado.get("ok"):
+        qs = (
+            "teste_pergunta=" + quote(resultado.get("pergunta") or pergunta)
+            + "&teste_resposta=" + quote(resultado.get("resposta") or "")
+            + "&teste_tom=" + quote(resultado.get("tom") or "")
+            + "&teste_pers=" + quote(resultado.get("personalidade") or "")
+        )
+    else:
+        qs = (
+            "teste_pergunta=" + quote(pergunta)
+            + "&teste_erro=" + quote(resultado.get("erro") or "Não deu para testar.")
+        )
+    return RedirectResponse(f"/configuracoes?{qs}#teste-tom", status_code=303)
 
 
 @app.get("/clientes-sumidos", dependencies=[Depends(autenticar_dono)])

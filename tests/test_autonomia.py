@@ -250,6 +250,8 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
     assert "IA humaniza" in r.text and "Texto fixo" in r.text
     assert "responde como pessoa" in r.text
+    assert "Testar tom" in r.text and 'action=/configuracoes/teste-tom' in r.text
+    assert "Quanto custa o corte?" in r.text
     # Salva personalidade + chips via POST
     post = _post(
         c,
@@ -543,6 +545,68 @@ def test_estilo_fixo_e_ia_no_aviso():
     )
     assert "Gui" in ia_txt and "10" in ia_txt
     autonomia.salvar_lembrete({"estilo": "ia"})
+
+
+def test_preview_resposta_cliente_sem_chave():
+    out = autonomia.preview_resposta_cliente("")
+    assert out["ok"] is False and "pergunta" in out["erro"].lower()
+    out2 = autonomia.preview_resposta_cliente("quanto custa?")
+    assert out2["ok"] is False
+    assert "gemini" in out2["erro"].lower() or "chave" in out2["erro"].lower()
+
+
+def test_preview_resposta_cliente_com_fake(monkeypatch):
+    autonomia.salvar_ia({
+        "personalidade": "custom",
+        "tom": "bem seco e curto",
+        "conhecimento": "Estacionamento na frente.",
+    })
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            assert ferramentas == []
+            assert "TESTE DE TOM" in instrucoes or "tom" in instrucoes.lower()
+            assert historico and "quanto custa" in historico[0]["parts"][0]["text"].lower()
+            return {
+                "role": "model",
+                "parts": [{"text": "Corte tá 45. Quer marcar?"}],
+            }
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente("quanto custa o corte?")
+    assert out["ok"] is True
+    assert "45" in out["resposta"]
+    assert out["tom"] == "bem seco e curto"
+    assert out["personalidade"] == "custom"
+    assert out["pergunta"] == "quanto custa o corte?"
+
+
+def test_painel_teste_tom_endpoint(monkeypatch):
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            return {"role": "model", "parts": [{"text": "Aqui é só barbearia, fechou?"}]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    post = _post(
+        c,
+        "/configuracoes/teste-tom",
+        data={"teste_pergunta": "quem ganhou o BBB?"},
+        follow_redirects=False,
+    )
+    assert post.status_code == 303
+    loc = post.headers.get("location") or ""
+    assert "#teste-tom" in loc
+    assert "teste_resposta=" in loc
+    r = c.get(loc.split("#")[0])
+    assert r.status_code == 200
+    assert "Aqui é só barbearia" in r.text
+    assert "quem ganhou o BBB" in r.text
 
 
 def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():

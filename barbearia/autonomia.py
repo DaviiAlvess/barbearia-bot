@@ -680,3 +680,75 @@ def horarios_funcionamento() -> dict[int, tuple[str, str] | None]:
         else:
             saida[i] = config.HORARIO_FUNCIONAMENTO.get(i)
     return saida
+
+
+def preview_resposta_cliente(pergunta: str) -> dict[str, Any]:
+    """Simula no painel como a IA responderia a um cliente (tom + guardrail).
+
+    Usa a config **salva** de Automações + persona real, sem ferramentas e
+    sem gravar conversa — só para o dono comparar tons.
+    """
+    texto = (pergunta or "").strip()[:500]
+    if not texto:
+        return {"ok": False, "erro": "Escreva uma pergunta como se fosse o cliente."}
+    gem = _cliente_gemini()
+    if gem is None:
+        return {
+            "ok": False,
+            "erro": "Cadastre a chave Gemini no Perfil para testar o tom.",
+        }
+    try:
+        from barbearia import persona
+        instrucoes = persona.montar(
+            None, None, True, pendentes=[], modo_dono=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "erro": f"Não montei as instruções: {exc}"}
+    instrucoes += (
+        "\n\n[PAINEL DO DONO — TESTE DE TOM]\n"
+        "Responda exatamente como no WhatsApp a um cliente real. "
+        "Não diga que é teste, demonstração ou simulação. "
+        "Se o assunto não for da barbearia, redirecione em uma frase."
+    )
+    # Tabela real no contexto — evita inventar preço no preview sem ferramentas.
+    fatos = ""
+    try:
+        tabela = db.tabela_servicos_texto() if hasattr(db, "tabela_servicos_texto") else ""
+        if not tabela:
+            servs = db.listar_servicos() or {}
+            linhas = [
+                f"• {nome}: R$ {float(preco):.2f}"
+                for nome, (preco, _min) in servs.items()
+            ]
+            tabela = "\n".join(linhas)
+        if tabela:
+            fatos = (
+                "[Dados reais do salão — use só isto para preço/serviço; "
+                f"não invente]\n{tabela}\n"
+            )
+    except Exception:  # noqa: BLE001
+        fatos = ""
+    hist = [{
+        "role": "user",
+        "parts": [{"text": f"{fatos}Cliente no WhatsApp: {texto}"}],
+    }]
+    try:
+        resp = gem.gerar(instrucoes, hist, [])
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "erro": f"A IA não respondeu: {exc}"}
+    partes = []
+    for p in (resp or {}).get("parts") or []:
+        t = (p.get("text") or "").strip()
+        if t:
+            partes.append(t)
+    saida = "\n".join(partes).strip()
+    if not saida:
+        return {"ok": False, "erro": "A IA devolveu resposta vazia. Tente de novo."}
+    cfg = ia()
+    return {
+        "ok": True,
+        "pergunta": texto,
+        "resposta": saida[:1200],
+        "tom": (cfg.get("tom") or "")[:200],
+        "personalidade": cfg.get("personalidade") or "parceiro",
+    }
