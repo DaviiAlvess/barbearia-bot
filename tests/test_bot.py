@@ -1089,7 +1089,7 @@ def test_cep_preenche_endereco(monkeypatch):
             }
 
     monkeypatch.setattr(cep.requests, "get", lambda *a, **k: _Resp())
-    r = cep.buscar_cep("44080-025")
+    r = cep.buscar_cep("01001-000")
     assert r["ok"] is True
     assert r["cidade"] == "Feira de Santana"
     assert r["uf"] == "BA"
@@ -1106,7 +1106,7 @@ def test_cep_preenche_endereco(monkeypatch):
         "cep": r["cep"], "numero": "100", "logradouro": r["logradouro"],
         "bairro": r["bairro"], "cidade": r["cidade"], "uf": r["uf"],
     })
-    assert db.endereco_partes()["cep"] == "44080-025"
+    assert db.endereco_partes()["cep"] == "01001-000"
     assert db.endereco_partes()["numero"] == "100"
 
 
