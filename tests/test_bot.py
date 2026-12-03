@@ -107,6 +107,20 @@ def test_dia_todo_vago_falso_com_reserva_temp():
 def test_hoje_nao_oferece_horario_passado():
     r = agenda.horarios_livres("2026-11-19", "Corte", "Rafael")
     assert r["livres_por_barbeiro"]["Rafael"][0] == "10:30"
+    assert r.get("agora") == "10:00"
+    assert r.get("nao_oferecer_antes") == "10:15"
+
+
+def test_hoje_11h05_nao_oferece_11h00(monkeypatch):
+    """Bug real: às 11:05 a IA oferecia 11:00 — slot já passou."""
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 11, 5))
+    r = agenda.horarios_livres("2026-11-19", "Corte", "Rafael")
+    livres = r["livres_por_barbeiro"]["Rafael"]
+    assert "11:00" not in livres
+    assert livres[0] >= "11:30"
+    assert r.get("agora") == "11:05"
+    assert "AGORA são 11:05" in (r.get("mensagem") or "")
+    assert "livres_por_barbeiro" in (r.get("mensagem") or "")
 
 
 def test_servico_longo_respeita_almoco_e_conflito():

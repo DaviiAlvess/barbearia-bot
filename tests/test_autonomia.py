@@ -691,7 +691,11 @@ def test_preview_instrui_listar_todos_horarios(monkeypatch):
             blob = historico[-1]["parts"][0]["text"]
             assert "Agenda REAL" in blob
             assert "HOJE" in blob and "AMANHÃ" in blob
-            assert "liste TODOS" in blob or "TODOS os vagos" in blob
+            assert (
+                "liste TODOS" in blob
+                or "TODOS os vagos" in blob
+                or "copie HH:MM SÓ da lista" in blob
+            )
             assert "min cadastrados" in blob or "Duração de cada serviço" in blob
             return {"role": "model", "parts": [{
                 "text": (
@@ -713,6 +717,47 @@ def test_duracao_cadastrada_muda_horarios_livres():
     curtos = agenda.horarios_livres(SABADO, "Corte")["total_livres"]
     longos = agenda.horarios_livres(SABADO, "Corte longo")["total_livres"]
     assert curtos > longos
+
+
+def test_linha_livres_hoje_bloqueia_horario_passado(monkeypatch):
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 11, 5))
+    hoje = agenda.agora().date()
+    linha = autonomia._linha_livres_dia(hoje, "Corte")
+    assert "11:00" not in linha
+    assert "relógio 11:05" in linha
+    assert "proibido" in linha.lower()
+    assert "11:30" in linha
+
+
+def test_fatos_preview_proibe_inventer_manha_passada(monkeypatch):
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 11, 5))
+
+    class FakeGem:
+        def gerar(self, instrucoes, historico, ferramentas):
+            blob = historico[-1]["parts"][0]["text"]
+            fatos = blob.split("Cliente no WhatsApp:")[0]
+            # Linha da agenda de HOJE (com slots), não a regra genérica.
+            linha_hoje = next(
+                (
+                    ln for ln in fatos.splitlines()
+                    if "[HOJE — relógio" in ln and "manhã:" in ln
+                ),
+                "",
+            )
+            assert linha_hoje, fatos[:800]
+            assert "11:00" not in linha_hoje
+            assert "11:30" in linha_hoje
+            assert "proibido" in fatos.lower() or "ignore" in fatos.lower()
+            assert "fora da lista" in instrucoes.lower() or "proibido" in instrucoes.lower()
+            return {"role": "model", "parts": [{"text": "De manhã só 11:30. Serve?"}]}
+
+    monkeypatch.setattr(autonomia, "_cliente_gemini", lambda: FakeGem())
+    out = autonomia.preview_resposta_cliente(
+        "de manha não tem nem um horario disponivel?"
+    )
+    assert out.get("ok"), out
+    assert "11:00" not in out["resposta"]
+    assert "11:30" in out["resposta"]
 
 
 def test_preview_resposta_cliente_multi_turno(monkeypatch):
