@@ -4144,7 +4144,10 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         msg = f'<p class="erro">{e(erro)}</p>'
 
     ultimo = e(st.get("ultimo_sync") or "")
-    base_pub = (os.getenv("PAINEL_URL_PUBLICA") or "https://barbearia.condoorganize.com").rstrip("/")
+    base_pub = (
+        os.getenv("PAINEL_URL_PUBLICA")
+        or "https://barbergestao.universalizeautomacao.com.br"
+    ).rstrip("/")
 
     sid = tenancy.salao_id()
     token = _token_calendario_salao(int(sid)) if sid else None
@@ -4170,7 +4173,8 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         <li>Privacidade: <code class="code">{e(base_pub)}/privacidade</code></li>
         <li>Termos: <code class="code">{e(base_pub)}/termos</code></li>
       </ul>
-      <p class="vazio">Domínio autorizado: <b>condoorganize.com</b>. Depois: Publicar app → Em produção.</p>
+      <p class="vazio">Domínio autorizado: <b>universalizeautomacao.com.br</b>
+      (e o host do painel). Depois: Publicar app → Em produção.</p>
     </details>
     """
 

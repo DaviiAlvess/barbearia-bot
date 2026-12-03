@@ -1212,7 +1212,7 @@ def test_painel(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "segredo")
     monkeypatch.setenv(
         "GOOGLE_REDIRECT_URI",
-        "https://barbearia.condoorganize.com/integracoes/google/callback",
+        "https://barbergestao.universalizeautomacao.com.br/integracoes/google/callback",
     )
     integ2 = c.get("/integracoes")
     assert "Conectar Google Agenda" in integ2.text

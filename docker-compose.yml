@@ -90,7 +90,7 @@ services:
       # salão vem do login; vazio = nunca cai no SALAO_ID do .env por engano
       - SALAO_ID=
     ports:
-      # Só localhost: o Caddy (site barbearia.condoorganize.com) faz o proxy.
+      # Só localhost: o Caddy (barbergestao.universalizeautomacao.com.br) faz o proxy.
       # Não usa os virtual hosts do Condo; porta padrão local 8080, na VPS use 8090.
       - "127.0.0.1:${PAINEL_PORTA:-8080}:8080"
     volumes:

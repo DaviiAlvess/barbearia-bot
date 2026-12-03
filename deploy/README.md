@@ -62,13 +62,13 @@ No celular: WhatsApp → Aparelhos conectados → escanear o QR da página `/wha
 
 ### 4. Abrir o painel na web
 
-**Opção A — subdomínio próprio (recomendado na VPS do Condo)**  
-No Caddy, dentro de `*.condoorganize.com`, um `handle` só para
-`barbearia.condoorganize.com` aponta para `127.0.0.1:8090` (o resto dos
-tenants continua em `:8080`). Assim:
+**Opção A — domínio próprio do barbeiro (recomendado na VPS do Condo)**  
+No Caddy, o site do bot usa um host só dele apontando para `127.0.0.1:8090`.
+O CondoOrganize continua em `condoorganize.com` / `*.condoorganize.com` (`:8080`).
 
-- https://barbearia.condoorganize.com — painel do bot  
-- https://barbearia.condoorganize.com/whatsapp — QR Code  
+- https://barbergestao.universalizeautomacao.com.br — painel do bot  
+- https://barbergestao.universalizeautomacao.com.br/whatsapp — QR Code  
+- https://barbearia.condoorganize.com — redireciona para o domínio do barbeiro  
 - https://condoorganize.com — Condo intacto  
 
 **Opção B — túnel SSH** (sem domínio):
