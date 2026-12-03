@@ -720,6 +720,15 @@ async def autenticar_admin(request: Request) -> dict[str, Any]:
     return user
 
 
+async def autenticar_dono_ou_admin(request: Request) -> dict[str, Any]:
+    """Rotas úteis nos dois painéis (ex.: consulta de CEP)."""
+    user = _sessao(request)
+    if user["papel"] == "admin":
+        tenancy.definir_salao(None)
+        return user
+    return await autenticar_dono(request)
+
+
 def _csrf_isento(path: str) -> bool:
     if path in _CSRF_ISENTO_EXATOS:
         return True
@@ -2369,11 +2378,14 @@ def _html_endereco_com_cep(
     required: bool = True,
     prefixo_id: str = "",
 ) -> str:
-    """Bloco de endereço: CEP preenche rua/bairro/cidade/UF (ViaCEP)."""
+    """Bloco de endereço: CEP preenche rua/bairro/cidade/UF (API de CEP)."""
     p = partes or {}
     pid = prefixo_id
     req = " required" if required else ""
     return f"""
+      <h3 style="margin:14px 0 8px">Endereço</h3>
+      <p class=vazio>Digite o <b>CEP</b> — a API preenche rua, bairro, cidade e UF.
+      Depois é só o número.</p>
       <label for={pid}cep>CEP</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id={pid}cep name=cep maxlength=9 inputmode=numeric
@@ -2384,8 +2396,7 @@ def _html_endereco_com_cep(
          border:1px solid var(--line);background:var(--panel,#fff);cursor:pointer;
          font-weight:600">Buscar CEP</button>
       </div>
-      <p class=vazio id={pid}cep_status style="margin-top:6px">Digite o CEP —
-      rua, bairro, cidade e UF preenchem sozinhos. Aí é só o número.</p>
+      <p class=vazio id={pid}cep_status style="margin-top:6px">Aguardando CEP…</p>
       <div class=form-row>
         <div>
           <label for={pid}logradouro>Rua / logradouro</label>
@@ -2500,9 +2511,9 @@ def _html_endereco_com_cep(
     """
 
 
-@app.get("/api/cep/{cep}", dependencies=[Depends(autenticar_dono)])
+@app.get("/api/cep/{cep}", dependencies=[Depends(autenticar_dono_ou_admin)])
 def api_cep(cep: str):
-    """Proxy ViaCEP — preenche o formulário de endereço do Perfil."""
+    """API de CEP do painel (ViaCEP / BrasilAPI / ApiCEP) — preenche o endereço."""
     return JSONResponse(cep_mod.buscar_cep(cep))
 
 
@@ -4975,8 +4986,8 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
          placeholder="navalha-centro" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize=none></div>
         <div><label>Nome</label><input name=nome required maxlength=80 placeholder="Barbearia Centro"></div>
       </div>
+      {_html_endereco_com_cep(required=False, prefixo_id="admin_")}
       <div class=form-row>
-        <div><label>Endereço</label><input name=endereco maxlength=200 placeholder="Opcional"></div>
         <div><label>WhatsApp do dono</label><input name=telefone_dono maxlength=20
          inputmode=numeric placeholder="5575999990000"></div>
       </div>
@@ -4997,11 +5008,48 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
 
 
 @app.post("/admin/saloes/criar", dependencies=[Depends(autenticar_admin)])
-def admin_criar_salao(slug: str = Form(...), nome: str = Form(...),
-                      endereco: str = Form(""), telefone_dono: str = Form(""),
-                      dono_username: str = Form(""), dono_senha: str = Form("")):
+def admin_criar_salao(
+    slug: str = Form(...),
+    nome: str = Form(...),
+    endereco: str = Form(""),
+    telefone_dono: str = Form(""),
+    cep: str = Form(""),
+    logradouro: str = Form(""),
+    numero: str = Form(""),
+    complemento: str = Form(""),
+    bairro: str = Form(""),
+    cidade: str = Form(""),
+    uf: str = Form(""),
+    dono_username: str = Form(""),
+    dono_senha: str = Form(""),
+):
+    end = (endereco or "").strip()
+    if not end and (logradouro or cidade):
+        end = cep_mod.montar_endereco(
+            logradouro=logradouro,
+            numero=numero,
+            complemento=complemento,
+            bairro=bairro,
+            cidade=cidade,
+            uf=uf,
+        )
     try:
-        sid = contas.criar_salao(slug, nome, endereco, telefone_dono)
+        sid = contas.criar_salao(slug, nome, end, telefone_dono)
+        if end:
+            # grava partes no salão novo (contexto de tenancy)
+            tenancy.definir_salao(int(sid))
+            try:
+                db.salvar_endereco(end, partes={
+                    "cep": cep,
+                    "logradouro": logradouro,
+                    "numero": numero,
+                    "complemento": complemento,
+                    "bairro": bairro,
+                    "cidade": cidade,
+                    "uf": uf,
+                })
+            finally:
+                tenancy.definir_salao(None)
         user = (dono_username or "").strip()
         senha = (dono_senha or "").strip()
         if user or senha:
