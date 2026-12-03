@@ -1073,6 +1073,79 @@ def test_tabela_servicos_banco_e_ferramenta():
     assert "R$" in r["texto"]
 
 
+def test_cep_preenche_endereco(monkeypatch):
+    from barbearia import cep
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "logradouro": "Rua Conselheiro Franco",
+                "bairro": "Centro",
+                "localidade": "Feira de Santana",
+                "uf": "BA",
+            }
+
+    monkeypatch.setattr(cep.requests, "get", lambda *a, **k: _Resp())
+    r = cep.buscar_cep("44080-025")
+    assert r["ok"] is True
+    assert r["cidade"] == "Feira de Santana"
+    assert r["uf"] == "BA"
+    assert "Conselheiro" in r["logradouro"]
+    montado = cep.montar_endereco(
+        logradouro=r["logradouro"],
+        numero="100",
+        bairro=r["bairro"],
+        cidade=r["cidade"],
+        uf=r["uf"],
+    )
+    assert "100" in montado and "Feira de Santana/BA" in montado
+    db.salvar_endereco(montado, partes={
+        "cep": r["cep"], "numero": "100", "logradouro": r["logradouro"],
+        "bairro": r["bairro"], "cidade": r["cidade"], "uf": r["uf"],
+    })
+    assert db.endereco_partes()["cep"] == "44080-025"
+    assert db.endereco_partes()["numero"] == "100"
+
+
+def test_api_cep_painel(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel as painel_mod
+    from barbearia import cep
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "logradouro": "Rua Teste",
+                "bairro": "Bairro",
+                "localidade": "Feira de Santana",
+                "uf": "BA",
+            }
+
+    monkeypatch.setattr(cep.requests, "get", lambda *a, **k: _Resp())
+    c = TestClient(painel_mod.app)
+    sem_login = c.get("/api/cep/44080025")
+    # Sem sessão: login HTML (200) ou redirect — nunca o JSON do CEP.
+    if sem_login.headers.get("content-type", "").startswith("application/json"):
+        assert sem_login.status_code in (401, 403)
+    else:
+        assert "CEP" not in sem_login.text or "login" in sem_login.text.lower() or sem_login.status_code in (303, 302, 401)
+    _login_painel(c)
+    r = c.get("/api/cep/44080025")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["cidade"] == "Feira de Santana"
+    html = c.get("/salao").text
+    assert "CEP" in html and "Buscar CEP" in html
+    assert 'name="cep"' in html or "name=cep" in html
+
+
 def test_endereco_e_profissionais_banco():
     db.salvar_endereco("Av. Central, 10")
     assert db.endereco() == "Av. Central, 10"
@@ -1146,13 +1219,25 @@ def test_painel(monkeypatch):
     # nome + endereço + WhatsApp do dono pelo painel
     assert c.get("/salao").status_code == 200 and "Nome do salão" in c.get("/salao").text
     assert "WhatsApp do dono" in c.get("/salao").text
+    assert "CEP" in c.get("/salao").text
     r = _post(c,
         "/salao",
-        data={"nome": "Navalha & Cia", "endereco": "Rua A, 1", "telefone_dono": "557581829675"},
+        data={
+            "nome": "Navalha & Cia",
+            "endereco": "Rua A, 1 - Centro - Feira de Santana/BA",
+            "telefone_dono": "557581829675",
+            "cep": "44080-025",
+            "logradouro": "Rua A",
+            "numero": "1",
+            "bairro": "Centro",
+            "cidade": "Feira de Santana",
+            "uf": "BA",
+        },
         follow_redirects=False,
     )
     assert r.status_code == 303 and db.nome_salao() == "Navalha & Cia"
-    assert db.endereco() == "Rua A, 1"
+    assert "Rua A" in db.endereco()
+    assert db.endereco_partes()["cep"] == "44080-025"
     assert db.telefone_dono_cadastrado() == "557581829675"
     assert "Navalha &amp; Cia" in c.get("/").text or "Navalha & Cia" in c.get("/").text
     # profissionais: listar, adicionar, remover

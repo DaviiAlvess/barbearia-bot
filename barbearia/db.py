@@ -847,11 +847,48 @@ def endereco() -> str:
     return (config.ENDERECO or "").strip()
 
 
-def salvar_endereco(texto: str) -> None:
+def endereco_partes() -> dict[str, str]:
+    """Partes do endereço (CEP etc.) para o formulário do Perfil."""
+    bruto = obter_config("endereco_partes")
+    base = {
+        "cep": "",
+        "numero": "",
+        "complemento": "",
+        "logradouro": "",
+        "bairro": "",
+        "cidade": "",
+        "uf": "",
+    }
+    if not bruto:
+        return base
+    try:
+        dados = json.loads(bruto)
+    except json.JSONDecodeError:
+        return base
+    if not isinstance(dados, dict):
+        return base
+    out = dict(base)
+    for k in base:
+        out[k] = str(dados.get(k) or "").strip()[:120]
+    return out
+
+
+def salvar_endereco(texto: str, partes: dict | None = None) -> None:
     texto = (texto or "").strip()[:200]
     if not texto:
         raise ValueError("Informe o endereço.")
     salvar_config("endereco", texto)
+    if partes is not None:
+        limpo = {
+            "cep": str(partes.get("cep") or "").strip()[:12],
+            "numero": str(partes.get("numero") or "").strip()[:20],
+            "complemento": str(partes.get("complemento") or "").strip()[:60],
+            "logradouro": str(partes.get("logradouro") or "").strip()[:120],
+            "bairro": str(partes.get("bairro") or "").strip()[:80],
+            "cidade": str(partes.get("cidade") or "").strip()[:80],
+            "uf": str(partes.get("uf") or "").strip()[:2].upper(),
+        }
+        salvar_config("endereco_partes", json.dumps(limpo, ensure_ascii=False))
 
 
 def _barbeiros_padrao() -> dict[str, dict[str, Any]]:
