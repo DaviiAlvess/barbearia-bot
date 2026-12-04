@@ -1702,12 +1702,16 @@ def test_banco_de_producao_vira_salao_1(tmp_path, monkeypatch):
     assert contas.autenticar("dono", "s3nha")["salao_id"] == 1
     assert contas.autenticar("admin", "admin123")["papel"] == "admin"
 
-    # salão novo começa vazio
+    # salão novo começa vazio + follow-up de conversa parada desligado
+    from barbearia import autonomia
     tenancy.definir_salao(contas.criar_salao("outro", "Outro Salão"))
     assert db.obter_cliente(TEL) is None and db.carregar_conversa(TEL)[0] == []
     assert not db.eh_sem_bot("75988887777") and db.nome_salao() == "Outro Salão"
     assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
     assert not agenda.horarios_livres(QUARTA, "Corte").get("fechado")
+    assert autonomia.followup().get("modo") == "off"
+    assert autonomia.retencao().get("modo") == "off"
+    assert autonomia.fila().get("avisar_espera") is False
 
 
 def test_dois_saloes_nao_misturam_dados():

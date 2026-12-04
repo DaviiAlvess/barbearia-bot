@@ -148,6 +148,14 @@ def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "
             db.salvar_endereco(endereco)
         if telefone_dono.strip():
             db.salvar_telefone_dono(telefone_dono)
+        # Disparos frios OFF até o dono ligar em Automações
+        from barbearia import autonomia
+        autonomia.salvar_followup({"modo": "off"})
+        autonomia.salvar_pos({**autonomia.pos(), "modo": "off"})
+        autonomia.salvar_lembrete({**autonomia.lembrete(), "modo": "manual"})
+        autonomia.salvar_fila({**autonomia.fila(), "avisar_espera": False})
+        autonomia.salvar_retencao({**autonomia.retencao(), "modo": "off"})
+        db.salvar_config("autonomia_disparos_seguros_v1", "1")
     finally:
         tenancy.limpar_salao(token)
     return sid

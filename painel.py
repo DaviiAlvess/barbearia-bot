@@ -2963,7 +2963,7 @@ def ver_configuracoes(
     status = (
         _pill(ia.get("modo") != "manual", "IA no Zap")
         + _pill(lem.get("modo") == "automatico", "Lembretes")
-        + _pill(fu.get("modo") == "automatico", "Follow-up")
+        + _pill(fu.get("modo") == "automatico", "Conversas paradas")
         + _pill(bool(fila.get("avisar_espera")), "Lista espera")
         + _pill(ret.get("modo") == "automatico", "Clientes sumidos")
         + _pill(pos.get("modo") == "automatico", "Pós-atendimento")
@@ -3151,14 +3151,15 @@ def ver_configuracoes(
           {_choice("pos_modo", "automatico", pos.get("modo") or "off",
                    "Pós automático", "Pede nota / Google sozinho.")}
         </div>
-        <h3>Follow-up de conversa</h3>
-        <p class=vazio>Cobrar quem parou no meio do papo. Padrão: desligado — o bot só fala
-        de novo se a pessoa mandar mensagem.</p>
+        <h3>Procurar conversas paradas</h3>
+        <p class=vazio>Vem <b>desativado</b>. Com isso off, a IA só fala se a pessoa mandar
+        mensagem. Se você ativar, o bot procura quem ficou no meio do papo e manda um toque
+        (só no mesmo número do QR conectado).</p>
         <div class=choice-grid>
           {_choice("fu_modo", "off", fu.get("modo") or "off",
-                   "Follow-up off", "Não manda toque sozinho.")}
+                   "Desativado (padrão)", "Não procura conversa parada sozinho.")}
           {_choice("fu_modo", "automatico", fu.get("modo") or "off",
-                   "Follow-up on", "Retoma conversa parada.")}
+                   "Ativado", "Procura e retoma conversa parada.")}
         </div>
         <label>Quantos minutos depois do horário pedir avaliação / Google?</label>
         <input name=pos_min type=number min=5 max=1440 step=5
