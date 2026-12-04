@@ -37,6 +37,7 @@ _DDL_CONVERSAS = """CREATE TABLE IF NOT EXISTS conversas (
     humano_ate REAL NOT NULL DEFAULT 0,  -- bot pausado até esse horário (atendente humano)
     avisos TEXT NOT NULL DEFAULT '[]',   -- mensagens que o bot mandou por conta própria
     followup_em REAL NOT NULL DEFAULT 0, -- último toque de conversa esquecida
+    wa_numero TEXT NOT NULL DEFAULT '', -- número do aparelho (QR) desta conversa
     PRIMARY KEY (salao_id, telefone)
 )"""
 
@@ -146,6 +147,7 @@ CREATE TABLE IF NOT EXISTS fila_envio (
     telefone TEXT NOT NULL,
     texto TEXT NOT NULL,
     instance TEXT NOT NULL DEFAULT '',
+    wa_numero TEXT NOT NULL DEFAULT '', -- aparelho conectado quando a msg entrou na fila
     tentativas INTEGER NOT NULL DEFAULT 0,
     proximo_em REAL NOT NULL DEFAULT 0,
     ultimo_erro TEXT NOT NULL DEFAULT '',
@@ -215,6 +217,10 @@ MIGRACOES = {
     "conversas": {
         "avisos": "TEXT NOT NULL DEFAULT '[]'",
         "followup_em": "REAL NOT NULL DEFAULT 0",  # último toque de conversa esquecida
+        "wa_numero": "TEXT NOT NULL DEFAULT ''",  # aparelho QR desta conversa
+    },
+    "fila_envio": {
+        "wa_numero": "TEXT NOT NULL DEFAULT ''",
     },
     "clientes": {
         "aceita_mensagens": "INTEGER NOT NULL DEFAULT 1",
@@ -415,6 +421,41 @@ def salvar_conversa(telefone: str, historico: list[dict], agora: float) -> None:
         )
 
 
+def marcar_wa_conversa(telefone: str, wa_numero: str) -> None:
+    """Grava o aparelho (QR) em que esta conversa está rodando."""
+    wa = normalizar_telefone(wa_numero)
+    if not telefone or not wa:
+        return
+    sid = _sid()
+    with conexao() as con:
+        con.execute(
+            """INSERT INTO conversas (salao_id, telefone, historico, atualizado_em, wa_numero)
+               VALUES (?, ?, '[]', 0, ?)
+               ON CONFLICT(salao_id, telefone) DO UPDATE SET wa_numero = excluded.wa_numero""",
+            (sid, telefone, wa),
+        )
+
+
+def wa_numero_conversa(telefone: str) -> str:
+    with conexao() as con:
+        row = con.execute(
+            "SELECT wa_numero FROM conversas WHERE salao_id = ? AND telefone = ?",
+            (_sid(), telefone),
+        ).fetchone()
+    return normalizar_telefone((row["wa_numero"] if row else "") or "")
+
+
+def wa_conectado_salvo() -> str:
+    return normalizar_telefone(obter_config("wa_numero_conectado") or "")
+
+
+def salvar_wa_conectado(wa_numero: str) -> str:
+    wa = normalizar_telefone(wa_numero)
+    if wa:
+        salvar_config("wa_numero_conectado", wa)
+    return wa
+
+
 def guardar_aviso(telefone: str, texto: str) -> None:
     sid = _sid()
     with conexao() as con:
@@ -465,7 +506,7 @@ def conversas_esquecidas(agora: float, min_silencio: float = 2 * 3600,
     limiar_max = agora - min_silencio
     with conexao() as con:
         rows = con.execute(
-            """SELECT telefone, historico, atualizado_em, humano_ate, followup_em
+            """SELECT telefone, historico, atualizado_em, humano_ate, followup_em, wa_numero
                FROM conversas
                WHERE salao_id = ?
                  AND atualizado_em >= ? AND atualizado_em <= ?
@@ -483,6 +524,7 @@ def enfileirar_envio(
     texto: str,
     *,
     instance: str = "",
+    wa_numero: str = "",
     erro: str = "",
     salao_id: int | None = None,
     delay_seg: float = 8.0,
@@ -492,6 +534,7 @@ def enfileirar_envio(
     sid = int(salao_id if salao_id is not None else _sid())
     tel = "".join(c for c in str(telefone) if c.isdigit())
     txt = (texto or "").strip()
+    wa = normalizar_telefone(wa_numero)
     if not tel or not txt:
         return 0
     agora = _time.time()
@@ -504,16 +547,17 @@ def enfileirar_envio(
         ).fetchone()
         if igual:
             con.execute(
-                """UPDATE fila_envio SET ultimo_erro = ?, proximo_em = ?
+                """UPDATE fila_envio SET ultimo_erro = ?, proximo_em = ?,
+                   wa_numero = CASE WHEN ? != '' THEN ? ELSE wa_numero END
                    WHERE id = ?""",
-                ((erro or "")[:300], agora + max(2.0, delay_seg), igual["id"]),
+                ((erro or "")[:300], agora + max(2.0, delay_seg), wa, wa, igual["id"]),
             )
             return int(igual["id"])
         cur = con.execute(
             """INSERT INTO fila_envio
-               (salao_id, telefone, texto, instance, tentativas, proximo_em, ultimo_erro, criado_em)
-               VALUES (?, ?, ?, ?, 0, ?, ?, ?)""",
-            (sid, tel, txt, (instance or "")[:80], agora + max(2.0, delay_seg),
+               (salao_id, telefone, texto, instance, wa_numero, tentativas, proximo_em, ultimo_erro, criado_em)
+               VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+            (sid, tel, txt, (instance or "")[:80], wa, agora + max(2.0, delay_seg),
              (erro or "")[:300], agora),
         )
         return int(cur.lastrowid)
@@ -526,7 +570,8 @@ def pendentes_envio(agora: float | None = None, limite: int = 30,
     agora = float(agora if agora is not None else _time.time())
     with conexao() as con:
         rows = con.execute(
-            """SELECT id, salao_id, telefone, texto, instance, tentativas, proximo_em, ultimo_erro, criado_em
+            """SELECT id, salao_id, telefone, texto, instance, wa_numero,
+                      tentativas, proximo_em, ultimo_erro, criado_em
                FROM fila_envio
                WHERE salao_id = ? AND enviado_em IS NULL AND proximo_em <= ? AND tentativas < 12
                ORDER BY id ASC LIMIT ?""",
@@ -541,6 +586,15 @@ def marcar_envio_ok(envio_id: int) -> None:
         con.execute(
             "UPDATE fila_envio SET enviado_em = ?, ultimo_erro = '' WHERE id = ?",
             (_time.time(), int(envio_id)),
+        )
+
+
+def descartar_envio(envio_id: int, motivo: str = "descartado") -> None:
+    import time as _time
+    with conexao() as con:
+        con.execute(
+            "UPDATE fila_envio SET enviado_em = ?, ultimo_erro = ? WHERE id = ?",
+            (_time.time(), (motivo or "descartado")[:300], int(envio_id)),
         )
 
 
@@ -581,6 +635,24 @@ def descartar_fila_envio_pendente(salao_id: int | None = None) -> int:
             """UPDATE fila_envio SET enviado_em = ?, ultimo_erro = 'descartado_disparos_seguros'
                WHERE salao_id = ? AND enviado_em IS NULL""",
             (agora, sid),
+        )
+        return int(cur.rowcount or 0)
+
+
+def descartar_fila_envio_outro_wa(wa_atual: str, salao_id: int | None = None) -> int:
+    """Descarta pendências gravadas para outro aparelho (QR trocado)."""
+    import time as _time
+    sid = int(salao_id if salao_id is not None else _sid())
+    wa = normalizar_telefone(wa_atual)
+    if not wa:
+        return 0
+    agora = _time.time()
+    with conexao() as con:
+        cur = con.execute(
+            """UPDATE fila_envio SET enviado_em = ?, ultimo_erro = 'descartado_wa_trocado'
+               WHERE salao_id = ? AND enviado_em IS NULL
+                 AND wa_numero != '' AND wa_numero != ?""",
+            (agora, sid, wa),
         )
         return int(cur.rowcount or 0)
 

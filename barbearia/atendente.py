@@ -620,6 +620,18 @@ class Atendente:
         agora = time.time()
         saida = []
         # Janela larga; o filtro fino usa FOLLOWUP_SEM_RESPOSTA / FOLLOWUP_ABERTO
+        # Só retoma no mesmo aparelho do QR. Se trocou o número, não manda
+        # follow-up “do outro chip” pelos clientes antigos.
+        wa_agora = ""
+        try:
+            from barbearia import contas, tenancy
+            from barbearia import evolution as evo
+            inst = contas.instance_evolution(int(tenancy.salao_id()))
+            wa_agora = db.normalizar_telefone(
+                evo.numero_conectado(inst) or db.wa_conectado_salvo() or "",
+            )
+        except Exception:  # noqa: BLE001
+            wa_agora = db.wa_conectado_salvo()
         for row in db.conversas_esquecidas(
             agora,
             min_silencio=FOLLOWUP_SEM_RESPOSTA_SEG,
@@ -627,6 +639,9 @@ class Atendente:
         ):
             telefone = row["telefone"]
             if not db.aceita_mensagens(telefone) or db.eh_sem_bot(telefone):
+                continue
+            wa_conv = db.normalizar_telefone(row.get("wa_numero") or "")
+            if wa_conv and wa_agora and wa_conv != wa_agora:
                 continue
             try:
                 hist = json.loads(row["historico"]) if isinstance(row["historico"], str) else row["historico"]

@@ -148,6 +148,15 @@ def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
     token = tenancy.definir_salao(salao_id)
     try:
         log.info("Processando %s (salão %s / %s)…", numero, salao_id, instance)
+        # Vincula a conversa ao aparelho do QR atual — se trocar o chip,
+        # follow-up/fila do número antigo não saem pelo novo.
+        try:
+            wa = db.normalizar_telefone(evo.numero_conectado(instance) or "")
+            if wa:
+                db.marcar_wa_conversa(numero, wa)
+                db.salvar_wa_conectado(wa)
+        except Exception:  # noqa: BLE001
+            log.debug("Não gravou wa_numero da conversa %s", numero, exc_info=True)
         time.sleep(0.15)  # agrupa rajada curta sem atrasar a resposta
         bot = _atendente(salao_id, instance)
         digitando = partial(evo.digitando, delay_ms=350, instance=instance)
@@ -281,6 +290,15 @@ def tratar_mensagem(payload: dict) -> None:
                 log.exception("garantir_disparos_seguros no CONNECTION_UPDATE salão %s", salao_id)
             finally:
                 tenancy.limpar_salao(token)
+            try:
+                sync = operacao.sincronizar_wa_conectado(instance, salao_id=int(salao_id))
+                if sync.get("trocou"):
+                    log.warning(
+                        "QR/salão %s mudou de número (%s descartada(s))",
+                        salao_id, sync.get("descartados"),
+                    )
+            except Exception:  # noqa: BLE001
+                log.exception("sincronizar_wa_conectado salão %s", salao_id)
             try:
                 info = operacao.ciclo_salao({"id": salao_id})
                 log.info("Pós-conexão salão %s: %s", salao_id, info)
