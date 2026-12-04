@@ -2517,6 +2517,29 @@ def api_cep(cep: str):
     return JSONResponse(cep_mod.buscar_cep(cep))
 
 
+@app.get("/api/whatsapp/numero", dependencies=[Depends(autenticar_dono)])
+def api_whatsapp_numero():
+    """Número do aparelho conectado na Evolution (para preencher o dono)."""
+    try:
+        instance = contas.instance_evolution(int(tenancy.salao_id()))
+        bruto = evo.numero_conectado(instance) or ""
+        if not bruto:
+            return JSONResponse({
+                "ok": False,
+                "erro": "Nenhum aparelho conectado. Escaneie o QR em WhatsApp.",
+            })
+        try:
+            numero = db.normalizar_telefone_br(bruto)
+        except ValueError:
+            numero = db.normalizar_telefone(bruto)
+        return JSONResponse({"ok": True, "numero": numero, "bruto": bruto})
+    except Exception:  # noqa: BLE001
+        return JSONResponse({
+            "ok": False,
+            "erro": "Não li o número do WhatsApp agora. Tente de novo.",
+        })
+
+
 @app.get("/salao", dependencies=[Depends(autenticar_dono)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
     """Perfil do dono: dados do salão + chave Gemini deste perfil."""
@@ -2538,6 +2561,17 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
         else ("usando padrão do servidor" if sid == 1 else "não cadastrada")
     )
     bloco_end = _html_endereco_com_cep(partes=partes, endereco_atual=end, required=True)
+    wa_num = ""
+    try:
+        wa_num = evo.numero_conectado(instance) or ""
+    except Exception:  # noqa: BLE001
+        wa_num = ""
+    wa_hint = (
+        f'Aparelho conectado: <b>{e(wa_num)}</b> — use o botão para copiar.'
+        if wa_num else
+        'Conecte o WhatsApp em <a class=text-link href="/whatsapp">WhatsApp</a> '
+        'para puxar o número do aparelho.'
+    )
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">CONTA</span>
@@ -2555,9 +2589,46 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
        placeholder="Ex.: Barbearia Navalha de Ouro">
       {bloco_end}
       <label for=telefone_dono>WhatsApp do dono (cadastrado)</label>
-      <input id=telefone_dono name=telefone_dono maxlength=20 required
-       value="{e(tel_dono)}" inputmode=numeric pattern="[0-9]+"
-       placeholder="Ex.: 557581829675 (55 + DDD + número)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id=telefone_dono name=telefone_dono maxlength=20 required
+         value="{e(tel_dono)}" inputmode=numeric
+         placeholder="75981829675 ou só o celular"
+         style="flex:1;min-width:180px">
+        <button type=button id=btn_wa_conectado
+         style="white-space:nowrap;padding:10px 14px;border-radius:10px;
+         border:1px solid var(--line);background:var(--panel,#fff);cursor:pointer;
+         font-weight:600">Usar WhatsApp conectado</button>
+      </div>
+      <p class=vazio id=tel_dono_status style="margin-top:6px">
+        Pode faltar o 55, o DDD ou o 9 — a gente completa na hora de salvar.
+        {wa_hint}
+      </p>
+      <script>
+      (function () {{
+        var input = document.getElementById("telefone_dono");
+        var status = document.getElementById("tel_dono_status");
+        var btn = document.getElementById("btn_wa_conectado");
+        if (!btn) return;
+        btn.addEventListener("click", function (ev) {{
+          ev.preventDefault();
+          status.textContent = "Buscando número do aparelho…";
+          fetch("/api/whatsapp/numero", {{ credentials: "same-origin" }})
+            .then(function (r) {{ return r.json(); }})
+            .then(function (j) {{
+              if (!j || !j.ok || !j.numero) {{
+                status.textContent = (j && j.erro) || "WhatsApp não está conectado.";
+                return;
+              }}
+              input.value = j.numero;
+              status.textContent = "Número do aparelho preenchido: " + j.numero +
+                ". Confira e salve.";
+            }})
+            .catch(function () {{
+              status.textContent = "Falha ao ler o WhatsApp conectado.";
+            }});
+        }});
+      }})();
+      </script>
       <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
       <h3>Chave Gemini</h3>
       <p class=vazio>Cole aqui a chave deste perfil
@@ -2623,7 +2694,17 @@ def salvar_salao(
     try:
         db.salvar_config("nome_salao", nome)
         db.salvar_endereco(end, partes=partes)
-        db.salvar_telefone_dono(telefone_dono)
+        ddd_dica = None
+        try:
+            inst = contas.instance_evolution(int(tenancy.salao_id()))
+            ddd_dica = evo.numero_conectado(inst) or None
+        except Exception:  # noqa: BLE001
+            ddd_dica = None
+        # Se o campo veio vazio e há aparelho conectado, usa o do QR.
+        tel = (telefone_dono or "").strip()
+        if not tel and ddd_dica:
+            tel = ddd_dica
+        db.salvar_telefone_dono(tel, ddd_dica=ddd_dica)
         # só grava Gemini se o campo veio preenchido (em branco = não altera)
         chave = (gemini_api_key or "").strip()
         if chave:

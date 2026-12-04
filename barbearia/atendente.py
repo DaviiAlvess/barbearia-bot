@@ -99,13 +99,15 @@ def telefone_dono() -> str:
 
 
 def _eh_dono(telefone: str) -> bool:
-    """Compara com o número cadastrado do dono (com ou sem 55)."""
+    """Compara com o número cadastrado do dono (com/sem 55, com/sem o 9)."""
     dono = telefone_dono()
     if not dono:
         return False
     a, b = db.normalizar_telefone(telefone), db.normalizar_telefone(dono)
     if a and b:
-        return a == b or a.endswith(b) or b.endswith(a)
+        if a == b or a.endswith(b) or b.endswith(a):
+            return True
+        return db._telefones_equivalentes(a, b)
     # fallback (ex.: testes com TELEFONE_DONO=dono)
     return (telefone or "").strip() == dono
 

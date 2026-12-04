@@ -414,11 +414,48 @@ def test_telefone_dono_sempre_o_cadastrado(monkeypatch):
     from barbearia import atendente as at
     from barbearia import evolution as evo
 
-    monkeypatch.setenv("TELEFONE_DONO", "557581829675")
+    monkeypatch.setenv("TELEFONE_DONO", "5575981829675")
     monkeypatch.setattr(evo, "numero_conectado", lambda: "5575999990000")
-    assert at.telefone_dono() == "557581829675"
-    db.salvar_telefone_dono("5575888880000")
-    assert at.telefone_dono() == "5575888880000"
+    assert at.telefone_dono() == "5575981829675"
+    db.salvar_telefone_dono("5575988880000")
+    assert at.telefone_dono() == "5575988880000"
+
+
+def test_normalizar_telefone_br_completa_55_ddd_e_nove(monkeypatch):
+    """Sem 55, sem 9, ou só local — completa sem quebrar."""
+    from barbearia import evolution as evo
+
+    # Caso do perfil: 55+75+8 dígitos (faltou o 9)
+    assert db.normalizar_telefone_br("557581829675") == "5575981829675"
+    # Sem 55
+    assert db.normalizar_telefone_br("75981829675") == "5575981829675"
+    # Sem 55 e sem 9
+    assert db.normalizar_telefone_br("7581829675") == "5575981829675"
+    # Só local — usa DDD do WhatsApp conectado
+    monkeypatch.setattr(evo, "numero_conectado", lambda *a, **k: "5575999990000")
+    assert db.normalizar_telefone_br("981829675") == "5575981829675"
+    assert db.normalizar_telefone_br("81829675") == "5575981829675"
+    # Grava no cadastro já normalizado
+    assert db.salvar_telefone_dono("7581829675") == "5575981829675"
+    assert db.telefone_dono_cadastrado() == "5575981829675"
+
+
+def test_api_whatsapp_numero_preenche_dono(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel as painel_mod
+    from barbearia import evolution as evo
+
+    monkeypatch.setattr(evo, "numero_conectado", lambda *a, **k: "557581829675")
+    c = TestClient(painel_mod.app)
+    _login_painel(c)
+    r = c.get("/api/whatsapp/numero")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["numero"] == "5575981829675"
+    html = c.get("/salao").text
+    assert "Usar WhatsApp conectado" in html
 
 
 def test_sem_bot_casa_mesmo_com_digito_a_mais():
@@ -1238,7 +1275,8 @@ def test_painel(monkeypatch):
     assert r.status_code == 303 and db.nome_salao() == "Navalha & Cia"
     assert "Rua A" in db.endereco()
     assert db.endereco_partes()["cep"] == "44080-025"
-    assert db.telefone_dono_cadastrado() == "557581829675"
+    # Sem o 9 no cadastro antigo → normaliza ao salvar
+    assert db.telefone_dono_cadastrado() == "5575981829675"
     assert "Navalha &amp; Cia" in c.get("/").text or "Navalha & Cia" in c.get("/").text
     # profissionais: listar, adicionar, remover
     assert c.get("/profissionais").status_code == 200 and "Adicionar profissional" in c.get("/profissionais").text
@@ -1473,7 +1511,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     png = c.get("/whatsapp/qr.png")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
 
-    monkeypatch.setenv("TELEFONE_DONO", "557581829675")
+    monkeypatch.setenv("TELEFONE_DONO", "557581829675")  # sem o 9 → normaliza na leitura
     monkeypatch.setattr(
         evo, "status_para_painel",
         lambda instance=None: {"conectado": True, "temQr": False, "numero": "5575999990000"},
@@ -1482,7 +1520,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     r = c.get("/whatsapp")
     assert r.status_code == 200 and "Conectado" in r.text
     assert "5575999990000" in r.text  # aparelho do QR
-    assert "557581829675" in r.text   # dono cadastrado
+    assert "5575981829675" in r.text   # dono cadastrado (com 9)
     assert "Desconectar celular" in r.text
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
