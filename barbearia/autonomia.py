@@ -357,6 +357,8 @@ def garantir_disparos_seguros() -> bool:
     salvar_pos({**pos(), "modo": "off"})
     salvar_followup({"modo": "off"})
     salvar_fila({**fila(), "avisar_espera": False})
+    # Retenção também é disparo frio — fica off até o dono ligar.
+    salvar_retencao({**retencao(), "modo": "off"})
     # Limpa fila acumulada durante connecting (senão drena spam no open).
     with contextlib.suppress(Exception):
         db.descartar_fila_envio_pendente()

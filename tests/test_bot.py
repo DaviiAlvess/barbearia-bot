@@ -982,14 +982,56 @@ def test_garantir_disparos_seguros_limpa_fila_uma_vez():
     autonomia.salvar_pos({"modo": "automatico"})
     autonomia.salvar_followup({"modo": "automatico"})
     autonomia.salvar_fila({"avisar_espera": True})
+    autonomia.salvar_retencao({"modo": "automatico"})
     db.enfileirar_envio(TEL, "spam antigo", delay_seg=0)
     assert autonomia.garantir_disparos_seguros() is True
     assert autonomia.lembrete()["modo"] == "manual"
     assert autonomia.pos()["modo"] == "off"
     assert autonomia.followup()["modo"] == "off"
     assert autonomia.fila()["avisar_espera"] is False
+    assert autonomia.retencao()["modo"] == "off"
     assert db.contar_fila_envio() == 0
     assert autonomia.garantir_disparos_seguros() is False  # só uma vez
+
+
+def test_fila_e_followup_nao_saem_depois_de_trocar_qr(monkeypatch):
+    """Mensagem/conversa do chip antigo não dispara no aparelho novo do QR."""
+    import time as _time
+
+    from barbearia import autonomia, operacao
+
+    autonomia.salvar_followup({"modo": "automatico"})
+    db.enfileirar_envio(
+        TEL, "oi do chip antigo", instance="barbearia",
+        wa_numero="5575999990000", delay_seg=0,
+    )
+    with db.conexao() as con:
+        con.execute("UPDATE fila_envio SET proximo_em = 0 WHERE enviado_em IS NULL")
+
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance=None: "open")
+    monkeypatch.setattr(operacao.evo, "numero_conectado", lambda instance=None: "5575888880000")
+    enviados = []
+    monkeypatch.setattr(
+        operacao.evo, "enviar_texto",
+        lambda n, t, instance=None: enviados.append((n, t)),
+    )
+    assert operacao.drenar_fila(1, "barbearia") == 0
+    assert enviados == []
+    assert db.contar_fila_envio() == 0  # descartada, não reenviada
+
+    # conversa parada no chip antigo → follow-up não manda no chip novo
+    hist = [
+        {"role": "user", "parts": [{"text": "quero marcar"}]},
+        {"role": "model", "parts": [{"text": "Qual horário prefere?"}]},
+        {"role": "user", "parts": [{"text": "ainda pensando"}]},
+    ]
+    parado = _time.time() - 20 * 60
+    db.salvar_conversa(TEL, hist, parado)
+    db.marcar_wa_conversa(TEL, "5575999990000")
+    db.marcar_followup(TEL, 0)
+    db.salvar_wa_conectado("5575888880000")
+    msgs = Atendente(FakeIA([])).mensagens_programadas()
+    assert msgs == []
 
 
 def test_persona_sempre_ve_agendamentos_pendentes():

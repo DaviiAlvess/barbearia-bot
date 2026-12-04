@@ -61,6 +61,39 @@ def garantir_conexao(instance: str) -> str:
     return evo.estado_conexao(instance)
 
 
+def _wa_atual(instance: str) -> str:
+    try:
+        return db.normalizar_telefone(evo.numero_conectado(instance) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def sincronizar_wa_conectado(instance: str, salao_id: int | None = None) -> dict[str, Any]:
+    """Se o QR mudou de número, descarta fila do aparelho antigo e grava o atual."""
+    from barbearia import tenancy
+    sid = int(salao_id if salao_id is not None else tenancy.salao_id())
+    tok = tenancy.definir_salao(sid)
+    try:
+        atual = _wa_atual(instance)
+        if not atual:
+            return {"wa": "", "trocou": False, "descartados": 0}
+        anterior = db.wa_conectado_salvo()
+        descartados = 0
+        trocou = bool(anterior and anterior != atual)
+        if trocou:
+            descartados = db.descartar_fila_envio_outro_wa(atual, salao_id=sid)
+            log.warning(
+                "WhatsApp salão %s trocou de %s → %s; descartadas %s msg(s) do aparelho antigo",
+                sid, anterior, atual, descartados,
+            )
+        db.salvar_wa_conectado(atual)
+        # limpa residual com wa_numero diferente (mesmo sem histórico salvo)
+        descartados += db.descartar_fila_envio_outro_wa(atual, salao_id=sid)
+        return {"wa": atual, "trocou": trocou, "descartados": descartados}
+    finally:
+        tenancy.limpar_salao(tok)
+
+
 def enviar_ou_enfileirar(
     telefone: str,
     texto: str,
@@ -71,13 +104,14 @@ def enviar_ou_enfileirar(
     """Tenta enviar agora; se falhar, coloca na fila e retorna False."""
     # Em flap (connecting/close): enfileira na hora — evita 3 retries + connect()
     # que piora a oscilação e atrasa a outbox.
+    wa = _wa_atual(instance) or db.wa_conectado_salvo()
     try:
         st = evo.estado_conexao(instance)
     except Exception:  # noqa: BLE001
         st = "unknown"
     if _estado_instavel(st):
         db.enfileirar_envio(
-            telefone, texto, instance=instance,
+            telefone, texto, instance=instance, wa_numero=wa,
             erro=f"estado={st}", salao_id=salao_id, delay_seg=4.0,
         )
         log.warning(
@@ -90,7 +124,8 @@ def enviar_ou_enfileirar(
         return True
     except ErroEnvio as exc:
         db.enfileirar_envio(
-            telefone, texto, instance=instance, erro=str(exc), salao_id=salao_id,
+            telefone, texto, instance=instance, wa_numero=wa,
+            erro=str(exc), salao_id=salao_id,
         )
         log.warning("Mensagem para %s enfileirada (salao %s): %s", telefone, salao_id, str(exc)[:120])
         return False
@@ -102,9 +137,20 @@ def drenar_fila(salao_id: int, instance: str) -> int:
     if st != "open":
         log.warning("Fila salão %s: WhatsApp ainda %s — adia", salao_id, st)
         return 0
+    sincronizar_wa_conectado(instance, salao_id=salao_id)
+    wa_agora = _wa_atual(instance) or db.wa_conectado_salvo()
     enviados = 0
     for item in db.pendentes_envio(salao_id=salao_id):
         inst = (item.get("instance") or instance or "").strip() or instance
+        wa_item = db.normalizar_telefone(item.get("wa_numero") or "")
+        # Mensagem da fila de outro QR: não manda pelo aparelho novo
+        if wa_item and wa_agora and wa_item != wa_agora:
+            db.descartar_envio(int(item["id"]), "descartado_wa_trocado")
+            log.info(
+                "Fila id=%s ignorada: era do WA %s, agora %s",
+                item.get("id"), wa_item, wa_agora,
+            )
+            continue
         try:
             evo.enviar_texto(item["telefone"], item["texto"], instance=inst)
             db.marcar_envio_ok(int(item["id"]))
