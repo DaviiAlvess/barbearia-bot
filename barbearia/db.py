@@ -636,20 +636,126 @@ def normalizar_telefone(telefone: str) -> str:
     return "".join(c for c in (telefone or "") if c.isdigit())
 
 
+def _ddd_contexto(ddd_dica: str | None = None) -> str | None:
+    """DDD de 2 dígitos: dica → WhatsApp conectado → dono cadastrado → DDD_PADRAO."""
+    import os
+
+    candidatas: list[str] = []
+    if ddd_dica:
+        candidatas.append(ddd_dica)
+    try:
+        from barbearia import evolution as evo
+        conn = normalizar_telefone(evo.numero_conectado() or "")
+        if conn:
+            candidatas.append(conn)
+    except Exception:  # noqa: BLE001
+        pass
+    salvo = normalizar_telefone(obter_config("telefone_dono") or "")
+    if salvo:
+        candidatas.append(salvo)
+    env_ddd = (os.getenv("DDD_PADRAO") or "").strip()
+    if env_ddd:
+        candidatas.append(env_ddd)
+    env_dono = normalizar_telefone(os.getenv("TELEFONE_DONO") or "")
+    if env_dono:
+        candidatas.append(env_dono)
+
+    for bruto in candidatas:
+        d = normalizar_telefone(bruto)
+        if len(d) == 2:
+            return d
+        if d.startswith("55") and len(d) >= 4:
+            return d[2:4]
+        if len(d) >= 10 and not d.startswith("55"):
+            return d[:2]
+    return None
+
+
+def normalizar_telefone_br(telefone: str, *, ddd_dica: str | None = None) -> str:
+    """Normaliza celular BR para 55 + DDD + 9 + 8 dígitos.
+
+    Aceita faltando 55, DDD ou o 9 do celular. Se faltar DDD, usa o do
+    WhatsApp conectado / dono já salvo / DDD_PADRAO.
+    """
+    tel = normalizar_telefone(telefone)
+    if not tel:
+        return ""
+
+    ddd = _ddd_contexto(ddd_dica)
+
+    # Já no formato internacional completo (13): 55 + DDD + 9 + 8
+    if len(tel) == 13 and tel.startswith("55") and tel[4] == "9":
+        return tel
+    # 55 + DDD + 8 (esqueceu o 9) → insere o 9
+    if len(tel) == 12 and tel.startswith("55"):
+        return tel[:4] + "9" + tel[4:]
+    # DDD + 9 + 8 (11) sem 55
+    if len(tel) == 11 and not tel.startswith("55") and tel[2] == "9":
+        return "55" + tel
+    # DDD + 8 (10) sem 55 e sem 9
+    if len(tel) == 10 and not tel.startswith("55"):
+        return "55" + tel[:2] + "9" + tel[2:]
+    # 55 + algo atípico com 11 (raro) — se parece DDD+número curto
+    if len(tel) == 11 and tel.startswith("55"):
+        # 55 + 9 dígitos: tratar como faltou DDD? Inseguro. Mantém e deixa validar.
+        return tel
+    # Só local com 9 (9 + 8) — precisa DDD
+    if len(tel) == 9 and tel.startswith("9"):
+        if not ddd:
+            raise ValueError(
+                "Faltou o DDD. Informe com DDD (ex.: 75981829675) "
+                "ou conecte o WhatsApp / use o número do aparelho."
+            )
+        return "55" + ddd + tel
+    # Só 8 dígitos locais — precisa DDD + 9
+    if len(tel) == 8:
+        if not ddd:
+            raise ValueError(
+                "Faltou o DDD. Informe com DDD (ex.: 75981829675) "
+                "ou conecte o WhatsApp / use o número do aparelho."
+            )
+        return "55" + ddd + "9" + tel
+    # Já 13+ — corta lixo; 14 com 0 à frente etc.
+    if len(tel) > 13 and tel.startswith("55"):
+        return tel[:13]
+    return tel
+
+
 def telefone_dono_cadastrado() -> str:
     """WhatsApp do dono: painel (cadastrado) tem prioridade; senão TELEFONE_DONO do .env."""
     import os
     salvo = obter_config("telefone_dono")
     if salvo and normalizar_telefone(salvo):
-        return normalizar_telefone(salvo)
-    return normalizar_telefone(os.getenv("TELEFONE_DONO") or "") or (os.getenv("TELEFONE_DONO") or "").strip()
+        try:
+            return normalizar_telefone_br(salvo)
+        except ValueError:
+            return normalizar_telefone(salvo)
+    env = os.getenv("TELEFONE_DONO") or ""
+    if normalizar_telefone(env):
+        try:
+            return normalizar_telefone_br(env)
+        except ValueError:
+            return normalizar_telefone(env)
+    return (env or "").strip()
 
 
-def salvar_telefone_dono(telefone: str) -> str:
-    """Grava o número do dono no cadastro do salão. Devolve normalizado."""
-    tel = normalizar_telefone(telefone)
-    if not tel or len(tel) < 10:
-        raise ValueError("Informe o WhatsApp do dono com DDD (só números, com 55).")
+def salvar_telefone_dono(telefone: str, *, ddd_dica: str | None = None) -> str:
+    """Grava o WhatsApp do dono já normalizado (55+DDD+9…)."""
+    try:
+        tel = normalizar_telefone_br(telefone, ddd_dica=ddd_dica)
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    if not tel or len(tel) < 12:
+        raise ValueError(
+            "Informe o WhatsApp do dono (pode ser só DDD+número; "
+            "completamos o 55 e o 9 se faltar). Ex.: 75981829675"
+        )
+    # Celular BR esperado: 13 dígitos
+    if len(tel) != 13 or not tel.startswith("55"):
+        raise ValueError(
+            "Número incompleto. Use DDD + celular (ex.: 75981829675) "
+            "ou o botão do WhatsApp conectado."
+        )
     salvar_config("telefone_dono", tel)
     return tel
 
@@ -680,12 +786,12 @@ def _salvar_sem_bot(itens: list[dict[str, str]]) -> None:
 
 
 def adicionar_sem_bot(telefone: str, nome: str = "") -> None:
-    tel = normalizar_telefone(telefone)
+    try:
+        tel = normalizar_telefone_br(telefone)
+    except ValueError:
+        tel = normalizar_telefone(telefone)
     if len(tel) < 8:
         raise ValueError("Informe um telefone válido com DDD (ex.: 75999990000).")
-    # Preferir formato com 55 se vier só com DDD (11 dígitos)
-    if len(tel) == 11 and not tel.startswith("55"):
-        tel = "55" + tel
     itens = listar_sem_bot()
     for i in itens:
         if _telefones_equivalentes(i["telefone"], tel):
