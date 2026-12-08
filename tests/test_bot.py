@@ -2226,6 +2226,8 @@ def test_reiniciar_qr_apaga_instancia_presa(monkeypatch):
 
 def test_qr_painel_povoa_cache_em_connecting_sem_qr(monkeypatch, tmp_path):
     """Sem QR no volume: painel/bot pedem connect uma vez e gravam cache compartilhado."""
+    import time
+
     from barbearia import db as dbmod
     from barbearia import evolution as evo
 
@@ -2236,7 +2238,7 @@ def test_qr_painel_povoa_cache_em_connecting_sem_qr(monkeypatch, tmp_path):
 
     def _fake_conectar(instance=None):
         chamados["n"] += 1
-        return {"base64": "data:image/png;base64,QUE="}
+        return {"base64": f"data:image/png;base64,QUE{chamados['n']}"}
 
     monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
     monkeypatch.setattr(evo, "conectar", _fake_conectar)
@@ -2248,6 +2250,14 @@ def test_qr_painel_povoa_cache_em_connecting_sem_qr(monkeypatch, tmp_path):
     assert b2 == b64 and chamados["n"] == 1
     st = evo.status_para_painel("salao-teste")
     assert st.get("temQr") is True and st.get("estado") == "connecting"
+
+    # QR vencido em connecting NÃO pode ser reusado (WhatsApp recusa o código)
+    evo._qr_cache["salao-teste"]["ts"] = time.time() - (evo._QR_TTL_SEG + 2)
+    evo._gravar_qr_disco(
+        "salao-teste", b64, time.time() - (evo._QR_TTL_SEG + 2),
+    )
+    b3, idade3 = evo.obter_qr_base64("salao-teste")
+    assert chamados["n"] == 2 and b3 != b64 and idade3 == 0
 
 
 def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
