@@ -852,6 +852,18 @@ def normalizar_telefone(telefone: str) -> str:
     return "".join(c for c in (telefone or "") if c.isdigit())
 
 
+def telefone_ficticio_novo() -> str:
+    """Cliente de balcão sem WhatsApp: '90' + 9 dígitos (DDD 90 não existe no Brasil)."""
+    import time as _t
+    return f"90{int(_t.time() * 1000) % 10**9:09d}"
+
+
+def telefone_ficticio(telefone: str) -> bool:
+    """True para o número interno de cliente sem WhatsApp — nunca mandar mensagem."""
+    t = normalizar_telefone(telefone)
+    return len(t) == 11 and t.startswith("90")
+
+
 def _ddd_contexto(ddd_dica: str | None = None) -> str | None:
     """DDD de 2 dígitos: dica → WhatsApp conectado → dono cadastrado → DDD_PADRAO."""
     import os
@@ -1510,6 +1522,17 @@ def total_despesas_mes(ano_mes: str) -> float:
             """SELECT COALESCE(SUM(valor), 0) AS total FROM despesas
                WHERE salao_id = ? AND data LIKE ?""",
             (sid, f"{ano_mes}%"),
+        ).fetchone()
+    return float(row["total"])
+
+
+def total_despesas_periodo(inicio: str, fim: str) -> float:
+    """Soma das despesas entre duas datas AAAA-MM-DD (inclusivas)."""
+    with conexao() as con:
+        row = con.execute(
+            """SELECT COALESCE(SUM(valor), 0) AS total FROM despesas
+               WHERE salao_id = ? AND data >= ? AND data <= ?""",
+            (_sid(), inicio, fim),
         ).fetchone()
     return float(row["total"])
 

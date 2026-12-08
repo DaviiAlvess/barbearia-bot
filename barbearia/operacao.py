@@ -127,6 +127,9 @@ def enviar_ou_enfileirar(
     salao_id: int,
 ) -> bool:
     """Tenta enviar agora; se falhar, coloca na fila e retorna False."""
+    if db.telefone_ficticio(telefone):
+        log.info("Cliente sem WhatsApp (%s): mensagem não enviada", telefone)
+        return True
     # Em flap (connecting/close): enfileira na hora — evita 3 retries + connect()
     # que piora a oscilação e atrasa a outbox.
     wa = _wa_atual(instance) or db.wa_conectado_salvo()

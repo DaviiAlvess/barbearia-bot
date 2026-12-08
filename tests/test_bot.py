@@ -2028,7 +2028,7 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     # folga só no próprio nome — colocar e tirar
     folgas = barb.get("/bloqueios")
     assert folgas.status_code == 200 and "Bloquear ou liberar" in folgas.text
-    assert "Almoço do profissional" in folgas.text
+    assert "Meu almoço" in folgas.text
     assert "Dia inteiro" in folgas.text and "Só um horário" in folgas.text
     r = _post(barb,
         "/bloquear",

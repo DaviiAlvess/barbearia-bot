@@ -288,6 +288,38 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a.fechado .vazio-dia{font-size:.68rem}
 .wa-link{color:var(--navy-mid);text-decoration:underline;text-underline-offset:2px}
 .metric .chip{display:none}
+.alm-grade{display:grid;gap:8px}
+.alm-dia{display:grid;grid-template-columns:110px minmax(140px,190px) 1fr;gap:8px;align-items:center;
+  padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#f8fafc}
+.alm-dia b small{font-weight:500;color:var(--muted)}
+.alm-dia select,.alm-dia input{margin:0}
+.alm-horas{display:flex;align-items:center;gap:6px}
+.alm-horas span{font-size:12px;color:var(--muted)}
+.alm-dia[data-modo=sem] .alm-horas,.alm-dia[data-modo=herda] .alm-horas{visibility:hidden}
+.alm-fechado{opacity:.6}
+button.alm-copiar{background:var(--white);color:var(--navy);border:1px solid var(--line)}
+button.alm-copiar:hover{background:#e4e8ef}
+@media(max-width:560px){
+  .alm-dia{grid-template-columns:1fr 1fr}
+  .alm-dia b{grid-column:1 / -1}
+  .alm-horas{grid-column:1 / -1}
+  .alm-dia[data-modo=sem] .alm-horas,.alm-dia[data-modo=herda] .alm-horas{display:none}
+}
+.fat-abas{display:flex;gap:6px;margin:0 0 14px;overflow-x:auto}
+.fat-abas a{flex:1 0 auto;text-align:center;padding:10px 14px;border-radius:12px;
+  border:1px solid var(--line);background:var(--white);font-weight:650;font-size:14px;color:var(--muted)}
+.fat-abas a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.fat-grafico{display:flex;align-items:flex-end;gap:3px;height:150px;padding-top:6px;overflow-x:auto}
+.fat-barra{flex:1 0 14px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  height:100%;gap:4px}
+.fat-barra span{display:block;width:100%;min-height:2px;border-radius:4px 4px 0 0;background:var(--navy)}
+.fat-barra span.zero{background:var(--line)}
+.fat-barra small{font-size:10px;color:var(--muted)}
+.fat-lista{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.fat-linha{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.fat-sub{font-size:12px;color:var(--muted);margin:2px 0 6px}
+.fat-prog{height:6px;border-radius:6px;background:#e4e8ef;overflow:hidden}
+.fat-prog i{display:block;height:100%;background:var(--navy-mid)}
 /* Serviços no celular: cada linha vira um cartão (tabela cortava o tempo) */
 @media(max-width:560px){
   .servicos-tabela table,.servicos-tabela tbody,.servicos-tabela tr,.servicos-tabela td{display:block;width:100%}
@@ -339,7 +371,22 @@ td small{color:var(--muted)}
 .agenda-dia form{margin:0}
 .agenda-dia button.perigo{min-height:40px;padding:8px 14px}
 .agenda-acoes-card{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
-.agenda-acoes-card button{padding:8px 10px;font-size:12px;min-height:36px}
+.agenda-acoes-card button{padding:8px 12px;font-size:13px;min-height:40px}
+.agenda-acoes-card form{display:inline;margin:0}
+.mais-acoes{position:relative}
+.mais-acoes summary{list-style:none;display:grid;place-items:center;width:44px;height:40px;
+  border:1px solid var(--line);border-radius:12px;background:var(--white);cursor:pointer;
+  font-size:20px;font-weight:700;color:var(--navy);line-height:1}
+.mais-acoes summary::-webkit-details-marker{display:none}
+.mais-acoes[open] summary{background:var(--navy);color:#fff;border-color:var(--navy)}
+.mais-acoes-lista{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:grid;gap:4px;
+  min-width:220px;padding:8px;background:var(--white);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 12px 32px #0b1f4a26}
+.mais-acoes-lista button{width:100%;text-align:left;background:transparent;color:var(--ink);
+  border-radius:8px;padding:12px;font-size:14px;font-weight:600}
+.mais-acoes-lista button:hover{background:#e4e8ef}
+.mais-acoes-lista button.perigo{color:var(--danger);background:transparent}
+.mais-acoes-lista button.perigo:hover{background:#f8e8e8}
 .selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;
   text-transform:uppercase;padding:2px 7px;border-radius:999px;margin-right:4px;
   vertical-align:middle}
@@ -966,6 +1013,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav("/profissionais", "Barbeiros", caminho),
             _link_nav("/servicos", "Serviços", caminho),
             _link_nav("/estoque", "Estoque", caminho),
+            _link_nav("/faturamento", "Faturamento", caminho),
             _link_nav("/despesas", "Despesas", caminho),
             '<span class="nav-grupo">Conexões</span>',
             _link_nav("/integracoes", "Agenda Google", caminho),
@@ -1077,6 +1125,11 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     if(body.classList.contains('nav-aberta')) fechar(); else abrir();
   });}
   if(back) back.addEventListener('click', fechar);
+  document.addEventListener('click', function(ev){
+    document.querySelectorAll('details.mais-acoes[open]').forEach(function(dt){
+      if(!dt.contains(ev.target)) dt.removeAttribute('open');
+    });
+  });
   document.addEventListener('keydown', function(ev){ if(ev.key==='Escape') fechar(); });
   document.querySelectorAll('[data-pass-toggle]').forEach(function(btn){
     btn.addEventListener('click', function(){
@@ -1481,33 +1534,37 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
                     f'<input type=hidden name=data value={d.isoformat()}>'
                     f'<button type=submit>Pedir avaliação</button></form>'
                 )
+            def _f(acao: str, rotulo: str, extra: str = "", cls: str = "", confirma: str = "") -> str:
+                conf = f" onsubmit=\"return confirm('{confirma}')\"" if confirma else ""
+                c = f" class={cls}" if cls else ""
+                return (
+                    f'<form method=post action={acao}{conf}>'
+                    f'<input type=hidden name=id value={i["id"]}>'
+                    f'<input type=hidden name=data value={d.isoformat()}>{extra}'
+                    f'<button{c} type=submit>{rotulo}</button></form>'
+                )
+            eh_hoje = d == hoje
+            principais = [aprovar] if aprovar else []
+            if avaliar:
+                principais.append(avaliar)
+            elif eh_hoje:
+                principais.append(_f("/agenda/chamar-proximo", "Chamar próximo"))
+            else:
+                principais.append(_f("/agenda/lembrete", "Lembrete"))
+            menu = []
+            if not (not avaliar and not eh_hoje):
+                menu.append(_f("/agenda/lembrete", "Mandar lembrete"))
+            if avaliar or not eh_hoje:
+                menu.append(_f("/agenda/chamar-proximo", "Chamar próximo"))
+            menu.append(_f("/agenda/avisar-atraso", "Avisar atraso (+15 min)",
+                           '<input type=hidden name=atraso_min value=15>'))
+            menu.append(_f("/agenda/falta", "Marcar falta", '<input type=hidden name=avisar value=1>',
+                           "perigo", "Marcar falta deste cliente?"))
+            menu.append(_f("/cancelar", "Cancelar horário", "", "perigo", "Cancelar este horário?"))
             acoes = (
-                f'{aprovar}'
-                f'<form method=post action=/agenda/lembrete style="display:inline">'
-                f'<input type=hidden name=id value={i["id"]}>'
-                f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<button type=submit>Lembrete</button></form>'
-                f'{avaliar}'
-                f'<form method=post action=/agenda/chamar-proximo style="display:inline">'
-                f'<input type=hidden name=id value={i["id"]}>'
-                f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<button type=submit>Chamar próximo</button></form>'
-                f'<form method=post action=/agenda/avisar-atraso style="display:inline">'
-                f'<input type=hidden name=id value={i["id"]}>'
-                f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<input type=hidden name=atraso_min value=15>'
-                f'<button type=submit>Atraso +15</button></form>'
-                f'<form method=post action=/agenda/falta style="display:inline" '
-                f"onsubmit=\"return confirm('Marcar falta deste cliente?')\">"
-                f'<input type=hidden name=id value={i["id"]}>'
-                f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<input type=hidden name=avisar value=1>'
-                f'<button class=perigo type=submit>Falta</button></form>'
-                f'<form method=post action=/cancelar style="display:inline" '
-                f"onsubmit=\"return confirm('Cancelar este horário?')\">"
-                f'<input type=hidden name=id value={i["id"]}>'
-                f'<input type=hidden name=data value={d.isoformat()}>'
-                f'<button class=perigo type=submit>Cancelar</button></form>'
+                "".join(principais)
+                + '<details class="mais-acoes"><summary aria-label="Mais ações">⋯</summary>'
+                + '<div class="mais-acoes-lista">' + "".join(menu) + "</div></details>"
             )
         return (
             "<li>"
@@ -1518,7 +1575,9 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             + (
                 f'<small><a class="wa-link" href="https://wa.me/{e(re.sub(r"[^0-9]", "", tel))}" '
                 f'target="_blank" rel="noopener">{e(_tel_bonito(tel))}</a></small>'
-                if pode_agir and len(re.sub(r"[^0-9]", "", tel)) >= 10 and not tel.startswith("90")
+                if pode_agir and len(re.sub(r"[^0-9]", "", tel)) >= 10
+                and not db.telefone_ficticio(tel)
+                else '<small>sem WhatsApp</small>' if db.telefone_ficticio(tel)
                 else f'<small>{e(tel if pode_agir else _mascarar_tel(tel))}</small>'
             )
             + '</span></div>'
@@ -1590,8 +1649,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
       </div>
       <div class=form-row>
         <div><label>Cliente</label><input name=nome_cliente required maxlength=80 placeholder="Nome"></div>
-        <div><label>WhatsApp</label><input name=telefone required maxlength=20
-         inputmode=numeric placeholder="5575999990000"></div>
+        <div><label>WhatsApp <span style="font-weight:500">(opcional)</span></label>
+         <input name=telefone maxlength=20 inputmode=tel placeholder="(75) 99999-0000"></div>
       </div>
       <button type=submit>Marcar</button>
     </form>
@@ -1738,7 +1797,7 @@ def marcar_no_painel(
     servico: str = Form(...),
     barbeiro: str = Form(...),
     nome_cliente: str = Form(...),
-    telefone: str = Form(...),
+    telefone: str = Form(""),
     voltar_data: str = Form(""),
     user: dict[str, Any] = Depends(autenticar),
 ):
@@ -1749,9 +1808,14 @@ def marcar_no_painel(
             if not fixo:
                 raise agenda.ErroAgenda("Sua conta de barbeiro não está ligada a um profissional.")
             barbeiro = fixo
-        tel = db.normalizar_telefone(telefone) or (telefone or "").strip()
-        if len(re.sub(r"\D", "", tel)) < 10:
-            raise agenda.ErroAgenda("Informe um WhatsApp válido do cliente.")
+        tel = db.normalizar_telefone_br(telefone) if db.normalizar_telefone(telefone) else ""
+        if not tel:
+            # Cliente de balcão sem WhatsApp: marca sem lembrete
+            tel = db.telefone_ficticio_novo()
+        elif len(tel) < 10:
+            raise agenda.ErroAgenda(
+                "WhatsApp incompleto: use DDD + número (ou deixe em branco se não tiver)."
+            )
         agenda.agendar(
             tel,
             (nome_cliente or "").strip()[:80],
@@ -2094,6 +2158,7 @@ def ver_bloqueios(
     user: dict[str, Any] = Depends(autenticar),
     ok: str | None = None,
     erro: str | None = None,
+    almoco_de: str | None = None,
 ):
     rows = agenda.listar_bloqueios_futuros()
     nome_fix = (user.get("barbeiro_nome") or "").strip()
@@ -2140,96 +2205,7 @@ def ver_bloqueios(
     if erro:
         aviso = f"<p class=erro>{e(erro)}</p>"
 
-    alm_salao = db.almoco_salao()
-    dias_opts = "".join(
-        f"<option value={i}>{e(agenda.DIAS_SEMANA[i])}</option>" for i in range(7)
-    )
-    fixo_txt = (
-        f"{alm_salao['fixo']['inicio']}–{alm_salao['fixo']['fim']}"
-        if alm_salao.get("fixo") else "sem pausa (do abre ao fecha)"
-    )
-    modo_atual = "por dia" if alm_salao.get("modo") == "por_dia" else "fixo"
-
-    card_almoco_salao = ""
-    if not so_eu:
-        card_almoco_salao = f"""
-        <div class=card><h3>Almoço do salão</h3>
-        <p class=vazio>Pausa em que ninguém marca. Agora: <b>{e(modo_atual)}</b>
-        — {e(fixo_txt)}. Se <b>não</b> cadastrar almoço, o bot lista os vagos
-        do horário de abertura até o fechamento, sem buraco no meio.
-        Horário de funcionamento fica em
-        <a class=text-link href="/configuracoes#funcionamento">Automações</a>.</p>
-        <form method=post action=/bloqueios/almoco-salao class=form-row>
-          <input type=hidden name=acao value=salvar_fixo>
-          {_html_almoco_bloco("fixo", alm_salao.get("fixo"))}
-          <button type=submit>Salvar almoço fixo</button>
-        </form>
-        <form method=post action=/bloqueios/almoco-salao class=form-row style="margin-top:8px">
-          <input type=hidden name=acao value=usar_fixo>
-          <button type=submit>Usar modo fixo</button>
-        </form>
-        <form method=post action=/bloqueios/almoco-salao class=form-row style="margin-top:8px">
-          <input type=hidden name=acao value=limpar_fixo>
-          <button type=submit class=perigo>Sem almoço (contínuo)</button>
-        </form>
-        <h4 style="margin:18px 0 8px">Por dia da semana</h4>
-        <form method=post action=/bloqueios/almoco-salao-dia class=form-row>
-          <div><label>Dia</label><select name=weekday>{dias_opts}</select></div>
-          <div><label>Início</label><input type=time name=inicio value="12:00"></div>
-          <div><label>Fim</label><input type=time name=fim value="13:00"></div>
-          <button type=submit name=acao value=definir>Colocar almoço nesse dia</button>
-          <button type=submit name=acao value=sem_almoco>Sem almoço nesse dia</button>
-        </form>
-        {_linhas_almoco_por_dia(alm_salao.get("por_dia") or {}, action_tirar="/bloqueios/almoco-salao-dia-tirar")}
-        </div>"""
-
-    if so_eu:
-        alvo_alm = nome_fix
-        select_prof = f'<input type=hidden name=barbeiro value="{e(nome_fix)}">'
-        opts_prof = ""
-    else:
-        alvo_alm = next(iter(equipe), "")
-        select_prof = (
-            '<div><label>Profissional</label><select name=barbeiro>'
-            + "".join(f'<option>{e(b)}</option>' for b in equipe)
-            + "</select></div>"
-        )
-        opts_prof = select_prof
-    info_alm = (equipe.get(alvo_alm) or {}) if alvo_alm else {}
-    alm_b = info_alm.get("almoco")
-    alm_b_txt = (
-        f"{alm_b['inicio']}–{alm_b['fim']}" if alm_b else "herda o do salão"
-    )
-    card_almoco_barbeiro = f"""
-    <div class=card><h3>Almoço do profissional</h3>
-    <p class=vazio>Personalizado sobrescreve o do salão. Agora
-    ({e(alvo_alm or '—')}): <b>{e(alm_b_txt)}</b>. Dá para colocar e tirar.</p>
-    <form method=post action=/bloqueios/almoco-barbeiro class=form-row>
-      {opts_prof if not so_eu else select_prof}
-      <input type=hidden name=acao value=salvar_fixo>
-      {_html_almoco_bloco("fixo", alm_b or alm_salao.get("fixo"))}
-      <button type=submit>Salvar almoço fixo dele</button>
-    </form>
-    <form method=post action=/bloqueios/almoco-barbeiro class=form-row style="margin-top:8px">
-      {opts_prof if not so_eu else select_prof}
-      <input type=hidden name=acao value=herdar>
-      <button type=submit class=perigo>Tirar (voltar a herdar o salão)</button>
-    </form>
-    <h4 style="margin:18px 0 8px">Por dia (dele)</h4>
-    <form method=post action=/bloqueios/almoco-barbeiro-dia class=form-row>
-      {opts_prof if not so_eu else select_prof}
-      <div><label>Dia</label><select name=weekday>{dias_opts}</select></div>
-      <div><label>Início</label><input type=time name=inicio value="12:00"></div>
-      <div><label>Fim</label><input type=time name=fim value="13:00"></div>
-      <button type=submit name=acao value=definir>Colocar nesse dia</button>
-      <button type=submit name=acao value=sem_almoco>Sem almoço nesse dia</button>
-    </form>
-    {_linhas_almoco_por_dia(
-        info_alm.get("almoco_por_dia") or {},
-        action_tirar="/bloqueios/almoco-barbeiro-dia-tirar",
-        extra_hidden=f'<input type=hidden name=barbeiro value="{e(alvo_alm)}">',
-    )}
-    </div>"""
+    card_almoco = _card_almoco_grade(equipe, so_eu=so_eu, nome_fix=nome_fix, alvo=almoco_de)
 
     corpo = f"""{aviso}
     <section class="page-head">
@@ -2266,13 +2242,164 @@ def ver_bloqueios(
     }})();
     </script>
     </div>
-    {card_almoco_salao}
-    {card_almoco_barbeiro}
+    {card_almoco}
     <div class=card><h3>O que está bloqueado (pode tirar)</h3>
     {"<table><tr><th>Data</th><th>Quem</th><th>Horário</th><th>Motivo</th><th></th></tr>"
     + linhas + "</table>" if rows else "<p class=vazio>Nada bloqueado à frente.</p>"}
     </div>"""
     return pagina("Folgas e feriados", corpo)
+
+
+def _grade_almoco_atual(alvo: str, equipe: dict) -> dict[int, tuple[str, dict | None]]:
+    """Por dia: ('com', bloco) | ('sem', None) | ('herda', bloco do salão)."""
+    sal = db.almoco_salao()
+
+    def do_salao(wd: int) -> dict | None:
+        if sal.get("modo") == "por_dia" and str(wd) in (sal.get("por_dia") or {}):
+            return (sal.get("por_dia") or {}).get(str(wd))
+        return sal.get("fixo")
+
+    out: dict[int, tuple[str, dict | None]] = {}
+    for wd in range(7):
+        if not alvo:
+            b = do_salao(wd)
+            out[wd] = ("com", b) if b else ("sem", None)
+            continue
+        info = equipe.get(alvo) or {}
+        por = info.get("almoco_por_dia") or {}
+        if str(wd) in por:
+            b = por[str(wd)]
+            out[wd] = ("com", b) if b else ("sem", None)
+        elif info.get("almoco"):
+            out[wd] = ("com", info["almoco"])
+        else:
+            out[wd] = ("herda", do_salao(wd))
+    return out
+
+
+def _card_almoco_grade(equipe: dict, *, so_eu: bool, nome_fix: str, alvo: str | None) -> str:
+    alvo = nome_fix if so_eu else (alvo if alvo in equipe else "")
+    grade = _grade_almoco_atual(alvo, equipe)
+    try:
+        func = autonomia.horarios_funcionamento()
+    except Exception:  # noqa: BLE001
+        func = {}
+    linhas = ""
+    for wd in range(7):
+        modo, bloco = grade[wd]
+        ini = (bloco or {}).get("inicio") or "12:00"
+        fim = (bloco or {}).get("fim") or "13:00"
+        aberto = func.get(wd) if func else True
+        opcoes = [("com", "Tem almoço"), ("sem", "Sem pausa")]
+        if alvo:
+            if modo != "herda":
+                rot_sal = "Igual ao salão"
+            elif bloco:
+                rot_sal = f"Igual ao salão ({ini}–{fim})"
+            else:
+                rot_sal = "Igual ao salão (sem pausa)"
+            opcoes.append(("herda", rot_sal))
+        ops = "".join(
+            f'<option value={v}{" selected" if v == modo else ""}>{e(t)}</option>' for v, t in opcoes
+        )
+        linhas += f"""
+        <div class="alm-dia{' alm-fechado' if not aberto else ''}" data-modo="{modo}">
+          <b>{e(agenda.DIAS_SEMANA[wd].capitalize())}{'' if aberto else ' <small>(fechado)</small>'}</b>
+          <select name=modo_{wd} aria-label="Almoço de {e(agenda.DIAS_SEMANA[wd])}">{ops}</select>
+          <span class=alm-horas><input type=time name=ini_{wd} value="{e(ini)}" aria-label="Início">
+          <span>até</span><input type=time name=fim_{wd} value="{e(fim)}" aria-label="Fim"></span>
+        </div>"""
+    if so_eu:
+        seletor = f'<input type=hidden name=alvo value="{e(nome_fix)}">'
+        titulo = "Meu almoço"
+    else:
+        ops_alvo = '<option value="">Salão (vale para todos)</option>' + "".join(
+            f'<option value="{e(b)}"{" selected" if b == alvo else ""}>{e(b)}</option>'
+            for b in equipe
+        )
+        seletor = (
+            '<div><label>De quem</label><select name=alvo id=alm-alvo '
+            'onchange="location.href=\'/bloqueios?almoco_de=\'+encodeURIComponent(this.value)'
+            '+\'#almoco\'">' + ops_alvo + "</select></div>"
+        )
+        titulo = "Almoço"
+    ajuda = (
+        "Escolha por dia. <b>Sem pausa</b> = dá para marcar do abre ao fecha."
+        if not alvo else
+        f"<b>Igual ao salão</b> segue o almoço da casa. Mude só os dias em que {e(alvo)} é diferente."
+    )
+    return f"""
+    <div class=card id=almoco><h3>{titulo}</h3>
+    <p class=vazio>{ajuda} Horário de funcionamento fica em
+    <a class=text-link href="/configuracoes#funcionamento">Automações</a>.</p>
+    <form method=post action=/bloqueios/almoco-grade class=stack-form id=form-almoco>
+      {seletor}
+      <div class=alm-grade>{linhas}</div>
+      <button type=button class=alm-copiar id=alm-copiar>Usar o horário de terça em todos os dias</button>
+      <button type=submit>Salvar almoço</button>
+    </form>
+    <script>
+    (function(){{
+      var f=document.getElementById('form-almoco'); if(!f) return;
+      function sync(){{
+        f.querySelectorAll('.alm-dia').forEach(function(l){{
+          var m=l.querySelector('select').value; l.dataset.modo=m;
+        }});
+      }}
+      f.addEventListener('change',sync); sync();
+      document.getElementById('alm-copiar').addEventListener('click',function(){{
+        var ini=f['ini_1'].value, fim=f['fim_1'].value;
+        for(var i=0;i<7;i++){{
+          f['ini_'+i].value=ini; f['fim_'+i].value=fim;
+          if(!f.querySelectorAll('.alm-dia')[i].classList.contains('alm-fechado')) f['modo_'+i].value='com';
+        }}
+        sync();
+      }});
+    }})();
+    </script>
+    </div>"""
+
+
+@app.post("/bloqueios/almoco-grade")
+async def salvar_almoco_grade(request: Request, user: dict[str, Any] = Depends(autenticar)):
+    form = await request.form()
+    alvo = str(form.get("alvo") or "").strip()
+    if user.get("papel") == "barbeiro":
+        fixo = (user.get("barbeiro_nome") or "").strip()
+        if not fixo or alvo.lower() != fixo.lower():
+            raise HTTPException(403, "Só o próprio almoço.")
+        alvo = fixo
+    volta = "/bloqueios" + (f"?almoco_de={quote(alvo)}" if alvo else "") + "#almoco"
+    sep = "&" if "?" in volta.split("#")[0] else "?"
+    base, _, ancora = volta.partition("#")
+    por_dia: dict[str, dict | None] = {}
+    try:
+        for wd in range(7):
+            modo = str(form.get(f"modo_{wd}") or "sem")
+            if modo == "herda" and alvo:
+                continue
+            if modo == "com":
+                ini, fim = str(form.get(f"ini_{wd}") or ""), str(form.get(f"fim_{wd}") or "")
+                if not ini or not fim or ini >= fim:
+                    raise ValueError(
+                        f"{agenda.DIAS_SEMANA[wd].capitalize()}: o fim do almoço precisa ser depois do início."
+                    )
+                por_dia[str(wd)] = {"inicio": ini, "fim": fim}
+            else:
+                por_dia[str(wd)] = None
+        if alvo:
+            db.salvar_almoco_barbeiro(alvo, almoco=None, almoco_por_dia=por_dia)
+        else:
+            blocos = list(por_dia.values())
+            if all(b == blocos[0] for b in blocos):
+                db.salvar_almoco_salao(modo="fixo", fixo=blocos[0], por_dia={})
+            else:
+                db.salvar_almoco_salao(modo="por_dia", fixo=None, por_dia=por_dia)
+    except ValueError as exc:
+        return RedirectResponse(f"{base}{sep}erro={quote(str(exc))}#{ancora}", status_code=303)
+    quem = alvo or "do salão"
+    return RedirectResponse(f"{base}{sep}ok={quote('Almoço ' + quem + ' salvo.')}#{ancora}",
+                            status_code=303)
 
 
 @app.post("/bloquear")
@@ -4556,6 +4683,107 @@ def ver_despesas():
       </form>
     </div>
     <div class="card"><h2>Lançamentos</h2>{tabela}</div>""")
+
+
+_MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+          "setembro", "outubro", "novembro", "dezembro"]
+
+
+def _periodo_faturamento(periodo: str):
+    hoje = agenda.agora().date()
+    if periodo == "semana":
+        ini = hoje - timedelta(days=hoje.weekday())
+        return ini, ini + timedelta(days=6), "Esta semana"
+    if periodo == "mes-passado":
+        fim = hoje.replace(day=1) - timedelta(days=1)
+        return fim.replace(day=1), fim, f"{_MESES[fim.month - 1].capitalize()} de {fim.year}"
+    ini = hoje.replace(day=1)
+    prox = (ini + timedelta(days=32)).replace(day=1)
+    return ini, prox - timedelta(days=1), f"{_MESES[ini.month - 1].capitalize()} de {ini.year}"
+
+
+@app.get("/faturamento", dependencies=[Depends(autenticar_dono)])
+def ver_faturamento(periodo: str = "mes"):
+    if periodo not in ("semana", "mes", "mes-passado"):
+        periodo = "mes"
+    ini, fim, rotulo = _periodo_faturamento(periodo)
+    f = agenda.faturamento(ini, fim)
+    despesas = db.total_despesas_periodo(ini.isoformat(), fim.isoformat())
+    lucro = f["realizado"] - despesas
+    abas = "".join(
+        f'<a href="/faturamento?periodo={k}" class="{"ativo" if k == periodo else ""}">{t}</a>'
+        for k, t in (("semana", "Semana"), ("mes", "Este mês"), ("mes-passado", "Mês passado"))
+    )
+    maior = max(f["por_dia"].values() or [0]) or 1
+    barras = "".join(
+        f'<div class="fat-barra" title="{e(d[8:10])}/{e(d[5:7])}: {_brl(v)}">'
+        f'<span style="height:{max(2, round(v / maior * 100))}%"'
+        f'{" class=zero" if not v else ""}></span>'
+        f'<small>{int(d[8:10])}</small></div>'
+        for d, v in f["por_dia"].items()
+    )
+
+    def _tabela(mapa: dict, titulo: str) -> str:
+        if not mapa:
+            return ""
+        total = f["realizado"] or 1
+        linhas = "".join(
+            f'<li><div class="fat-linha"><b>{e(n)}</b><span>{_brl(v["total"])}</span></div>'
+            f'<div class="fat-sub">{v["qtd"]} atendimento(s) · '
+            f'{round(v["total"] / total * 100)}%</div>'
+            f'<div class="fat-prog"><i style="width:{round(v["total"] / total * 100)}%"></i></div></li>'
+            for n, v in mapa.items()
+        )
+        return f'<div class="card"><h2>{titulo}</h2><ul class="fat-lista">{linhas}</ul></div>'
+
+    vazio = (
+        '<div class="card"><p class="vazio">Nenhum atendimento realizado nesse período ainda.</p></div>'
+        if not f["qtd_realizado"] else ""
+    )
+    perdas = ""
+    if f["faltas"] or f["cancelados"]:
+        partes = []
+        if f["faltas"]:
+            partes.append(f'{f["faltas"]} falta(s) — {_brl(f["perdido_faltas"])} que não entraram')
+        if f["cancelados"]:
+            partes.append(f'{f["cancelados"]} cancelamento(s)')
+        perdas = (
+            f'<div class="card alert-panel"><p>{" · ".join(partes)}.'
+            f' Em <a href="/configuracoes"><b>Automações</b></a> dá para exigir confirmação '
+            f'de quem falta muito.</p></div>'
+        )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">CAIXA</span>
+      <h1>Faturamento</h1>
+      <p>{e(rotulo)} · {ini.strftime('%d/%m')} a {fim.strftime('%d/%m')}.
+      Conta só atendimento confirmado que já aconteceu.</p>
+    </section>
+    <nav class="fat-abas" aria-label="Período">{abas}</nav>
+    <section class="metrics" aria-label="Resumo">
+      <article class="metric hero">
+        <div class="label"><span>Faturado</span></div>
+        <strong>{_brl(f["realizado"])}</strong>
+        <p>{f["qtd_realizado"]} atendimento(s) · ticket médio {_brl(f["ticket_medio"])}</p>
+        <span class="hero-ring" aria-hidden="true"></span>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Ainda vai entrar</span></div>
+        <strong>{_brl(f["previsto"])}</strong>
+        <p>{f["qtd_previsto"]} horário(s) marcado(s) no período</p>
+      </article>
+      <article class="metric">
+        <div class="label"><span>Sobra (faturado − despesas)</span></div>
+        <strong class="{'erro' if lucro < 0 else ''}">{_brl(lucro)}</strong>
+        <p>Despesas: {_brl(despesas)} · <a class="text-link" href="/despesas">lançar</a></p>
+      </article>
+    </section>
+    {vazio}
+    <div class="card"><h2>Por dia</h2><div class="fat-grafico">{barras}</div></div>
+    {perdas}
+    {_tabela(f["por_barbeiro"], "Por barbeiro")}
+    {_tabela(f["por_servico"], "Por serviço")}"""
+    return pagina("Faturamento", corpo)
 
 
 @app.post("/despesas/adicionar", dependencies=[Depends(autenticar_dono)])

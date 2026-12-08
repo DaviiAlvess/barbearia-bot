@@ -1695,3 +1695,57 @@ def lista_espera_do_dia(d: date) -> list[dict]:
             (_sid(), d.isoformat()),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- faturamento ----------
+def faturamento(inicio: date, fim: date) -> dict:
+    """Números do período [inicio, fim] (datas inclusivas).
+
+    realizado = confirmado que já começou; previsto = confirmado/pendente ainda por vir;
+    faltas/cancelados mostram o que se perdeu."""
+    agora_txt = agora().strftime(FMT)
+    with db.conexao() as con:
+        rows = con.execute(
+            """SELECT barbeiro, servico, preco, inicio, status FROM agendamentos
+               WHERE salao_id = ? AND inicio >= ? AND inicio < ?""",
+            (_sid(), f"{inicio.isoformat()} 00:00",
+             f"{(fim + timedelta(days=1)).isoformat()} 00:00"),
+        ).fetchall()
+    out = {
+        "inicio": inicio.isoformat(), "fim": fim.isoformat(),
+        "realizado": 0.0, "qtd_realizado": 0, "previsto": 0.0, "qtd_previsto": 0,
+        "faltas": 0, "perdido_faltas": 0.0, "cancelados": 0,
+        "por_barbeiro": {}, "por_servico": {}, "por_dia": {},
+    }
+    d = inicio
+    while d <= fim:
+        out["por_dia"][d.isoformat()] = 0.0
+        d += timedelta(days=1)
+    for r in rows:
+        st = r["status"] or "confirmado"
+        preco = float(r["preco"] or 0)
+        if st == "cancelado":
+            out["cancelados"] += 1
+            continue
+        if st == "falta":
+            out["faltas"] += 1
+            out["perdido_faltas"] += preco
+            continue
+        if st == "confirmado" and r["inicio"] <= agora_txt:
+            out["realizado"] += preco
+            out["qtd_realizado"] += 1
+            b = out["por_barbeiro"].setdefault(r["barbeiro"], {"qtd": 0, "total": 0.0})
+            b["qtd"] += 1
+            b["total"] += preco
+            sv = out["por_servico"].setdefault(r["servico"], {"qtd": 0, "total": 0.0})
+            sv["qtd"] += 1
+            sv["total"] += preco
+            out["por_dia"][r["inicio"][:10]] = out["por_dia"].get(r["inicio"][:10], 0.0) + preco
+        elif st in ("confirmado", "pendente"):
+            out["previsto"] += preco
+            out["qtd_previsto"] += 1
+    out["ticket_medio"] = out["realizado"] / out["qtd_realizado"] if out["qtd_realizado"] else 0.0
+    ordenar = lambda m: dict(sorted(m.items(), key=lambda x: -x[1]["total"]))  # noqa: E731
+    out["por_barbeiro"] = ordenar(out["por_barbeiro"])
+    out["por_servico"] = ordenar(out["por_servico"])
+    return out

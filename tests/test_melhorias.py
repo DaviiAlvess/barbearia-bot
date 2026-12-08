@@ -319,3 +319,119 @@ def test_api_horarios_livres_do_painel(monkeypatch):
     assert j["horarios"] == []
     assert TestClient(painel.app).get("/api/horarios-livres", follow_redirects=False).status_code in (
         303, 401)
+
+
+def test_painel_marca_cliente_de_balcao_sem_whatsapp(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import operacao
+    c = _login_painel(TestClient(painel.app))
+    r = _post(c, "/agendar", data={"data": SABADO, "hora": "09:00", "servico": "Corte",
+                                 "barbeiro": "Rafael", "nome_cliente": "Seu Zé", "telefone": "",
+                                 "voltar_data": SABADO}, follow_redirects=False)
+    assert "ok=marcado" in r.headers["location"]
+    item = agenda.agenda_do_dia(agenda.ler_data(SABADO))[0]
+    assert db.telefone_ficticio(item["telefone"])
+    assert "sem WhatsApp" in c.get(f"/?data={SABADO}").text
+    # nunca tenta mandar mensagem para esse número
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda *a: 1 / 0)
+    assert operacao.enviar_ou_enfileirar(item["telefone"], "oi", instance="x", salao_id=1)
+
+
+def test_painel_aceita_whatsapp_com_mascara():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    _post(c, "/agendar", data={"data": SABADO, "hora": "09:00", "servico": "Corte",
+                             "barbeiro": "Rafael", "nome_cliente": "Ana",
+                             "telefone": "(75) 99999-0000", "voltar_data": SABADO})
+    assert agenda.agenda_do_dia(agenda.ler_data(SABADO))[0]["telefone"] == "5575999990000"
+
+
+def test_card_da_agenda_tem_menu_de_mais_acoes():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    agenda.agendar(TEL, "Ana", SABADO, "09:00", "Corte", "Rafael")
+    html = _login_painel(TestClient(painel.app)).get(f"/?data={SABADO}").text
+    assert 'class="mais-acoes"' in html and "Cancelar horário" in html
+
+
+def test_faturamento_conta_so_o_que_aconteceu(monkeypatch):
+    from datetime import datetime
+
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    agenda.agendar("5575911110001", "Ana", SABADO, "09:00", "Corte", "Rafael")
+    agenda.agendar("5575911110002", "Bia", SABADO, "10:00", "Corte + Barba", "Diego")
+    agenda.agendar("5575911110003", "Caio", SABADO, "11:00", "Barba", "Rafael")
+    falta = agenda.agendar("5575911110004", "Duda", SABADO, "13:00", "Corte", "Rafael")
+    with db.conexao() as con:
+        con.execute("UPDATE agendamentos SET status='falta' WHERE id=?", (falta["id"],))
+    db.adicionar_despesa(SABADO, "Lâminas", 20)
+    monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 21, 10, 30))
+    ini, fim = agenda.ler_data("2026-11-01"), agenda.ler_data("2026-11-30")
+    f = agenda.faturamento(ini, fim)
+    assert f["realizado"] == 90 and f["qtd_realizado"] == 2      # 09:00 e 10:00
+    assert f["previsto"] == 25 and f["faltas"] == 1 and f["perdido_faltas"] == 35
+    assert list(f["por_barbeiro"]) == ["Diego", "Rafael"]
+    html = _login_painel(TestClient(painel.app)).get("/faturamento?periodo=mes").text
+    assert "R$ 90,00" in html and "R$ 70,00" in html and "Por barbeiro" in html
+
+
+def _grade(alvo="", **dias):
+    data = {"alvo": alvo}
+    for wd in range(7):
+        modo, ini, fim = dias.get(f"d{wd}", ("sem", "12:00", "13:00"))
+        data.update({f"modo_{wd}": modo, f"ini_{wd}": ini, f"fim_{wd}": fim})
+    return data
+
+
+def test_almoco_em_grade_salao_e_barbeiro():
+    from datetime import datetime
+
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    sab = datetime.fromisoformat(SABADO).date()   # weekday 5
+    qui = datetime.fromisoformat("2026-11-26").date()  # weekday 3
+    # todo dia igual → vira modo fixo
+    _post(c, "/bloqueios/almoco-grade", data=_grade(**{f"d{i}": ("com", "12:00", "13:00")
+                                                     for i in range(7)}))
+    assert db.almoco_salao()["modo"] == "fixo"
+    # sábado sem pausa, quinta 11:30–12:30
+    r = _post(c, "/bloqueios/almoco-grade", data=_grade(
+        d1=("com", "12:00", "13:00"), d2=("com", "12:00", "13:00"),
+        d3=("com", "11:30", "12:30"), d4=("com", "12:00", "13:00")), follow_redirects=False)
+    assert "ok=" in r.headers["location"]
+    assert agenda._intervalo_almoco(sab, None) is None
+    assert agenda._intervalo_almoco(qui, None)[0].strftime("%H:%M") == "11:30"
+    # Rafael: só sábado diferente, resto igual ao salão
+    _post(c, "/bloqueios/almoco-grade", data=_grade(
+        "Rafael", **{f"d{i}": ("herda", "", "") for i in range(7) if i != 5},
+        d5=("com", "14:00", "14:30")))
+    assert agenda._intervalo_almoco(sab, "Rafael")[0].strftime("%H:%M") == "14:00"
+    assert agenda._intervalo_almoco(qui, "Rafael")[0].strftime("%H:%M") == "11:30"
+    html = c.get("/bloqueios?almoco_de=Rafael").text
+    assert "Igual ao salão" in html and 'value="Rafael" selected' in html
+
+
+def test_almoco_em_grade_recusa_fim_antes_do_inicio():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    antes = db.almoco_salao()
+    r = _post(c, "/bloqueios/almoco-grade", data=_grade(d2=("com", "13:00", "12:00")),
+              follow_redirects=False)
+    assert "erro=" in r.headers["location"] and db.almoco_salao() == antes

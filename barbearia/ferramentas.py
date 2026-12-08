@@ -384,7 +384,7 @@ def executar(nome, args, telefone, enviar=None):
             if not _eh_dono(telefone):
                 return {"erro": "Só o dono cadastrado pode marcar horário para outra pessoa."}
             tel_informado = db.normalizar_telefone(args.get("telefone_cliente") or "")
-            tel_cli = tel_informado or f"90{int(time.time()) % 10**9:09d}"
+            tel_cli = tel_informado or db.telefone_ficticio_novo()
             nome_cli = (args.get("nome_cliente") or "").strip()
             if not nome_cli:
                 return {"erro": "Informe o nome da pessoa."}
