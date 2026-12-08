@@ -1107,11 +1107,11 @@ def _csrf(client) -> str:
     return tok
 
 
-def _post(client, url, data=None, **kwargs):
+def _post(client, url, data=None, files=None, **kwargs):
     """POST com CSRF (TestClient não roda o JS que injeta o token)."""
     payload = dict(data or {})
     payload["csrf_token"] = _csrf(client)
-    return client.post(url, data=payload, **kwargs)
+    return client.post(url, data=payload, files=files, **kwargs)
 
 
 def _login_painel(client, senha="s3nha"):
@@ -1267,6 +1267,94 @@ def test_nome_salao_painel_e_banco():
     assert db.nome_salao() == "Meu Salão"
     db.salvar_config("nome_salao", "Barbearia Teste")
     assert db.nome_salao() == "Barbearia Teste"
+
+
+def test_logo_salao_upload_e_chip(monkeypatch):
+    """Dono sobe a logo do salão; o chip do topo troca a letrinha pela imagem."""
+    from fastapi.testclient import TestClient
+
+    import painel
+
+    monkeypatch.setenv("PAINEL_SENHA", "s3nha")
+    c = TestClient(painel.app)
+    _login_painel(c)
+    html = c.get("/salao").text
+    assert "Logo do salão" in html
+    assert 'enctype="multipart/form-data"' in html
+    assert 'name="logo"' in html or "name=logo" in html
+    # chip ainda é letra antes do upload
+    home = c.get("/").text
+    assert 'class="owner-chip"' in home
+    assert 'class="owner-chip has-logo"' not in home
+    assert db.caminho_logo() is None
+
+    png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
+        b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    r = _post(
+        c,
+        "/salao",
+        data={
+            "nome": "Navalha Logo",
+            "endereco": "Rua A, 1",
+            "telefone_dono": "5575981829675",
+        },
+        files={"logo": ("marca.png", png, "image/png")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert db.obter_config("logo_salao") == "png"
+    path = db.caminho_logo()
+    assert path and path.replace("\\", "/").endswith("1.png")
+    assert open(path, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    logo = c.get("/logo-salao")
+    assert logo.status_code == 200
+    assert logo.headers["content-type"].startswith("image/png")
+    assert logo.content[:4] == b"\x89PNG"
+
+    home = c.get("/").text
+    assert 'class="owner-chip has-logo"' in home and "/logo-salao" in home
+    assert "Navalha Logo" in home or "Navalha Logo" in c.get("/salao").text
+
+    # lixo rejeitado
+    r = _post(
+        c,
+        "/salao",
+        data={
+            "nome": "Navalha Logo",
+            "endereco": "Rua A, 1",
+            "telefone_dono": "5575981829675",
+        },
+        files={"logo": ("x.txt", b"nao-e-imagem", "text/plain")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "erro=" in r.headers["location"]
+    assert db.caminho_logo()  # logo antiga permanece
+
+    # remover
+    r = _post(
+        c,
+        "/salao",
+        data={
+            "nome": "Navalha Logo",
+            "endereco": "Rua A, 1",
+            "telefone_dono": "5575981829675",
+            "remover_logo": "1",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert db.caminho_logo() is None
+    assert c.get("/logo-salao").status_code == 404
+    assert 'class="owner-chip has-logo"' not in c.get("/").text
+
+
+def test_detectar_ext_logo_rejeita_grande():
+    with pytest.raises(ValueError, match="2 MB"):
+        db.detectar_ext_logo(b"\x89PNG\r\n\x1a\n" + b"x" * (2 * 1024 * 1024 + 1))
 
 
 def test_painel(monkeypatch):

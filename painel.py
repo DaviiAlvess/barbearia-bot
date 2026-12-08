@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import quote
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -176,7 +176,12 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .brand-name span{color:var(--muted);font-weight:500;font-size:14px}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
-  border:1px solid var(--line)}
+  border:1px solid var(--line);overflow:hidden;flex-shrink:0}
+.owner-chip.has-logo{padding:0;background:#fff}
+.owner-chip.has-logo img{width:100%;height:100%;object-fit:cover;display:block}
+.logo-preview{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 14px}
+.logo-preview .owner-chip{width:56px;height:56px;font-size:20px}
+.logo-preview input[type=file]{max-width:100%}
 .nav-bar{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 16px}
 .nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
   min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
@@ -981,11 +986,13 @@ No iPhone: Compartilhar → Adicionar à Tela de Início.
 No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <button type="button" id="install-btn" hidden>Instalar Agendbarber</button>
 </div>"""
+    logo_url = None
     if admin:
         salao = "Administração"
         chip = "A"
     elif logado and not publico and tenancy.salao_id(obrigatorio=False) is not None:
         salao = db.nome_salao()
+        logo_url = db.url_logo_salao()
         if papel == "barbeiro":
             chip = "B"
             nome_b = (user or {}).get("barbeiro_nome") or "Barbeiro"
@@ -995,6 +1002,13 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     else:
         salao = "Painel do salão"
         chip = "·"
+    if logo_url:
+        chip_html = (
+            f'<div class="owner-chip has-logo" aria-label="Logo do salão">'
+            f'<img src="{e(logo_url)}" alt="" width="34" height="34"></div>'
+        )
+    else:
+        chip_html = f'<div class="owner-chip" aria-label="Conta">{e(chip)}</div>'
     if publico:
         body_cls = "legal-body"
     elif not logado:
@@ -1110,7 +1124,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
       </span>
       <div class="brand-name">{e(config.NOME_APP)} <span>· {e(salao)}</span></div>
     </div>
-    <div class="owner-chip" aria-label="Conta">{e(chip)}</div>
+    {chip_html}
   </header>
   {nav_barra}
   {tip}
@@ -2540,6 +2554,27 @@ def api_whatsapp_numero():
         })
 
 
+@app.get("/logo-salao", dependencies=[Depends(autenticar)])
+def servir_logo_salao():
+    """Logo do salão logado (dono ou barbeiro) — usada no chip do topo."""
+    path = db.caminho_logo()
+    if not path:
+        raise HTTPException(404, "Salão sem logo.")
+    ext = (Path(path).suffix or "").lower().lstrip(".")
+    media = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "webp": "image/webp",
+        "gif": "image/gif",
+    }.get(ext, "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=media,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @app.get("/salao", dependencies=[Depends(autenticar_dono)])
 def ver_salao(ok: str | None = None, erro: str | None = None):
     """Perfil do dono: dados do salão + chave Gemini deste perfil."""
@@ -2551,6 +2586,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     gemini = contas.gemini_api_key(sid)
     gemini_mask = contas.mascarar_chave(gemini)
     instance = contas.instance_evolution(sid)
+    logo_url = db.url_logo_salao()
     msg = ""
     if ok == "1":
         msg = '<p class="ok">Perfil salvo.</p>'
@@ -2572,6 +2608,20 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
         'Conecte o WhatsApp em <a class=text-link href="/whatsapp">WhatsApp</a> '
         'para puxar o número do aparelho.'
     )
+    if logo_url:
+        preview = (
+            f'<div class="owner-chip has-logo" aria-hidden="true">'
+            f'<img src="{e(logo_url)}" alt="" width="56" height="56"></div>'
+            '<label style="display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:500">'
+            '<input type=checkbox name=remover_logo value=1 style="width:auto;margin:0"> '
+            "Remover logo atual</label>"
+        )
+    else:
+        inicial = (nome[:1] or "S").upper()
+        preview = (
+            f'<div class="owner-chip" aria-hidden="true">{e(inicial)}</div>'
+            '<span class=vazio style="margin:0">Ainda sem logo — aparece a letra do nome.</span>'
+        )
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">CONTA</span>
@@ -2580,13 +2630,18 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     </section>
     <div class=card>
     <h2>Seu salão</h2>
-    <p class=vazio>Nome e endereço aparecem no painel, nas conversas e nos lembretes.
+    <p class=vazio>Nome, logo e endereço aparecem no painel, nas conversas e nos lembretes.
     O WhatsApp do dono recebe #agenda e alertas.</p>
     {msg}
-    <form method=post action=/salao>
+    <form method=post action=/salao enctype="multipart/form-data">
       <label for=nome>Nome do salão</label>
       <input id=nome name=nome maxlength=80 required value="{e(nome)}"
        placeholder="Ex.: Barbearia Navalha de Ouro">
+      <label for=logo>Logo do salão</label>
+      <p class=vazio>Aparece no canto do painel no lugar da letrinha.
+      PNG, JPG, WEBP ou GIF · até 2&nbsp;MB.</p>
+      <div class="logo-preview">{preview}</div>
+      <input id=logo name=logo type=file accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif">
       {bloco_end}
       <label for=telefone_dono>WhatsApp do dono (cadastrado)</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -2654,7 +2709,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
 
 
 @app.post("/salao", dependencies=[Depends(autenticar_dono)])
-def salvar_salao(
+async def salvar_salao(
     nome: str = Form(...),
     endereco: str = Form(...),
     telefone_dono: str = Form(...),
@@ -2667,6 +2722,8 @@ def salvar_salao(
     uf: str = Form(""),
     gemini_api_key: str = Form(""),
     manter_gemini: str = Form(""),
+    remover_logo: str = Form(""),
+    logo: UploadFile | None = File(None),
 ):
     nome = (nome or "").strip()[:80]
     if not nome:
@@ -2691,6 +2748,17 @@ def salvar_salao(
             cidade=cidade,
             uf=uf,
         )
+    # Valida a logo antes de gravar o resto (evita perfil salvo com upload inválido).
+    logo_bytes: bytes | None = None
+    logo_ctype: str | None = None
+    nome_arquivo = (logo.filename or "").strip() if logo is not None else ""
+    if nome_arquivo:
+        logo_bytes = await logo.read()
+        logo_ctype = logo.content_type
+        try:
+            db.detectar_ext_logo(logo_bytes, logo_ctype)
+        except ValueError as exc:
+            return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
     try:
         db.salvar_config("nome_salao", nome)
         db.salvar_endereco(end, partes=partes)
@@ -2711,6 +2779,10 @@ def salvar_salao(
             contas.salvar_gemini_api_key(int(tenancy.salao_id()), chave)
         elif manter_gemini == "0":
             contas.salvar_gemini_api_key(int(tenancy.salao_id()), "")
+        if logo_bytes is not None:
+            db.salvar_logo(logo_bytes, logo_ctype)
+        elif (remover_logo or "").strip() in ("1", "on", "true", "sim"):
+            db.remover_logo()
     except ValueError as exc:
         return RedirectResponse("/salao?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/salao?ok=1", status_code=303)

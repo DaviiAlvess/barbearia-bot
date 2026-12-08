@@ -704,6 +704,142 @@ def nome_salao() -> str:
     return (config.NOME_BARBEARIA or "Meu Salão").strip()
 
 
+# Extensões aceitas no upload da logo do salão (magic bytes + config).
+_LOGO_EXTS = frozenset({"png", "jpg", "jpeg", "webp", "gif"})
+_LOGO_MAX_BYTES = 2 * 1024 * 1024  # 2 MiB
+
+
+def _dados_dir():
+    """Pasta ao lado do SQLite (volume /app/dados no Docker)."""
+    from pathlib import Path
+
+    if CAMINHO_BANCO in (":memory:", ""):
+        return Path(os.getenv("DADOS_DIR") or "dados").resolve()
+    return Path(CAMINHO_BANCO).resolve().parent
+
+
+def logo_dir():
+    from pathlib import Path
+
+    pasta = Path(_dados_dir()) / "logos"
+    pasta.mkdir(parents=True, exist_ok=True)
+    return pasta
+
+
+def _normalizar_ext_logo(ext: str | None) -> str | None:
+    limpa = (ext or "").strip().lower()
+    if limpa == "jpeg":
+        limpa = "jpg"
+    if limpa not in _LOGO_EXTS:
+        return None
+    return limpa
+
+
+def _logo_ext_salva() -> str | None:
+    return _normalizar_ext_logo(obter_config("logo_salao"))
+
+
+def caminho_logo(salao_id: int | None = None) -> str | None:
+    """Caminho absoluto da logo do salão, ou None se não houver arquivo."""
+    from pathlib import Path
+
+    sid = int(salao_id) if salao_id is not None else int(_sid())
+    if salao_id is not None and int(salao_id) != int(_sid()):
+        with conexao() as con:
+            row = con.execute(
+                "SELECT valor FROM configuracoes WHERE salao_id = ? AND chave = ?",
+                (sid, "logo_salao"),
+            ).fetchone()
+        ext = _normalizar_ext_logo(row["valor"] if row else None)
+    else:
+        ext = _logo_ext_salva()
+    if not ext:
+        return None
+    path = Path(logo_dir()) / f"{sid}.{ext}"
+    return str(path) if path.is_file() else None
+
+
+def url_logo_salao() -> str | None:
+    """URL relativa com cache-bust se o salão tem logo."""
+    path = caminho_logo()
+    if not path:
+        return None
+    try:
+        mtime = int(os.path.getmtime(path))
+    except OSError:
+        mtime = 0
+    return f"/logo-salao?v={mtime}"
+
+
+def detectar_ext_logo(conteudo: bytes, content_type: str | None = None) -> str:
+    """Valida magic bytes (e content-type como dica). Levanta ValueError se inválido."""
+    if not conteudo:
+        raise ValueError("Arquivo de logo vazio.")
+    if len(conteudo) > _LOGO_MAX_BYTES:
+        raise ValueError("Logo grande demais (máx. 2 MB).")
+    head = conteudo[:16]
+    ext: str | None = None
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        ext = "png"
+    elif head.startswith(b"\xff\xd8\xff"):
+        ext = "jpg"
+    elif len(conteudo) >= 12 and head[:4] == b"RIFF" and conteudo[8:12] == b"WEBP":
+        ext = "webp"
+    elif head.startswith(b"GIF87a") or head.startswith(b"GIF89a"):
+        ext = "gif"
+    if not ext:
+        raise ValueError("Use PNG, JPG, WEBP ou GIF.")
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    esperados = {
+        "png": {"image/png"},
+        "jpg": {"image/jpeg", "image/jpg"},
+        "webp": {"image/webp"},
+        "gif": {"image/gif"},
+    }
+    # Content-type errado/omitido não bloqueia se o magic bateu; só rejeita conflito claro.
+    if ctype and ctype.startswith("image/") and ctype not in esperados[ext] and ctype != "image/*":
+        # Alguns browsers mandam application/octet-stream — ok.
+        if ctype not in ("application/octet-stream", "binary/octet-stream"):
+            raise ValueError("Tipo do arquivo não bate com a imagem.")
+    return ext
+
+
+def salvar_logo(conteudo: bytes, content_type: str | None = None) -> str:
+    """Grava a logo do salão atual e devolve a extensão salva."""
+    from pathlib import Path
+
+    ext = detectar_ext_logo(conteudo, content_type)
+    sid = int(_sid())
+    pasta = Path(logo_dir())
+    # Remove extensões antigas do mesmo salão.
+    for velho in pasta.glob(f"{sid}.*"):
+        if velho.suffix.lower().lstrip(".") in _LOGO_EXTS or velho.suffix.lower() == ".jpeg":
+            with contextlib.suppress(OSError):
+                velho.unlink()
+    destino = pasta / f"{sid}.{ext}"
+    tmp = pasta / f"{sid}.{ext}.tmp"
+    tmp.write_bytes(conteudo)
+    tmp.replace(destino)
+    salvar_config("logo_salao", ext)
+    return ext
+
+
+def remover_logo() -> None:
+    """Apaga a logo do salão atual (arquivo + config)."""
+    from pathlib import Path
+
+    sid = int(_sid())
+    pasta = Path(logo_dir())
+    for velho in pasta.glob(f"{sid}.*"):
+        with contextlib.suppress(OSError):
+            velho.unlink()
+    with conexao() as con:
+        con.execute(
+            "DELETE FROM configuracoes WHERE salao_id = ? AND chave = ?",
+            (_sid(), "logo_salao"),
+        )
+
+
 def normalizar_telefone(telefone: str) -> str:
     return "".join(c for c in (telefone or "") if c.isdigit())
 
