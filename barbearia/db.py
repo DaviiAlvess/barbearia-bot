@@ -796,11 +796,9 @@ def detectar_ext_logo(conteudo: bytes, content_type: str | None = None) -> str:
         "webp": {"image/webp"},
         "gif": {"image/gif"},
     }
-    # Content-type errado/omitido não bloqueia se o magic bateu; só rejeita conflito claro.
-    if ctype and ctype.startswith("image/") and ctype not in esperados[ext] and ctype != "image/*":
-        # Alguns browsers mandam application/octet-stream — ok.
-        if ctype not in ("application/octet-stream", "binary/octet-stream"):
-            raise ValueError("Tipo do arquivo não bate com a imagem.")
+    # Content-type omitido/octet-stream: ok se o magic bateu. Conflito image/* ≠ magic: rejeita.
+    if ctype.startswith("image/") and ctype not in esperados[ext] and ctype != "image/*":
+        raise ValueError("Tipo do arquivo não bate com a imagem.")
     return ext
 
 

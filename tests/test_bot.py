@@ -1308,7 +1308,8 @@ def test_logo_salao_upload_e_chip(monkeypatch):
     assert db.obter_config("logo_salao") == "png"
     path = db.caminho_logo()
     assert path and path.replace("\\", "/").endswith("1.png")
-    assert open(path, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n"
+    with open(path, "rb") as fh:
+        assert fh.read()[:8] == b"\x89PNG\r\n\x1a\n"
 
     logo = c.get("/logo-salao")
     assert logo.status_code == 200
