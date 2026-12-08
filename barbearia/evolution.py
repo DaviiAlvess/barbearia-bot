@@ -8,6 +8,7 @@ Cada salão pode ter sua própria instância (nome em saloes.evolution_instance)
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import os
 import time
@@ -36,10 +37,79 @@ WEBHOOK_EVENTS = [
     "QRCODE_UPDATED",
 ]
 
-# Cache do QR no painel: reusa a mesma imagem por 5 min (evita reload trocar o código).
+# Cache do QR: reusa a mesma imagem por 5 min (evita reload trocar o código).
+# Bot e painel são containers separados — grava em /app/dados (volume compartilhado).
 # Se o WhatsApp recusar por expiração real, o dono usa "Gerar QR novo".
 _QR_TTL_SEG = 300
+_CONNECTING_TRAVADO_SEG = 8 * 60  # connecting sem QR usable → reset
 _qr_cache: dict[str, dict[str, Any]] = {}
+_connecting_desde: dict[str, float] = {}
+
+
+def _qr_dir() -> str:
+    """Pasta persistente do QR (mesmo volume do SQLite nos dois containers)."""
+    import pathlib
+
+    from barbearia import db as _db
+    base = pathlib.Path(_db.CAMINHO_BANCO).resolve().parent
+    if str(_db.CAMINHO_BANCO) in (":memory:", ""):
+        base = pathlib.Path(os.getenv("DADOS_DIR") or "dados").resolve()
+    pasta = base / "qr_cache"
+    pasta.mkdir(parents=True, exist_ok=True)
+    return str(pasta)
+
+
+def _qr_path(nome: str) -> str:
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in (nome or "x"))[:60]
+    return os.path.join(_qr_dir(), f"{safe}.json")
+
+
+def _ler_qr_disco(nome: str) -> dict[str, Any] | None:
+    caminho = _qr_path(nome)
+    try:
+        import json
+        with open(caminho, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("b64"):
+            return data
+    except (OSError, ValueError, TypeError):
+        return None
+    return None
+
+
+def _gravar_qr_disco(nome: str, b64: str, ts: float) -> None:
+    import json
+    caminho = _qr_path(nome)
+    tmp = f"{caminho}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"b64": b64, "ts": ts}, f)
+        os.replace(tmp, caminho)
+    except OSError:
+        log.debug("Não gravei QR em disco (%s)", nome, exc_info=True)
+
+
+def _apagar_qr_disco(nome: str) -> None:
+    for caminho in (_qr_path(nome), f"{_qr_path(nome)}.tmp"):
+        with contextlib.suppress(OSError):
+            os.remove(caminho)
+
+
+def _cache_qr_get(nome: str) -> dict[str, Any] | None:
+    mem = _qr_cache.get(nome)
+    if mem and mem.get("b64"):
+        return mem
+    disco = _ler_qr_disco(nome)
+    if disco:
+        _qr_cache[nome] = disco
+        return disco
+    return None
+
+
+def _cache_qr_set(nome: str, b64: str, ts: float | None = None) -> None:
+    quando = float(ts if ts is not None else time.time())
+    _qr_cache[nome] = {"b64": b64, "ts": quando}
+    _gravar_qr_disco(nome, b64, quando)
 
 
 def _inst(instance: str | None = None) -> str:
@@ -259,6 +329,8 @@ def conectar(instance: str | None = None) -> dict:
 def _limpar_qr_cache(instance: str | None = None) -> None:
     nome = _inst(instance)
     _qr_cache.pop(nome, None)
+    _apagar_qr_disco(nome)
+    _connecting_desde.pop(nome, None)
 
 
 def _extrair_b64(data: dict | None) -> str:
@@ -266,11 +338,31 @@ def _extrair_b64(data: dict | None) -> str:
     return b64 if isinstance(b64, str) else ""
 
 
+def marcar_connecting(instance: str | None = None) -> None:
+    """Marca desde quando a sessão está em connecting (para detectar travamento)."""
+    nome = _inst(instance)
+    _connecting_desde.setdefault(nome, time.time())
+
+
+def limpar_connecting(instance: str | None = None) -> None:
+    _connecting_desde.pop(_inst(instance), None)
+
+
+def connecting_travado(instance: str | None = None, *, limite_seg: float | None = None) -> bool:
+    """True se ficou connecting tempo demais sem QR usable / sem open."""
+    nome = _inst(instance)
+    limite = float(limite_seg if limite_seg is not None else _CONNECTING_TRAVADO_SEG)
+    desde = _connecting_desde.get(nome)
+    if desde is None:
+        return False
+    return (time.time() - float(desde)) >= limite
+
+
 def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tuple[str, int | None]:
     """Devolve (base64, idade_em_segundos). Reusa o mesmo QR até ~5 min."""
     nome = _inst(instance)
     agora = time.time()
-    cached = _qr_cache.get(nome)
+    cached = _cache_qr_get(nome)
     if (
         not forcar
         and cached
@@ -280,25 +372,29 @@ def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tup
         idade = int(agora - float(cached["ts"]))
         return str(cached["b64"]), idade
 
-    # Bot e painel são containers separados: se a sessão já está connecting,
-    # connect() de novo invalida o QR. Sem forcar, só reusa cache ou devolve vazio
-    # (o botão "Gerar QR novo" chama reiniciar_qr / forcar=True).
+    # Connecting com cache compartilhado (disco): reusa. Sem cache: pede connect
+    # uma vez e grava no volume — senão o painel fica cego enquanto o bot já
+    # pediu QR noutro processo.
     if not forcar:
         try:
             st = (estado_conexao(nome) or "").lower()
         except Exception:  # noqa: BLE001
             st = "unknown"
         if st == "connecting":
+            marcar_connecting(nome)
             if cached and cached.get("b64"):
                 return str(cached["b64"]), int(agora - float(cached["ts"]))
-            return "", None
+            # sem QR em lugar nenhum → precisa de um connect (forçar povoar cache)
+            forcar = True
 
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if not b64:
-        _qr_cache.pop(nome, None)
+        if forcar:
+            _limpar_qr_cache(nome)
         return "", None
-    _qr_cache[nome] = {"b64": b64, "ts": agora}
+    _cache_qr_set(nome, b64, agora)
+    marcar_connecting(nome)
     return b64, 0
 
 
@@ -344,7 +440,8 @@ def reiniciar_qr(instance: str | None = None) -> dict:
     data = conectar(nome)
     b64 = _extrair_b64(data)
     if b64:
-        _qr_cache[nome] = {"b64": b64, "ts": time.time()}
+        _cache_qr_set(nome, b64)
+        marcar_connecting(nome)
     return data
 
 
@@ -365,6 +462,7 @@ def status_para_painel(instance: str | None = None) -> dict:
 
     if st == "open":
         _limpar_qr_cache(nome)
+        limpar_connecting(nome)
         return {
             "conectado": True,
             "temQr": False,
@@ -375,6 +473,9 @@ def status_para_painel(instance: str | None = None) -> dict:
 
     if st == "unknown":
         return {"conectado": False, "temQr": False, "erro": f"Evolution sem resposta em {URL}"}
+
+    if st == "connecting":
+        marcar_connecting(nome)
 
     b64, idade = obter_qr_base64(nome)
     return {
