@@ -166,13 +166,16 @@ h1,h2,h3,p{margin:0}
 h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .shell{width:100%;max-width:960px;margin:0 auto;padding:18px 16px calc(88px + env(safe-area-inset-bottom,0px));
   overflow-x:clip}
-.topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;
+  position:sticky;top:0;z-index:40;margin-inline:-12px;padding:8px 12px;border-radius:0 0 14px 14px;
+  background:rgba(238,241,245,.97)}
+.top-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand-mark{display:inline-grid;place-items:center;width:44px;height:44px;
   border-radius:12px;background:transparent;overflow:hidden;flex-shrink:0}
 .brand-mark img{width:100%;height:100%;object-fit:contain;display:block}
 .brand-name{font:700 22px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.04em;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:3px}
 .brand-name span{color:var(--muted);font-weight:500;font-size:14px}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
@@ -182,7 +185,7 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .logo-preview{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 14px}
 .logo-preview .owner-chip{width:56px;height:56px;font-size:20px}
 .logo-preview input[type=file]{max-width:100%}
-.nav-bar{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 16px}
+.nav-bar{display:flex}
 .nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
   min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
   background:var(--navy);color:#fff;font-weight:700;font-size:14px}
@@ -552,16 +555,13 @@ body.legal-body .card ul{margin:0 0 12px;padding-left:1.2rem}
   .auth-form{animation:auth-rise .55s .12s ease-out both}
 }
 @keyframes auth-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.nav-bar{position:sticky;top:0;z-index:40;padding:8px 0 10px;
-  background:rgba(238,241,245,.97)}
 @media(max-width:760px){
   .brand-name span{display:none}
   .card,.panel{padding:14px}
   td,th{padding:8px 6px;font-size:.9rem}
   .shell{padding:12px 12px calc(96px + env(safe-area-inset-bottom,0px))}
-  .topline{margin-bottom:10px}
+  .topline{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
   input,select,textarea,button{font-size:16px}
-  .nav-bar{margin:0 -12px 14px;padding:8px 12px;border-bottom:1px solid var(--line)}
   .nav-bottom{padding-left:max(12px,env(safe-area-inset-left,0px));
     padding-right:max(12px,env(safe-area-inset-right,0px))}
   .nav-bottom a{font-size:11px;padding:10px 2px}
@@ -1124,9 +1124,11 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
       </span>
       <div class="brand-name">{e(config.NOME_APP)} <span>· {e(salao)}</span></div>
     </div>
-    {chip_html}
+    <div class="top-actions">
+      {chip_html}
+      {nav_barra}
+    </div>
   </header>
-  {nav_barra}
   {tip}
   <main>{corpo}</main>
 </div>
