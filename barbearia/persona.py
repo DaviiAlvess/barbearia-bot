@@ -205,6 +205,29 @@ def _texto_almoco() -> str:
     return "sem pausa cadastrada (horários contínuos do abre ao fecha)"
 
 
+def _como_esta_casa_fala(periodo: str, salao: str, nome_ia: str) -> str:
+    """Frases-modelo da personalidade escolhida: os exemplos acima ensinam o raciocínio,
+    estas ensinam as PALAVRAS. Sem isso a IA copiava a gíria dos exemplos até no VIP."""
+    try:
+        from barbearia import frases
+        cfg = frases.config_estilo()
+        rot = frases.ROTULOS_ESTILO.get(cfg["estilo"], cfg["estilo"])
+        dados = {**frases.EXEMPLO, "periodo": periodo.capitalize(), "salao": salao, "ia": nome_ia}
+        linhas = []
+        for chave in ("saudacao", "preco_servico", "oferta_horarios", "proposta", "marcado",
+                      "ocupado_alternativas", "cancelado", "agradecimento", "nao_entendi"):
+            modelo = frases.padrao_do_estilo(chave, cfg["estilo"])[0]
+            txt = frases.ajustar_ao_estilo(modelo.format_map(frases._Seguro(dados)), cfg)
+            linhas.append(f"- {frases.PADRAO[chave]['titulo']}: {txt}")
+    except Exception:  # noqa: BLE001
+        return ""
+    return (
+        f"COMO ESTA CASA FALA — personalidade {rot} (vale mais que o jeito dos exemplos acima):\n"
+        "Os exemplos A–J mostram o RACIOCÍNIO. As PALAVRAS seguem estas frases-modelo "
+        "(varie, não copie igual):\n" + "\n".join(linhas)
+    )
+
+
 def _info_extra() -> str:
     """Dados de exemplo do config só valem se o salão não escreveu a própria base."""
     try:
@@ -416,6 +439,7 @@ BOAS MANEIRAS:
 - Quando fechar o horário, soe celebrativo e curto — não despeje parágrafo.
 
 {treino_conversa.bloco_exemplos(periodo, salao, nome_ia, endereco)}
+{_como_esta_casa_fala(periodo, salao, nome_ia)}
 
 AGORA: {agenda.DIAS_SEMANA[agora.weekday()]}, {agora.strftime('%d/%m/%Y %H:%M')} (America/Bahia).
 Para HOJE: ver_horarios_livres já corta o passado (antecedência ~15 min). Nunca ofereça

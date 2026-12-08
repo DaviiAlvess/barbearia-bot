@@ -303,12 +303,78 @@ def _do_salao() -> dict[str, list[str]]:
         return {}
 
 
+ROTULOS_ESTILO = {
+    "parceiro": "Parceiro da casa", "descontraido": "Descontraído",
+    "profissional": "Profissional", "vip": "Atendimento VIP",
+}
+
+
+def config_estilo() -> dict[str, Any]:
+    """Personalidade, formalidade e emoji escolhidos em Automações."""
+    try:
+        from barbearia import autonomia
+        cfg = autonomia.ia()
+    except Exception:  # noqa: BLE001
+        cfg = {}
+    pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
+    form = str(cfg.get("formalidade") or "leve").strip().lower()
+    if pers not in ROTULOS_ESTILO:
+        # Personalizado: escolhe o banco pela formalidade marcada
+        pers = "profissional" if form == "respeitoso" else "parceiro"
+    return {"estilo": pers, "formalidade": form, "emoji": bool(cfg.get("usar_emoji", True))}
+
+
+def padrao_do_estilo(chave: str, estilo: str | None = None) -> list[str]:
+    from barbearia import frases_estilos as fe
+    estilo = estilo or config_estilo()["estilo"]
+    while estilo:
+        achou = fe.ESTILOS.get(estilo, {}).get(chave)
+        if achou:
+            return list(achou)
+        estilo = fe.HERDA.get(estilo)
+    return list(PADRAO.get(chave, {}).get("versoes") or [])
+
+
 def versoes(chave: str) -> list[str]:
     proprias = [v for v in (_do_salao().get(chave) or []) if str(v).strip()]
-    return proprias or list(PADRAO.get(chave, {}).get("versoes") or [])
+    return proprias or padrao_do_estilo(chave)
+
+
+_EMOJI = re.compile(
+    "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F02F\u2B50\u2B06\u2194-\u21AA]"
+    "\uFE0F?"
+)
+# Rede de segurança para o registro formal (gíria que escape vira forma educada)
+_FORMAL = [
+    (r"\bBora\b", "Vamos"), (r"\bbora\b", "vamos"), (r"\bTamo junto\b", "Estamos à disposição"),
+    (r"\bE a[íi]\b|\bEa[íi]\b", "Olá"), (r"\bOpa\b", "Olá"), (r"\bFechou\b", "Combinado"),
+    (r"\bfechou\b", "combinado"), (r"\bShow\b", "Ótimo"), (r"\bBeleza\b", "Certo"),
+    (r"\bFoi mal\b", "Desculpe"), (r"\bde boa\b", "sem problema"), (r"\bT[áa]\b", "Está"),
+    (r"\bt[áa]\b", "está"), (r"\bpra\b", "para"), (r"\bPra\b", "Para"), (r"\bpro\b", "para o"),
+    (r"\bcê\b", "você"), (r"\bProntinho\b", "Pronto"), (r"\bEita\b", "Puxa"),
+]
+_LEVE = [(r"\bTamo junto\b", "Disponha"), (r"\bEa[íi]\b", "Olá"), (r"\bcê\b", "você")]
+
+
+def tirar_emoji(txt: str, manter: str = "📍") -> str:
+    out = _EMOJI.sub(lambda m: m.group(0) if m.group(0).rstrip("\ufe0f") in manter else "", txt or "")
+    return re.sub(r"[ \t]{2,}", " ", out).replace(" .", ".").replace(" !", "!").strip()
+
+
+def ajustar_ao_estilo(txt: str, cfg: dict[str, Any] | None = None) -> str:
+    """Emoji desligado some; formalidade 'respeitoso' tira gíria."""
+    cfg = cfg or config_estilo()
+    if not cfg.get("emoji"):
+        txt = _EMOJI.sub("", txt)
+    trocas = _FORMAL if cfg.get("formalidade") == "respeitoso" else (
+        _LEVE if cfg.get("formalidade") == "equilibrado" else [])
+    for pad, novo in trocas:
+        txt = re.sub(pad, novo, txt)
+    return _acabamento(txt)
 
 
 def personalizada(chave: str) -> bool:
+    """True se o salão escreveu as próprias versões dessa situação."""
     return bool([v for v in (_do_salao().get(chave) or []) if str(v).strip()])
 
 
@@ -331,6 +397,7 @@ def f(chave: str, *, telefone: str | None = None, **campos: Any) -> str:
     opcoes = versoes(chave)
     if not opcoes:
         return ""
+    do_dono = personalizada(chave)
     try:
         from barbearia import tenancy
         sid = tenancy.salao_id(obrigatorio=False)
@@ -350,10 +417,12 @@ def f(chave: str, *, telefone: str | None = None, **campos: Any) -> str:
     if dados.get("periodo") and "periodo_min" not in campos:
         dados["periodo_min"] = dados["periodo"].lower()
     try:
-        return _acabamento(opcoes[idx].format_map(dados))
+        txt = _acabamento(opcoes[idx].format_map(dados))
     except (ValueError, IndexError, KeyError):
-        padrao = PADRAO.get(chave, {}).get("versoes") or [""]
-        return _acabamento(padrao[0].format_map(dados))
+        txt = _acabamento(padrao_do_estilo(chave)[0].format_map(dados))
+        do_dono = False
+    # Texto que o dono escreveu vai do jeito dele; o padrão segue a personalidade
+    return txt if do_dono else ajustar_ao_estilo(txt)
 
 
 def exemplo(txt: str) -> str:

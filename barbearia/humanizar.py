@@ -10,8 +10,8 @@ MAX_BALOES = 3
 _ROBOTISMO = [
     (re.compile(r"^\s*claro[!.,]?\s*", re.I), ""),
     (re.compile(r"^\s*com certeza[!.,]?\s*", re.I), ""),
-    (re.compile(r"^\s*perfeito[!.,]?\s*", re.I), "Beleza. "),
-    (re.compile(r"^\s*ótima escolha[!.,]?\s*", re.I), "Fechado. "),
+    (re.compile(r"^\s*perfeito[!.,]?\s*", re.I), "{ok} "),
+    (re.compile(r"^\s*ótima escolha[!.,]?\s*", re.I), "{fechado} "),
     (re.compile(r"^\s*excelente[!.,]?\s*", re.I), ""),
     (re.compile(r"^\s*será um prazer[!.,]?\s*", re.I), ""),
     (re.compile(r"^\s*fico (muito )?feliz em ajudar[!.,]?\s*", re.I), ""),
@@ -39,13 +39,33 @@ def suavizar_tom(texto: str) -> str:
     t = (texto or "").strip()
     if not t:
         return t
+    # A palavra que entra no lugar segue a personalidade ("Beleza." não cabe no VIP)
+    formal = False
+    try:
+        from barbearia import frases
+        formal = frases.config_estilo()["formalidade"] == "respeitoso"
+    except Exception:  # noqa: BLE001
+        pass
+    troca = {"{ok}": "Certo." if formal else "Beleza.",
+             "{fechado}": "Combinado." if formal else "Fechado."}
     for padrao, sub in _ROBOTISMO:
-        t = padrao.sub(sub, t)
+        t = padrao.sub(troca.get(sub.strip(), sub), t)
     t = re.sub(r"[ \t]{2,}", " ", t)
     t = re.sub(r"\n{3,}", "\n\n", t).strip()
     if t and t[0].islower():
         t = t[0].upper() + t[1:]
     return t
+
+
+def respeitar_estilo(texto: str) -> str:
+    """Garantia no servidor: emoji desligado em Automações não passa (o 📍 do endereço fica)."""
+    try:
+        from barbearia import frases
+        if frases.config_estilo()["emoji"]:
+            return texto
+        return frases.tirar_emoji(texto)
+    except Exception:  # noqa: BLE001
+        return texto
 
 
 def em_baloes(texto: str) -> list[str]:

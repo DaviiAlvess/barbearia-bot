@@ -535,6 +535,44 @@ def marcar_cobranca_enviada(membro_id: int) -> None:
         )
 
 
+def _modelos_padrao() -> dict[str, str]:
+    """Texto padrão (Parceiro) de cada automação → nome curto."""
+    return {
+        _LEMBRETE["modelo"]: "lembrete", _FILA["modelo_proximo"]: "fila_proximo",
+        _FILA["modelo_atraso"]: "fila_atraso", _RETENCAO["modelo"]: "retencao",
+        _POS["modelo"]: "pos", _FALTA["modelo"]: "falta", _CLUBE["modelo_cobranca"]: "clube",
+    }
+
+
+def modelo_efetivo(modelo: str) -> str:
+    """Se o dono não mexeu no texto padrão, usa a versão da personalidade escolhida."""
+    qual = _modelos_padrao().get((modelo or "").strip())
+    if not qual:
+        return modelo
+    try:
+        from barbearia import frases, frases_estilos
+        estilo = frases.config_estilo()["estilo"]
+        return frases_estilos.MODELOS_AUTOMACOES.get(estilo, {}).get(qual) or modelo
+    except Exception:  # noqa: BLE001
+        return modelo
+
+
+def modelo_para_salvar(texto: Any) -> str:
+    """Texto que veio do painel igual à versão de alguma personalidade = não foi mexido:
+    guarda o padrão, para continuar acompanhando a personalidade se ela mudar."""
+    t = str(texto or "").replace("\r\n", "\n").strip()
+    try:
+        from barbearia import frases_estilos
+        inverso = {v: k for k, v in _modelos_padrao().items()}
+        for por_estilo in frases_estilos.MODELOS_AUTOMACOES.values():
+            for qual, versao in por_estilo.items():
+                if t == versao.strip():
+                    return inverso[qual]
+    except Exception:  # noqa: BLE001
+        pass
+    return t
+
+
 def render_modelo(modelo: str, **campos: Any) -> str:
     txt = modelo or ""
     # UI às vezes mostra {{nome}}; format usa {nome}
@@ -606,7 +644,13 @@ def montar_aviso(
 
     Se a IA falhar ou não houver chave, cai no texto fixo.
     """
+    modelo = modelo_efetivo(modelo)
     fixo = render_modelo(modelo, **campos).strip()
+    try:
+        from barbearia import humanizar
+        fixo = humanizar.respeitar_estilo(fixo)
+    except Exception:  # noqa: BLE001
+        pass
     if _estilo_ok(estilo) != "ia":
         return fixo
     cfg_ia = ia()
@@ -663,8 +707,9 @@ def montar_aviso(
     ia_cli = cliente_ia if cliente_ia is not None else _cliente_gemini()
     gerado = _texto_de_ia(ia_cli, instrucoes)
     if gerado:
-        # corta balão absurdo
-        return gerado[:700].strip()
+        # corta balão absurdo; emoji desligado não passa
+        from barbearia import humanizar
+        return humanizar.respeitar_estilo(gerado[:700].strip())
     return fixo
 
 
@@ -736,7 +781,7 @@ def _limpar_texto_preview(texto: str) -> str:
     t = _RE_TAG_SNAKE.sub(" ", t)
     try:
         from barbearia import humanizar
-        t = humanizar.suavizar_tom(humanizar.limpar(t))
+        t = humanizar.respeitar_estilo(humanizar.suavizar_tom(humanizar.limpar(t)))
     except Exception:  # noqa: BLE001
         t = re.sub(r"[ \t]{2,}", " ", t).strip()
     t = re.sub(r"[ \t]{2,}", " ", t)

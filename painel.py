@@ -657,6 +657,11 @@ def _brl(valor) -> str:
     return db.brl(valor)
 
 
+def _me(txt) -> str:
+    """Texto-guia da automação como vai sair (segue a personalidade se não foi mexido)."""
+    return autonomia.modelo_efetivo(txt or "")
+
+
 def _js(txt) -> str:
     """Texto seguro dentro de onclick="...": nome com apóstrofo não quebra o botão."""
     import json as _json
@@ -3413,7 +3418,7 @@ def ver_configuracoes(
         </div>
         <label>Texto / guia do lembrete</label>
         <textarea name=lem_modelo maxlength=800
-          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{hora}}">{e(lem.get("modelo") or "")}</textarea>
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}, {{hora}}">{e(_me(lem.get("modelo")))}</textarea>
         <p class=vazio>Em <b>texto fixo</b>, manda isso. Em <b>IA</b>, usa como guia e reescreve natural.</p>
         <label>Link do Google Maps (opcional)</label>
         <input name=lem_maps maxlength=300 value="{e(lem.get('maps_url') or '')}">
@@ -3432,10 +3437,10 @@ def ver_configuracoes(
         </div>
         <label>Texto / guia “chamar próximo”</label>
         <textarea name=fila_proximo maxlength=500
-          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(fila.get("modelo_proximo") or "")}</textarea>
+          placeholder="Use {{nome}}, {{servico}}, {{barbeiro}}">{e(_me(fila.get("modelo_proximo")))}</textarea>
         <label>Texto / guia “avisar atraso”</label>
         <textarea name=fila_atraso maxlength=500
-          placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(fila.get("modelo_atraso") or "")}</textarea>
+          placeholder="Use {{nome}}, {{barbeiro}}, {{atraso_min}}">{e(_me(fila.get("modelo_atraso")))}</textarea>
         <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
       <div class="card auto-sec" id="retencao">
@@ -3456,7 +3461,7 @@ def ver_configuracoes(
           {_chip("ret_estilo", "fixo", ret.get("estilo") or "ia", "Texto fixo")}
         </div>
         <label>Texto / guia do convite</label>
-        <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(ret.get("modelo") or "")}</textarea>
+        <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(_me(ret.get("modelo")))}</textarea>
       </div>
       <div class="card auto-sec" id="faltas-pos">
         <h2>6. Faltas e pós-atendimento</h2>
@@ -3469,7 +3474,7 @@ def ver_configuracoes(
           {_chip("fal_estilo", "fixo", fal.get("estilo") or "ia", "Falta: texto fixo")}
         </div>
         <label>Texto / guia da mensagem de falta</label>
-        <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(fal.get("modelo") or "")}</textarea>
+        <textarea name=fal_modelo maxlength=500 placeholder="Use {{nome}}">{e(_me(fal.get("modelo")))}</textarea>
         <div class=choice-grid>
           {_choice("pos_modo", "off", pos.get("modo") or "off",
                    "Pós off", "Não pede avaliação.")}
@@ -3501,7 +3506,7 @@ def ver_configuracoes(
         <input name=pos_link maxlength=300 value="{e(pos.get('link_google') or '')}">
         <label>Texto / guia pós-atendimento</label>
         <textarea name=pos_modelo maxlength=500
-          placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(pos.get("modelo") or "")}</textarea>
+          placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(_me(pos.get("modelo")))}</textarea>
       </div>
       <div class="card auto-sec" id="clube">
         <h2>7. Clube de Assinatura</h2>
@@ -3525,7 +3530,7 @@ def ver_configuracoes(
         <input name=clube_pix maxlength=200 value="{e(clube.get('pix') or '')}">
         <label>Texto / guia da cobrança</label>
         <textarea name=clube_modelo maxlength=500
-          placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(clube.get("modelo_cobranca") or "")}</textarea>
+          placeholder="Use {{nome}}, {{plano}}, {{valor}}, {{pix}}">{e(_me(clube.get("modelo_cobranca")))}</textarea>
         <p class=vazio>Com o Clube ligado, aparece o menu <a class=text-link href="/clube">Clube</a>.</p>
       </div>
       <div class=sticky-save>
@@ -3596,15 +3601,15 @@ async def salvar_configuracoes(request: Request):
         "modo": form.get("lem_modo") or "manual",
         "estilo": form.get("lem_estilo") or "ia",
         "antecedencia_min": form.get("lem_min") or 120,
-        "modelo": form.get("lem_modelo") or "",
+        "modelo": autonomia.modelo_para_salvar(form.get("lem_modelo")),
         "maps_url": form.get("lem_maps") or "",
         "incluir_endereco": form.get("lem_end") in ("1", "on"),
     })
     autonomia.salvar_fila({
         "estilo": form.get("fila_estilo") or "ia",
         "avisar_espera": form.get("fila_espera") in ("1", "on"),
-        "modelo_proximo": form.get("fila_proximo") or "",
-        "modelo_atraso": form.get("fila_atraso") or "",
+        "modelo_proximo": autonomia.modelo_para_salvar(form.get("fila_proximo")),
+        "modelo_atraso": autonomia.modelo_para_salvar(form.get("fila_atraso")),
     })
     autonomia.salvar_followup({
         "modo": form.get("fu_modo") or "off",
@@ -3613,19 +3618,19 @@ async def salvar_configuracoes(request: Request):
         "modo": form.get("ret_modo") or "manual",
         "estilo": form.get("ret_estilo") or "ia",
         "dias_sem_corte": form.get("ret_dias") or 20,
-        "modelo": form.get("ret_modelo") or "",
+        "modelo": autonomia.modelo_para_salvar(form.get("ret_modelo")),
     })
     autonomia.salvar_falta({
         "estilo": form.get("fal_estilo") or "ia",
         "exigir_confirmacao_apos": form.get("fal_n") or 2,
-        "modelo": form.get("fal_modelo") or "",
+        "modelo": autonomia.modelo_para_salvar(form.get("fal_modelo")),
     })
     autonomia.salvar_pos({
         "modo": form.get("pos_modo") or "off",
         "estilo": form.get("pos_estilo") or "ia",
         "minutos_apos": form.get("pos_min") or 30,
         "link_google": form.get("pos_link") or "",
-        "modelo": form.get("pos_modelo") or "",
+        "modelo": autonomia.modelo_para_salvar(form.get("pos_modelo")),
     })
     autonomia.salvar_clube({
         "ativo": form.get("clube_ativo") in ("1", "on"),
@@ -3633,7 +3638,7 @@ async def salvar_configuracoes(request: Request):
         "estilo": form.get("clube_estilo") or "ia",
         "dias_antes_cobranca": form.get("clube_dias") or 2,
         "pix": form.get("clube_pix") or "",
-        "modelo_cobranca": form.get("clube_modelo") or "",
+        "modelo_cobranca": autonomia.modelo_para_salvar(form.get("clube_modelo")),
     })
     return RedirectResponse("/configuracoes?ok=" + quote("Automações salvas."), status_code=303)
 
@@ -3670,6 +3675,8 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
         msg = f'<p class="ok">{e(ok)}</p>'
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
+    estilo_cfg = frases.config_estilo()
+    rot_estilo = frases.ROTULOS_ESTILO.get(estilo_cfg["estilo"], estilo_cfg["estilo"])
     grupos_html = ""
     for grupo in frases.GRUPOS:
         itens = [(k, v) for k, v in frases.PADRAO.items() if v["grupo"] == grupo]
@@ -3683,6 +3690,8 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
                 f'<code>{{{e(c)}}}</code>' for c in meta["campos"]
             )
             exemplo = frases.exemplo(versoes[0]) if versoes else ""
+            if exemplo and not pers:
+                exemplo = frases.ajustar_ao_estilo(exemplo, estilo_cfg)
             texto_area = "\n\n".join(versoes)
             restaurar = (
                 f'<button type=submit form="rest-{chave}" class="btn-leve" '
@@ -3720,6 +3729,12 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
       Mesmo sem IA ele consulta a agenda, marca, remarca e cancela — aqui você escolhe as palavras.</p>
     </section>
     {msg}
+    <div class="card resp-estilo"><p>Personalidade ativa: <b>{e(rot_estilo)}</b>
+    {"· sem emoji" if not estilo_cfg["emoji"] else "· com emoji"}
+    {"· linguagem formal" if estilo_cfg["formalidade"] == "respeitoso" else ""}.
+    As respostas padrão abaixo já seguem esse jeito. Trocou a personalidade em
+    <a class=text-link href="/configuracoes">Automações</a>? Elas mudam junto —
+    só as que você reescreveu ficam do seu jeito.</p></div>
     <div class="card"><p class="vazio">Cada versão fica separada por uma <b>linha em branco</b>.
     Escreva do jeito que você fala com o cliente. Os campos entre chaves, como
     <code>{{s}}</code> e <code>{{hora}}</code>, são preenchidos sozinhos: <code>{{s}}</code> vira
@@ -3741,7 +3756,7 @@ def salvar_respostas(chave: str = Form(...), textos: str = Form("")):
         return RedirectResponse(
             f"/respostas?aberto={grupo}&erro=" + quote(f"{meta['titulo']}: " + " ".join(erros))
             + f"#{chave}", status_code=303)
-    padrao = [v.strip() for v in meta["versoes"]]
+    padrao = [v.strip() for v in frases.padrao_do_estilo(chave)]
     frases.salvar(chave, None if versoes == padrao else versoes)
     aviso = "voltou ao padrão" if not versoes else "salva"
     return RedirectResponse(

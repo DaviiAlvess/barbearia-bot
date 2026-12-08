@@ -2,6 +2,7 @@
 ferramentas do dono, marcação dupla, IA dizendo que marcou sem marcar e o modo
 reserva (sem Gemini) marcando horário de verdade."""
 import os
+import re
 import sys
 
 import pytest
@@ -633,3 +634,93 @@ def test_respostas_de_um_salao_nao_vazam_para_outro():
         assert frases.versoes("agradecimento") == frases.PADRAO["agradecimento"]["versoes"]
     finally:
         tenancy.limpar_salao(tok)
+
+
+# ---------------- cada personalidade fala do seu jeito ----------------
+GIRIA = re.compile(r"\b(Bora|bora|Tamo junto|Fechou|fechou|Beleza|pra|pro|Opa|Eaí|cê|Show|tá|Tá)\b")
+
+
+def _personalidade(p, **extra):
+    from barbearia import autonomia
+    autonomia.salvar_ia({"personalidade": p, **extra})
+
+
+def test_versoes_de_todas_as_personalidades_sao_validas():
+    from barbearia import frases, frases_estilos
+    for estilo, banco in frases_estilos.ESTILOS.items():
+        for chave, versoes in banco.items():
+            assert chave in frases.PADRAO, (estilo, chave)
+            assert not frases.validar(chave, versoes), (estilo, chave)
+
+
+@pytest.mark.parametrize("pers", ["profissional", "vip"])
+def test_personalidade_formal_nao_usa_giria_nem_emoji(pers):
+    from barbearia import autonomia, frases
+    _personalidade(pers)
+    assert autonomia.ia()["usar_emoji"] is False
+    campos = {**frases.EXEMPLO}
+    for chave in frases.PADRAO:
+        for _ in range(3):
+            txt = frases.f(chave, telefone=TEL, **campos)
+            assert not GIRIA.search(txt), (pers, chave, txt)
+            assert txt == frases.tirar_emoji(txt), (pers, chave, txt)
+
+
+def test_cada_personalidade_responde_diferente_sem_ia():
+    respostas = {}
+    for pers in ("parceiro", "descontraido", "profissional", "vip"):
+        _personalidade(pers)
+        respostas[pers] = _fala(Atendente(IAFora()), f"55759111{len(respostas):05d}", "oi")
+    assert len(set(respostas.values())) == 4, respostas
+    assert "😄" in respostas["descontraido"] or "✂️" in respostas["descontraido"]
+
+
+def test_personalizado_respeitoso_vira_banco_formal():
+    from barbearia import frases
+    _personalidade("custom", tom="sério", formalidade="respeitoso", usar_emoji=False)
+    assert frases.config_estilo()["estilo"] == "profissional"
+
+
+def test_emoji_desligado_tambem_vale_para_a_ia():
+    _personalidade("parceiro", usar_emoji=False)
+    r = _fala(Atendente(FakeIA(["Fechado! 😎 Te espero ✂️"])), TEL, "valeu")
+    assert "😎" not in r and "✂" not in r and "Fechado" in r
+
+
+def test_filtro_de_robotismo_nao_poe_giria_no_vip():
+    from barbearia import humanizar
+    _personalidade("vip")
+    assert humanizar.suavizar_tom("Perfeito! Seu horário está reservado.").startswith("Certo.")
+    _personalidade("parceiro")
+    assert humanizar.suavizar_tom("Perfeito! Seu horário está reservado.").startswith("Beleza.")
+
+
+def test_prompt_da_ia_traz_frases_modelo_da_personalidade():
+    from barbearia import persona
+    _personalidade("vip")
+    txt = persona.montar(None, None, True)
+    assert "COMO ESTA CASA FALA" in txt and "Atendimento VIP" in txt
+    bloco = txt.split("COMO ESTA CASA FALA")[1].split("\n\n")[0]
+    assert "prazer" in bloco and "Bora" not in bloco
+
+
+def test_textos_das_automacoes_seguem_a_personalidade():
+    from barbearia import autonomia
+    padrao = autonomia.lembrete()["modelo"]
+    _personalidade("vip")
+    txt = autonomia.montar_aviso(estilo="fixo", modelo=padrao, tarefa="", nome="Ana",
+                                 servico="Corte", barbeiro="Rafael", hora="10:00",
+                                 data="21/11", dia_semana="sábado")
+    assert txt.startswith("Olá, Ana") and "Fala" not in txt
+    # salvar sem mexer mantém o padrão (continua acompanhando a personalidade)
+    vip = autonomia.modelo_efetivo(padrao)
+    assert vip != padrao and autonomia.modelo_para_salvar(vip) == padrao
+    # texto do dono fica do jeito dele
+    assert autonomia.modelo_efetivo("Fala {nome}, meu texto") == "Fala {nome}, meu texto"
+
+
+def test_resposta_que_o_dono_escreveu_nao_e_alterada():
+    from barbearia import frases
+    _personalidade("vip")
+    frases.salvar("agradecimento", ["Valeu{s}, tmj! 🤙"])
+    assert frases.f("agradecimento", s=", Ana") == "Valeu, Ana, tmj! 🤙"
