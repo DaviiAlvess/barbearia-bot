@@ -461,7 +461,7 @@ class Atendente:
             f"{i['inicio'][11:]} {i['barbeiro']}: {i['servico']} - {i['nome_cliente']} (#{i['id']})"
             for i in itens
         ]
-        return (f"📅 Agenda {rotulo} ({len(itens)} atendimentos, R$ {total:.2f}):\n"
+        return (f"📅 Agenda {rotulo} ({len(itens)} atendimentos, {db.brl(total)}):\n"
                 + "\n".join(linhas))
 
     def _formatar_agenda_semana(self, dias: int = 7) -> str:
@@ -471,7 +471,7 @@ class Atendente:
             if r["quantidade"]:
                 linhas.append(
                     f"• {r['dia_semana'][:3]} {r['dd_mm']}: "
-                    f"{r['quantidade']} · R$ {r['total']:.2f}"
+                    f"{r['quantidade']} · {db.brl(r['total'])}"
                 )
             else:
                 linhas.append(f"• {r['dia_semana'][:3]} {r['dd_mm']}: —")

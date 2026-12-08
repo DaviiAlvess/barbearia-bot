@@ -170,7 +170,7 @@ def _bloco_autonomia_ia() -> str:
             planos = []
         if planos:
             linhas = [
-                f"• {p['nome']}: R$ {float(p['valor_mensal']):.2f}/mês"
+                f"• {p['nome']}: {db.brl(p['valor_mensal'])}/mês"
                 + (f" — {p['beneficios']}" if p.get("beneficios") else "")
                 for p in planos
             ]

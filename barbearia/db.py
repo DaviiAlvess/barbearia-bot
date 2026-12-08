@@ -18,6 +18,16 @@ log = logging.getLogger("db")
 
 CAMINHO_BANCO = os.getenv("BANCO", "barbearia.db")
 
+
+def brl(valor) -> str:
+    """R$ no padrão brasileiro: 1234.5 → 'R$ 1.234,50'."""
+    try:
+        v = float(valor or 0)
+    except (TypeError, ValueError):
+        v = 0.0
+    txt = f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {txt}"
+
 _DDL_CLIENTES = """CREATE TABLE IF NOT EXISTS clientes (
     salao_id INTEGER NOT NULL,
     telefone TEXT NOT NULL,

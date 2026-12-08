@@ -386,7 +386,7 @@ def test_comandos_do_dono(monkeypatch):
     agenda.agendar(TEL, "Marcos", SABADO, "09:00", "Corte", "Rafael")
     bot = Atendente(FakeIA([]))
     r = bot.responder("dono", f"#agenda {SABADO}")[0]
-    assert "Marcos" in r and "R$ 35.00" in r
+    assert "Marcos" in r and "R$ 35,00" in r
     # nome do dia (sábado = 21/11/2026 no relógio fixo)
     r2 = bot.responder("dono", "#agenda sábado")[0]
     assert "Marcos" in r2 and "21/11" in r2
@@ -1386,7 +1386,7 @@ def test_painel(monkeypatch):
     _login_painel(c)
     assert "Agendbarber" in c.get("/login").text or "Agendbarber" in c.get("/").text
     r = c.get(f"/?data={SABADO}")
-    assert r.status_code == 200 and "R$ 35.00" in r.text
+    assert r.status_code == 200 and "R$ 35,00" in r.text
     assert 'class="agenda-dia"' in r.text or "class=agenda-dia" in r.text
     assert "Cancelar" in r.text  # ação essencial visível (não cortada em tabela)
     assert 'aria-label="Outros dias"' in r.text  # faixa para trocar de dia

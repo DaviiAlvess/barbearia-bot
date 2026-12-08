@@ -838,7 +838,7 @@ def _fatos_preview_salao() -> str:
         if not tabela:
             servs = db.listar_servicos() or {}
             tabela = "\n".join(
-                f"• {nome}: R$ {float(preco):.2f}"
+                f"• {nome}: {db.brl(preco)}"
                 for nome, (preco, _min) in servs.items()
             )
         if tabela:

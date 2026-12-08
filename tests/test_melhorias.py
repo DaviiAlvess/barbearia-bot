@@ -287,3 +287,35 @@ def test_gemini_fora_do_ar_desiste_rapido(monkeypatch):
     with pytest.raises(ErroIA):
         ia_mod.Gemini(api_key="x").gerar("i", [{"role": "user", "parts": [{"text": "oi"}]}], [])
     assert time.monotonic() - t0 < 5
+
+
+# ---------------- painel ----------------
+def test_brl_padrao_brasileiro():
+    assert db.brl(35) == "R$ 35,00" and db.brl(1234.5) == "R$ 1.234,50" and db.brl(None) == "R$ 0,00"
+
+
+def test_confirm_com_apostrofo_nao_quebra_botao():
+    import painel
+    js = painel._js("D'Ávila")
+    assert "'" not in js and "&quot;" in js
+
+
+def test_telefone_bonito():
+    import painel
+    assert painel._tel_bonito("5575999990000") == "(75) 99999-0000"
+    assert painel._tel_bonito("557533334444") == "(75) 3333-4444"
+
+
+def test_api_horarios_livres_do_painel(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    j = c.get("/api/horarios-livres", params={"data": SABADO, "servico": "Corte",
+                                              "barbeiro": "Rafael"}).json()
+    assert j["horarios"][0] == "08:00" and "12:00" not in j["horarios"]
+    j = c.get("/api/horarios-livres", params={"data": "2026-11-22", "servico": "Corte"}).json()
+    assert j["horarios"] == []
+    assert TestClient(painel.app).get("/api/horarios-livres", follow_redirects=False).status_code in (
+        303, 401)
