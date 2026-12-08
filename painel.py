@@ -3997,7 +3997,8 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
         cards += (
             f'<article class="equipe-card">'
             f'<label class="campo">Nome'
-            f'<input name="nome" form="equipe" value="{e(n)}" required maxlength=60></label>'
+            f'<input name="nome" form="equipe" value="{e(n)}" required maxlength=60>'
+            f'<input type=hidden name="nome_antigo" form="equipe" value="{e(n)}"></label>'
             f'<label class="campo">Especialidade'
             f'<input name="especialidade" form="equipe" value="{e(info.get("especialidade") or "")}" '
             f'maxlength=80 placeholder="Ex.: degradê e navalhado"></label>'
@@ -4087,7 +4088,9 @@ async def salvar_profissionais_painel(request: Request, user: dict[str, Any] = D
     _exigir_dono(user)
     form = await request.form()
     nomes = form.getlist("nome")
+    antigos = form.getlist("nome_antigo")
     especialidades = form.getlist("especialidade")
+    folgas_antes = {n: set(i.get("folgas") or []) for n, i in db.listar_barbeiros().items()}
     itens: list[dict] = []
     for i, nome in enumerate(nomes):
         nome = (nome or "").strip()
@@ -4099,11 +4102,36 @@ async def salvar_profissionais_painel(request: Request, user: dict[str, Any] = D
         for v in vals:
             with contextlib.suppress(ValueError):
                 folgas.append(int(v))
-        itens.append({"nome": nome[:60], "especialidade": (esp or "").strip()[:80], "folgas": folgas})
+        antigo_i = (antigos[i] if i < len(antigos) else "").strip()
+        itens.append({"nome": nome[:60], "especialidade": (esp or "").strip()[:80], "folgas": folgas,
+                      "nome_antigo": antigo_i})
+    novos = [i["nome"] for i in itens]
+    if len({n.lower() for n in novos}) != len(novos):
+        return RedirectResponse(
+            "/profissionais?erro=" + quote("Dois profissionais com o mesmo nome."), status_code=303)
     try:
         db.salvar_barbeiros(itens)
     except ValueError as exc:
         return RedirectResponse("/profissionais?erro=" + quote(str(exc)), status_code=303)
+    avisos = []
+    for i, item in enumerate(itens):
+        antigo = (antigos[i] if i < len(antigos) else "").strip()
+        if antigo and antigo != item["nome"]:
+            db.renomear_barbeiro(antigo, item["nome"])
+        nova_folga = set(item["folgas"]) - folgas_antes.get(antigo or item["nome"], set())
+        if nova_folga:
+            presos = db.futuros_com(barbeiro=item["nome"], weekdays=nova_folga)
+            if presos:
+                lista = ", ".join(
+                    f'{p["inicio"][8:10]}/{p["inicio"][5:7]} {p["inicio"][11:]} {p["nome_cliente"]}'
+                    for p in presos[:5]
+                )
+                avisos.append(
+                    f'{item["nome"]} ficou de folga em dia com horário marcado: {lista}'
+                    + ("…" if len(presos) > 5 else "") + ". Remarque com esses clientes."
+                )
+    if avisos:
+        return RedirectResponse("/profissionais?erro=" + quote(" ".join(avisos)), status_code=303)
     return RedirectResponse("/profissionais?ok=1", status_code=303)
 
 
@@ -4121,6 +4149,12 @@ def adicionar_profissional(nome: str = Form(...), especialidade: str = Form(""),
 @app.post("/profissionais/remover")
 def remover_profissional(nome: str = Form(...), user: dict[str, Any] = Depends(autenticar)):
     _exigir_dono(user)
+    presos = db.futuros_com(barbeiro=(nome or "").strip())
+    if presos:
+        return RedirectResponse("/profissionais?erro=" + quote(
+            f"{nome} ainda tem {len(presos)} horário(s) marcado(s) (o próximo em "
+            f"{presos[0]['inicio'][8:10]}/{presos[0]['inicio'][5:7]}). Remarque ou cancele "
+            "antes de remover — ou marque as folgas dele."), status_code=303)
     try:
         if not db.remover_barbeiro(nome):
             return RedirectResponse(
@@ -4193,7 +4227,8 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
             f'<input type=hidden name=nome value="{e(n)}"></form>'
         )
         linhas += (
-            f'<tr><td><input name="nome" form="valores" value="{e(n)}" required maxlength=80></td>'
+            f'<tr><td><input name="nome" form="valores" value="{e(n)}" required maxlength=80>'
+            f'<input type=hidden name="nome_antigo" form="valores" value="{e(n)}"></td>'
             f'<td data-label="Preço (R$)"><input name="preco" form="valores" type="number" step="0.01" min="0" '
             f'value="{p:.2f}" required></td>'
             f'<td data-label="Tempo (min)"><input name="minutos" form="valores" type="number" step="5" min="5" max="480" '
@@ -4252,6 +4287,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
 async def salvar_servicos_painel(request: Request):
     form = await request.form()
     nomes = form.getlist("nome")
+    antigos = form.getlist("nome_antigo")
     precos = form.getlist("preco")
     minutos = form.getlist("minutos")
     itens: list[dict] = []
@@ -4270,6 +4306,9 @@ async def salvar_servicos_painel(request: Request):
                 "/servicos?erro=" + quote("Preço ou duração inválidos."),
                 status_code=303,
             )
+    if len({i["nome"].lower() for i in itens}) != len(itens):
+        return RedirectResponse("/servicos?erro=" + quote("Dois serviços com o mesmo nome."),
+                                status_code=303)
     try:
         db.salvar_servicos(itens)
     except ValueError as exc:
@@ -4277,6 +4316,10 @@ async def salvar_servicos_painel(request: Request):
             "/servicos?erro=" + quote(str(exc)),
             status_code=303,
         )
+    for i, item in enumerate(itens):
+        antigo = (antigos[i] if i < len(antigos) else "").strip()
+        if antigo and antigo != item["nome"]:
+            db.renomear_servico(antigo, item["nome"])
     return RedirectResponse("/servicos?ok=1", status_code=303)
 
 
@@ -4295,6 +4338,11 @@ def adicionar_servico_painel(
 
 @app.post("/servicos/remover", dependencies=[Depends(autenticar_dono)])
 def remover_servico_painel(nome: str = Form(...)):
+    presos = db.futuros_com(servico=(nome or "").strip())
+    if presos:
+        return RedirectResponse("/servicos?erro=" + quote(
+            f"{nome} ainda tem {len(presos)} horário(s) marcado(s). Remova depois que passarem "
+            "(ou remarque esses clientes em outro serviço)."), status_code=303)
     try:
         if not db.remover_servico(nome):
             return RedirectResponse(

@@ -435,3 +435,75 @@ def test_almoco_em_grade_recusa_fim_antes_do_inicio():
     r = _post(c, "/bloqueios/almoco-grade", data=_grade(d2=("com", "13:00", "12:00")),
               follow_redirects=False)
     assert "erro=" in r.headers["location"] and db.almoco_salao() == antes
+
+
+# ---------------- renomear / remover sem quebrar a agenda ----------------
+def _form_equipe(c, renomear=None, folgas=None):
+    from test_bot import _post
+    data = {"nome": [], "nome_antigo": [], "especialidade": []}
+    for i, (n, info) in enumerate(db.listar_barbeiros().items()):
+        data["nome"].append((renomear or {}).get(n, n))
+        data["nome_antigo"].append(n)
+        data["especialidade"].append(info.get("especialidade") or "")
+        data[f"folga_{i}"] = [str(x) for x in (folgas or {}).get(n, info.get("folgas") or [])]
+    return _post(c, "/profissionais", data=data, follow_redirects=False)
+
+
+def test_renomear_barbeiro_leva_os_horarios_e_nao_deixa_marcar_duplo():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    db.salvar_almoco_barbeiro("Rafael", almoco={"inicio": "14:00", "fim": "15:00"})
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    c = _login_painel(TestClient(painel.app))
+    assert "ok=1" in _form_equipe(c, renomear={"Rafael": "Rafael Lima"}).headers["location"]
+    assert "Rafael Lima" in db.listar_barbeiros()
+    assert db.listar_barbeiros()["Rafael Lima"]["almoco"] == {"inicio": "14:00", "fim": "15:00"}
+    assert agenda.agendamentos_futuros(TEL)[0]["barbeiro"] == "Rafael Lima"
+    with pytest.raises(agenda.ErroAgenda):
+        agenda.agendar("5575900000009", "Bia", SABADO, "10:00", "Corte", "Rafael Lima")
+
+
+def test_nova_folga_avisa_quem_ja_estava_marcado():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    c = _login_painel(TestClient(painel.app))
+    loc = _form_equipe(c, folgas={"Rafael": [5]}).headers["location"]
+    assert "erro=" in loc and "Ana" in __import__("urllib.parse").parse.unquote(loc)
+
+
+def test_nao_remove_barbeiro_nem_servico_com_horario_marcado():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Barba", "Diego")
+    c = _login_painel(TestClient(painel.app))
+    r = _post(c, "/profissionais/remover", data={"nome": "Diego"}, follow_redirects=False)
+    assert "erro=" in r.headers["location"] and "Diego" in db.listar_barbeiros()
+    r = _post(c, "/servicos/remover", data={"nome": "Barba"}, follow_redirects=False)
+    assert "erro=" in r.headers["location"] and "Barba" in db.listar_servicos()
+
+
+def test_renomear_servico_leva_os_horarios():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Barba", "Diego")
+    c = _login_painel(TestClient(painel.app))
+    data = {"nome": [], "nome_antigo": [], "preco": [], "minutos": []}
+    for n, (p, m) in db.listar_servicos().items():
+        data["nome"].append("Barba completa" if n == "Barba" else n)
+        data["nome_antigo"].append(n)
+        data["preco"].append(str(p))
+        data["minutos"].append(str(m))
+    _post(c, "/servicos", data=data)
+    ag = agenda.agendamentos_futuros(TEL)[0]
+    assert ag["servico"] == "Barba completa"
+    novo = agenda.remarcar(TEL, ag["id"], SABADO, "11:00")
+    assert novo["ok"]

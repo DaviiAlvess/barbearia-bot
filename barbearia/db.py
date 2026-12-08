@@ -1387,7 +1387,8 @@ def salvar_barbeiros(barbeiros: dict[str, dict] | list[dict]) -> None:
                 continue
             if 0 <= fi <= 6:
                 folgas.append(fi)
-        antigo = atual.get(nome) or {}
+        # renomeado: o almoço personalizado vem junto
+        antigo = atual.get(nome) or atual.get(str(val.get("nome_antigo") or "").strip()) or {}
         item = {
             "folgas": sorted(set(folgas)),
             "especialidade": str(val.get("especialidade") or "")[:80],
@@ -1431,6 +1432,69 @@ def salvar_almoco_barbeiro(nome: str, *, almoco: dict | None = None,
             info["almoco_por_dia"] = _normalizar_almoco_por_dia(almoco_por_dia)
     equipe[chave] = info
     salvar_barbeiros(equipe)
+
+
+def futuros_com(*, barbeiro: str | None = None, servico: str | None = None,
+                weekdays: set[int] | None = None) -> list[dict[str, Any]]:
+    """Horários futuros (confirmados/pendentes) de um barbeiro ou serviço."""
+    from datetime import datetime
+    agora_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
+    try:
+        from barbearia import agenda as _ag
+        agora_txt = _ag.agora().strftime("%Y-%m-%d %H:%M")
+    except Exception:  # noqa: BLE001
+        pass
+    sql = ("SELECT id, nome_cliente, telefone, barbeiro, servico, inicio FROM agendamentos "
+           "WHERE salao_id = ? AND status IN ('confirmado','pendente') AND inicio >= ?")
+    params: list[Any] = [_sid(), agora_txt]
+    if barbeiro is not None:
+        sql += " AND barbeiro = ?"
+        params.append(barbeiro)
+    if servico is not None:
+        sql += " AND servico = ?"
+        params.append(servico)
+    with conexao() as con:
+        rows = [dict(r) for r in con.execute(sql + " ORDER BY inicio", params).fetchall()]
+    if weekdays is not None:
+        rows = [r for r in rows
+                if datetime.strptime(r["inicio"], "%Y-%m-%d %H:%M").weekday() in weekdays]
+    return rows
+
+
+def renomear_barbeiro(antigo: str, novo: str) -> int:
+    """Leva o nome novo para tudo que guarda o nome do profissional.
+
+    Sem isso, os horários marcados ficam no nome antigo e a agenda do nome novo
+    parece vazia — dava para marcar duas pessoas no mesmo horário."""
+    antigo, novo = (antigo or "").strip(), (novo or "").strip()
+    if not antigo or not novo or antigo == novo:
+        return 0
+    sid = _sid()
+    with conexao() as con:
+        n = con.execute("UPDATE agendamentos SET barbeiro = ? WHERE salao_id = ? AND barbeiro = ?",
+                        (novo, sid, antigo)).rowcount
+        for tabela in ("bloqueios", "lista_espera", "reservas_temp"):
+            con.execute(f"UPDATE {tabela} SET barbeiro = ? WHERE salao_id = ? AND barbeiro = ?",  # noqa: S608
+                        (novo, sid, antigo))
+        con.execute("UPDATE clientes SET barbeiro_preferido = ? WHERE salao_id = ? "
+                    "AND barbeiro_preferido = ?", (novo, sid, antigo))
+        con.execute("UPDATE usuarios SET barbeiro_nome = ? WHERE salao_id = ? AND barbeiro_nome = ?",
+                    (novo, sid, antigo))
+    return n
+
+
+def renomear_servico(antigo: str, novo: str) -> int:
+    """Horários e lista de espera seguem o nome novo do serviço."""
+    antigo, novo = (antigo or "").strip(), (novo or "").strip()
+    if not antigo or not novo or antigo == novo:
+        return 0
+    sid = _sid()
+    with conexao() as con:
+        n = con.execute("UPDATE agendamentos SET servico = ? WHERE salao_id = ? AND servico = ?",
+                        (novo, sid, antigo)).rowcount
+        con.execute("UPDATE lista_espera SET servico = ? WHERE salao_id = ? AND servico = ?",
+                    (novo, sid, antigo))
+    return n
 
 
 def remover_barbeiro(nome: str) -> bool:
