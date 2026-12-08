@@ -507,3 +507,66 @@ def test_renomear_servico_leva_os_horarios():
     assert ag["servico"] == "Barba completa"
     novo = agenda.remarcar(TEL, ag["id"], SABADO, "11:00")
     assert novo["ok"]
+
+
+# ---------------- conversas completas no modo reserva ----------------
+def _fala(at, tel, texto):
+    return " ".join(at.responder(tel, texto))
+
+
+def test_sem_ia_cancela_de_verdade():
+    db.salvar_cliente(TEL, nome="Davi")
+    agenda.agendar(TEL, "Davi", SABADO, "10:00", "Corte", "Rafael")
+    at = Atendente(IAFora())
+    r = _fala(at, TEL, "quero cancelar meu horário")
+    assert "21/11" in r and "2026-11-21" not in r
+    assert "Cancelado" in _fala(at, TEL, "sim")
+    assert agenda.agendamentos_futuros(TEL) == []
+
+
+def test_sem_ia_cancelar_com_dois_horarios_pergunta_qual():
+    db.salvar_cliente(TEL, nome="Davi")
+    agenda.agendar(TEL, "Davi", SABADO, "10:00", "Corte", "Rafael")
+    agenda.agendar(TEL, "Davi", "2026-11-25", "15:00", "Barba", "Rafael")
+    at = Atendente(IAFora())
+    assert "1)" in _fala(at, TEL, "quero desmarcar")
+    assert "Barba" in _fala(at, TEL, "o 2")
+    _fala(at, TEL, "sim")
+    assert [a["servico"] for a in agenda.agendamentos_futuros(TEL)] == ["Corte"]
+
+
+def test_sem_ia_desistir_de_cancelar_mantem_horario():
+    db.salvar_cliente(TEL, nome="Davi")
+    agenda.agendar(TEL, "Davi", SABADO, "10:00", "Corte", "Rafael")
+    at = Atendente(IAFora())
+    _fala(at, TEL, "cancela")
+    assert "continua" in _fala(at, TEL, "não")
+    assert len(agenda.agendamentos_futuros(TEL)) == 1
+
+
+def test_sem_ia_remarca_de_verdade():
+    db.salvar_cliente(TEL, nome="Davi")
+    agenda.agendar(TEL, "Davi", SABADO, "10:00", "Corte", "Rafael")
+    at = Atendente(IAFora())
+    assert "Pra qual dia" in _fala(at, TEL, "quero remarcar")
+    assert "15:00" in _fala(at, TEL, "sexta")
+    _fala(at, TEL, "15h")
+    assert "trocado" in _fala(at, TEL, "sim")
+    futuros = agenda.agendamentos_futuros(TEL)
+    assert len(futuros) == 1 and futuros[0]["data"] == "2026-11-20" and futuros[0]["hora"] == "15:00"
+
+
+def test_sem_ia_conversa_de_cliente_novo_ate_marcar():
+    tel = "5575911119999"
+    at = Atendente(IAFora())
+    assert "R$ 35,00" in _fala(at, tel, "quanto é o corte?")
+    assert "entendi" not in _fala(at, tel, "obrigado").lower()
+    assert "não abre" in _fala(at, tel, "vocês abrem domingo?")
+    assert "Abrimos sim" in _fala(at, tel, "abre sábado?")
+    _fala(at, tel, "quero marcar")
+    assert "dia" in _fala(at, tel, "corte")
+    _fala(at, tel, "amanhã")
+    assert "nome" in _fala(at, tel, "10h")
+    assert "Fechado, Pedro" in _fala(at, tel, "Pedro")
+    assert agenda.agendamentos_futuros(tel)[0]["hora"] == "10:00"
+    assert db.obter_cliente(tel)["nome"] == "Pedro"

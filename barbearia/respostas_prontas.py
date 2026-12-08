@@ -113,7 +113,44 @@ def _min(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
+def _p_txt(p: dict) -> str:
+    dd = f"{p['data'][8:10]}/{p['data'][5:7]}"
+    return f"{p['servico']} com o {p['barbeiro']} {p['dia_semana']} ({dd}) às {p['hora']}"
+
+
+def _escolher_pendente(texto: str, pendentes: list) -> dict | None:
+    """'1', 'o segundo', 'o de sábado', '10:00' → qual horário o cliente apontou."""
+    t = contexto_conversa._sem_acento(texto or "")
+    ordinais = {"1": 0, "primeiro": 0, "um": 0, "2": 1, "segundo": 1, "dois": 1,
+                "3": 2, "terceiro": 2, "tres": 2}
+    for palavra, idx in ordinais.items():
+        if re.search(rf"\b{palavra}\b", t) and idx < len(pendentes):
+            return pendentes[idx]
+    hora = contexto_conversa._achar_hora(texto)
+    achados = [p for p in pendentes if (hora and p["hora"] == hora)
+               or contexto_conversa._sem_acento(p["dia_semana"])[:3] in t
+               or f"{p['data'][8:10]}/{p['data'][5:7]}" in t]
+    return achados[0] if len(achados) == 1 else None
+
+
+def _lista_pendentes(pendentes: list) -> str:
+    return "\n".join(f"{i + 1}) {_p_txt(p)}" for i, p in enumerate(pendentes))
+
+
 def _fechar_marcacao(telefone: str, nome: str, rasc: dict, s: str) -> str:
+    if rasc.get("remarcar_id"):
+        r = ferramentas.executar("remarcar_agendamento", {
+            "id": rasc["remarcar_id"], "nova_data": rasc["data"], "nova_hora": rasc["hora"],
+            "barbeiro": rasc.get("barbeiro_vaga"),
+        }, telefone)
+        if r.get("ok"):
+            limpar_rascunho(telefone)
+            novo = r["novo"]
+            info = agenda.interpretar_data(novo["data"])
+            return (f"Pronto{s}, trocado! Agora é {novo['servico']} {_dia_txt(info)} às "
+                    f"{novo['hora']} com o {novo['barbeiro']}.")
+        _guardar_rascunho(telefone, hora=None, barbeiro_vaga=None, proposta=False)
+        return f"Esse horário acabou de ser preenchido{s}. Me fala outro que eu vejo?"
     r = ferramentas.executar("agendar", {
         "nome_cliente": nome, "data": rasc["data"], "hora": rasc["hora"],
         "servico": rasc["servico"], "barbeiro": rasc.get("barbeiro_vaga"),
@@ -142,11 +179,14 @@ def _marcar_com_agenda(
     """Consulta a agenda real e oferece/propõe horário. None = faltam dados."""
     if not (servico and quando):
         return None
+    _guardar_rascunho(telefone, servico=servico, barbeiro=barbeiro)
     try:
         info = agenda.interpretar_data(quando)
     except agenda.ErroAgenda as e:
+        _guardar_rascunho(telefone, quando=None)
         return f"{e}".replace("Pergunte para qual dia a partir de hoje.", "Pra qual dia você quer?")
     if not info.get("aberto"):
+        _guardar_rascunho(telefone, quando=None)
         return f"{_dia_txt(info).capitalize()} a gente não abre{s}. Quer ver outro dia?"
     try:
         livres = agenda.horarios_livres(info["data"], servico, barbeiro)
@@ -192,6 +232,11 @@ def _nome_ia() -> str:
         return persona._nome_assistente()
     except Exception:  # noqa: BLE001
         return config.NOME_ATENDENTE
+
+
+def _e_lista(itens: list[str]) -> str:
+    """['o serviço', 'o dia', 'seu nome'] → 'o serviço, o dia e seu nome'."""
+    return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + f" e {itens[-1]}"
 
 
 def _equipe() -> str:
@@ -240,7 +285,37 @@ def montar(
     # Marcação em andamento (feita por este modo reserva): continua de onde parou
     rasc = rascunho(telefone)
     curto = _curto(texto)
+    if rasc and telefone and rasc.get("acao") == "cancelar":
+        alvo = next((p for p in pendentes if p["id"] == rasc.get("id")), None)
+        if not alvo and len(pendentes) > 1:
+            alvo = _escolher_pendente(texto, pendentes)
+            if alvo:
+                _guardar_rascunho(telefone, id=alvo["id"])
+                return f"Cancelo o {_p_txt(alvo)}{s}? Confirma com um sim."
+        if alvo and curto in _SIM:
+            r = ferramentas.executar("cancelar_agendamento", {"id": alvo["id"]}, telefone)
+            limpar_rascunho(telefone)
+            if r.get("ok"):
+                return (f"Cancelado{s}. Quando quiser marcar de novo é só chamar por aqui.")
+            return f"Não consegui cancelar agora{s}. Já chamo alguém da equipe pra você."
+        if curto in _NAO:
+            limpar_rascunho(telefone)
+            return f"Beleza{s}, seu horário continua de pé. 👍"
+        if not alvo and len(pendentes) > 1:
+            return f"Qual deles{s}? Me fala o número:\n{_lista_pendentes(pendentes)}"
+        limpar_rascunho(telefone)
+        rasc = {}
+    if rasc and telefone and rasc.get("acao") == "remarcar" and not rasc.get("remarcar_id"):
+        alvo = _escolher_pendente(texto, pendentes)
+        if alvo:
+            _guardar_rascunho(telefone, remarcar_id=alvo["id"], servico=alvo["servico"])
+            return f"Fechado. Pra qual dia você quer passar o {alvo['servico'].lower()}{s}?"
+        return f"Qual deles você quer trocar{s}?\n{_lista_pendentes(pendentes)}"
     if rasc and telefone:
+        if rasc.get("remarcar_id"):
+            nome = nome or "cliente"
+            if intencao in ("remarcar", "saudacao", "consultar"):
+                intencao = "geral"
         if rasc.get("proposta") and rasc.get("hora"):
             nome_dito = _parece_nome(texto) if rasc.get("aguardando_nome") else None
             if nome_dito:
@@ -254,13 +329,24 @@ def montar(
             if curto in _NAO:
                 _guardar_rascunho(telefone, hora=None, proposta=False)
                 return f"Tranquilo{s}. Prefere outro horário ou outro dia?"
+        nome_solto = _parece_nome(texto) if not nome and intencao == "geral" else None
+        if nome_solto and not (servico or quando or hora):
+            db.salvar_cliente(telefone, nome=nome_solto)
+            nome, s = nome_solto, _saud(nome_solto)
+            intencao = "marcar"
         if intencao in ("geral", "marcar") or hora or quando:
             servico = servico or rasc.get("servico")
             quando = quando or rasc.get("quando")
             barbeiro = barbeiro or rasc.get("barbeiro")
+            hora = hora or (rasc.get("hora_dita") if not rasc.get("proposta") else None)
             if intencao == "geral" and (servico or quando or hora):
                 intencao = "marcar"
 
+    if intencao == "preco" and servico:
+        preco_min = db.listar_servicos().get(servico)
+        if preco_min:
+            return (f"{servico} sai {db.brl(preco_min[0])} (uns {preco_min[1]} min){s}. "
+                    "Quer que eu veja um horário?")
     if intencao == "preco":
         tabela = _tabela()
         return random.choice([
@@ -276,6 +362,18 @@ def montar(
                 f"Endereço{s}: {end}\nSe quiser vir, é só falar o dia.",
             ])
 
+    if intencao == "funcionamento" and quando:
+        try:
+            info = agenda.interpretar_data(quando)
+            exp = agenda.expediente(agenda.ler_data(info["data"]))
+        except agenda.ErroAgenda:
+            info, exp = None, None
+        if info:
+            dia = _dia_txt(info)
+            if not exp:
+                return f"{dia.capitalize()} a gente não abre{s}. Quer ver outro dia?"
+            return (f"Abrimos sim{s}: {dia} das {exp[0].strftime('%H:%M')} às "
+                    f"{exp[1].strftime('%H:%M')}. Quer marcar?")
     if intencao == "funcionamento":
         corpo = contexto_conversa._texto_funcionamento()
         return random.choice([
@@ -307,37 +405,42 @@ def montar(
         ).strip()
 
     if intencao == "consultar":
+        if len(pendentes) == 1:
+            return f"Você tem {_p_txt(pendentes[0])}{s}. Quer remarcar ou cancelar?"
         if pendentes:
-            p = pendentes[0]
-            return (
-                f"Você tem {p['servico']} com {p['barbeiro']} "
-                f"{p['dia_semana']} {p['data']} às {p['hora']}{s}. "
-                f"Quer remarcar ou cancelar?"
-            )
+            return f"Seus horários{s}:\n{_lista_pendentes(pendentes)}"
         return random.choice([
             f"Não achei horário marcado no seu nome{s}. Quer que eu marque um?",
             f"Por aqui não tem nada marcado pra você{s}. Vamos agendar?",
         ])
 
-    if intencao == "cancelar":
-        if pendentes:
+    if intencao in ("cancelar", "imprevisto") and telefone:
+        if len(pendentes) == 1:
             p = pendentes[0]
-            return (
-                f"Você tem {p['servico']} com {p['barbeiro']} "
-                f"{p['dia_semana']} {p['data']} às {p['hora']}. "
-                f"É esse que quer cancelar{s}? Confirma com um sim."
-            )
+            _guardar_rascunho(telefone, acao="cancelar", id=p["id"])
+            extra = " Se preferir, também dá pra só trocar o dia." if intencao == "imprevisto" else ""
+            return f"Você tem {_p_txt(p)}. Cancelo esse{s}? Confirma com um sim.{extra}"
+        if pendentes:
+            _guardar_rascunho(telefone, acao="cancelar", id=None)
+            return f"Você tem estes horários{s}:\n{_lista_pendentes(pendentes)}\nQual quer cancelar?"
         return f"Não achei horário pra cancelar{s}. Quer marcar um novo?"
 
-    if intencao == "remarcar":
-        if pendentes:
+    if intencao == "remarcar" and telefone:
+        if len(pendentes) == 1:
             p = pendentes[0]
-            return (
-                f"Seu horário atual: {p['servico']} com {p['barbeiro']} "
-                f"{p['dia_semana']} {p['data']} às {p['hora']}. "
-                f"Pra qual dia você quer mudar{s}?"
-            )
+            _guardar_rascunho(telefone, acao="remarcar", remarcar_id=p["id"], servico=p["servico"],
+                              quando=None, data=None, hora=None, proposta=False)
+            return f"Seu horário é {_p_txt(p)}. Pra qual dia você quer mudar{s}?"
+        if pendentes:
+            _guardar_rascunho(telefone, acao="remarcar", remarcar_id=None)
+            return f"Qual deles você quer trocar{s}?\n{_lista_pendentes(pendentes)}"
         return f"Não achei marcação pra remarcar{s}. Quer agendar do zero?"
+
+    if intencao == "agradecimento" and not (rasc and rasc.get("proposta")):
+        return random.choice([
+            f"Por nada{s}! Qualquer coisa é só chamar.",
+            f"Tamo junto{s}! Precisando, é só mandar mensagem.",
+        ])
 
     if intencao == "humano":
         return random.choice([
@@ -361,8 +464,10 @@ def montar(
         real = _marcar_com_agenda(telefone, nome, servico, quando, hora, barbeiro, s)
         if real:
             return real
-        if telefone and (servico or quando or barbeiro):
-            _guardar_rascunho(telefone, servico=servico, quando=quando, barbeiro=barbeiro)
+        if telefone and (servico or quando or barbeiro or hora):
+            _guardar_rascunho(telefone, **{k: v for k, v in {
+                "servico": servico, "quando": quando, "barbeiro": barbeiro, "hora_dita": hora,
+            }.items() if v})
         partes = []
         if servico:
             partes.append(servico)
@@ -386,12 +491,12 @@ def montar(
         if resumo and falta:
             return (
                 f"Beleza{s}, anotei {resumo}. "
-                f"Me fala só {' e '.join(falta)} que eu fecho pra você."
+                f"Me fala só {_e_lista(falta)} que eu fecho pra você."
             )
         if falta:
             return random.choice([
-                f"Vamos marcar{s}. Me fala {' e '.join(falta)}.",
-                f"Fechado{s}. Pra eu achar vaga, preciso de {' / '.join(falta)}.",
+                f"Vamos marcar{s}. Me fala {_e_lista(falta)}.",
+                f"Bora{s}! Pra eu achar vaga, me diz {_e_lista(falta)}.",
             ])
         return (
             f"Fechado{s}: {resumo}. "
@@ -402,8 +507,8 @@ def montar(
         if pendentes:
             p = pendentes[0]
             return (
-                f"E aí{s}! Tudo certo? Lembrando: você tem {p['servico']} "
-                f"{p['dia_semana']} às {p['hora']}. Quer marcar outra coisa ou só tirar dúvida?"
+                f"E aí{s}! Tudo certo? Lembrando: você tem {_p_txt(p)}. "
+                "Quer marcar outra coisa ou só tirar dúvida?"
             )
         equipe = _equipe()
         extra = f" Aqui atendem {equipe}." if equipe else ""

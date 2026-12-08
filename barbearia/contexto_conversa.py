@@ -211,7 +211,10 @@ def _intencao(texto_n: str) -> str:
         return "preco"
     if re.search(r"\b(endere[cç]o|onde fica|como chega|localiza[cç][aã]o)\b", texto_n):
         return "endereco"
-    if re.search(r"\b(abre|funcionamento|que horas (abre|fecha)|abre domingo|horario de funcionamento)\b", texto_n):
+    if re.search(
+        r"\b(abre\w*|fecha\w*|funciona\w*|que horas (abre|fecha)|horario de funcionamento|"
+        r"esta aberto|ta aberto|atende\w* (domingo|segunda|feriado|hoje|sabado))\b", texto_n,
+    ) and not re.search(r"\b(marcar|agendar|horario pra|quero)\b", texto_n):
         return "funcionamento"
     if re.search(r"\b(fidelidade|brinde|cart[aã]o fidelidade|cart[aã]ozinho|selos?|carimbos?)\b", texto_n):
         return "fidelidade"
@@ -234,6 +237,12 @@ def _intencao(texto_n: str) -> str:
         texto_n,
     )):
         return "marcar"
+    if re.fullmatch(
+        r"(muito )?(obrigad[oa]|obg|vlw|valeu|brigad[oa]|agradeco|tmj|show|top|"
+        r"beleza|blz|ok|okay|perfeito|otimo|massa|fechou)( (mesmo|demais|ai|viu))?[!. ]*"
+        r"|(tchau|ate mais|ate logo|falou|flw|abraco|ate|ate amanha)[!. ]*", texto_n.strip(),
+    ):
+        return "agradecimento"
     if re.search(r"\b(oi+|ol[aá]|e a[ií]|bom dia|boa tarde|boa noite|fala|salve)\b", texto_n):
         return "saudacao"
     return "geral"
