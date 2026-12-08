@@ -1657,7 +1657,7 @@ def test_painel_whatsapp_qr(monkeypatch):
     r = c.get("/whatsapp")
     assert r.status_code == 200
     assert "Escaneie o QR" in r.text and 'src="/whatsapp/qr.png' in r.text
-    assert "5 minutos" in r.text
+    assert "20 segundos" in r.text
     assert "conversa" not in r.text.lower()
     png = c.get("/whatsapp/qr.png")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
@@ -2177,7 +2177,7 @@ def test_almoco_salao_por_dia_e_desbloqueio_faixa():
 
 
 def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
-    """Painel não deve pedir QR novo a cada reload — reusa até o TTL."""
+    """Painel não deve pedir QR novo a cada reload — reusa só até o TTL curto."""
     from barbearia import evolution as evo
 
     evo._qr_cache.clear()
@@ -2196,6 +2196,11 @@ def test_evolution_qr_cache_reusa_mesmo_codigo(monkeypatch):
 
     b3, idade3 = evo.obter_qr_base64("salao-teste", forcar=True)
     assert chamados["n"] == 2 and b3 != b1 and idade3 == 0
+
+    # depois do TTL (~20s) pede QR novo — senão o WhatsApp recusa o código velho
+    evo._qr_cache["salao-teste"]["ts"] = __import__("time").time() - (evo._QR_TTL_SEG + 1)
+    b4, idade4 = evo.obter_qr_base64("salao-teste")
+    assert chamados["n"] == 3 and b4 != b3 and idade4 == 0
 
 
 def test_reiniciar_qr_apaga_instancia_presa(monkeypatch):
