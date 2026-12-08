@@ -5,6 +5,7 @@ quando a Evolution oscila (Connection Closed / connecting).
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from typing import Any
@@ -34,14 +35,34 @@ def _erro_conexao(exc: BaseException) -> bool:
 def garantir_conexao(instance: str) -> str:
     """Garante estado open quando possível. Retorna o estado atual.
 
-    Em ``connecting`` NÃO chama connect de novo: o QR já está pedindo
-    leitura; religar invalida o código e prolonga o flap da outbox.
+    Em ``connecting`` recente: mantém o QR (não invalida). Se ficou preso
+    (>~8 min) sem abrir, reinicia a sessão — senão o bot para de mandar msg.
     """
     st = evo.estado_conexao(instance)
     if st == "open":
+        evo.limpar_connecting(instance)
         return st
     if (st or "").lower() == "connecting":
-        log.info("WhatsApp %s ainda connecting — não reinicia connect", instance)
+        evo.marcar_connecting(instance)
+        b64, _idade = evo.obter_qr_base64(instance)
+        if not b64:
+            # Sem QR no volume compartilhado: um connect para o painel enxergar
+            try:
+                b64, _ = evo.obter_qr_base64(instance, forcar=True)
+            except Exception:  # noqa: BLE001
+                log.exception("connect QR %s", instance)
+        if evo.connecting_travado(instance):
+            log.warning("WhatsApp %s preso em connecting — reiniciando sessão/QR", instance)
+            try:
+                evo.reiniciar_qr(instance)
+                time.sleep(1.5)
+            except Exception:  # noqa: BLE001
+                log.exception("reiniciar_qr %s", instance)
+            return evo.estado_conexao(instance)
+        log.info(
+            "WhatsApp %s connecting%s — aguarda pareamento",
+            instance, " com QR" if b64 else "",
+        )
         return st
     if st == "missing":
         try:
@@ -51,10 +72,14 @@ def garantir_conexao(instance: str) -> str:
             return evo.estado_conexao(instance)
         st = evo.estado_conexao(instance)
         if st == "open" or (st or "").lower() == "connecting":
+            if (st or "").lower() == "connecting":
+                evo.marcar_connecting(instance)
+                with contextlib.suppress(Exception):
+                    evo.obter_qr_base64(instance, forcar=True)
             return st
     log.warning("WhatsApp %s em %s — tentando connect", instance, st)
     try:
-        evo.conectar(instance)
+        evo.obter_qr_base64(instance, forcar=True)
         time.sleep(1.5)
     except Exception:  # noqa: BLE001
         log.exception("connect %s", instance)

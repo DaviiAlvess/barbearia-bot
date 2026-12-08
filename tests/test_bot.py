@@ -521,20 +521,40 @@ def test_fallback_pronto_por_situacao():
 
 
 def test_garantir_conexao_nao_religar_em_connecting(monkeypatch):
-    """Em connecting o QR já está ativo — connect de novo invalida o código."""
+    """Em connecting com QR fresco — não reinicia (evita invalidar o código)."""
+    from barbearia import evolution as evo
     from barbearia import operacao
 
-    chamadas = {"n": 0}
-
+    evo._qr_cache.clear()
+    evo._connecting_desde.clear()
+    evo._cache_qr_set("barbearia", "data:image/png;base64,QQ==")
+    evo.marcar_connecting("barbearia")
+    reset = {"n": 0}
     monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "connecting")
-
-    def fake_conectar(instance=None):
-        chamadas["n"] += 1
-        return {}
-
-    monkeypatch.setattr(operacao.evo, "conectar", fake_conectar)
+    monkeypatch.setattr(operacao.evo, "conectar", lambda instance=None: (_ for _ in ()).throw(AssertionError("não connect")))
+    monkeypatch.setattr(operacao.evo, "reiniciar_qr", lambda instance=None: reset.__setitem__("n", reset["n"] + 1))
+    monkeypatch.setattr(operacao.evo, "connecting_travado", lambda instance=None, **k: False)
     assert operacao.garantir_conexao("barbearia") == "connecting"
-    assert chamadas["n"] == 0
+    assert reset["n"] == 0
+
+
+def test_garantir_conexao_reinicia_connecting_travado(monkeypatch):
+    """Connecting eterno sem abrir → reinicia sessão (senão nunca manda msg)."""
+    from barbearia import evolution as evo
+    from barbearia import operacao
+
+    evo._qr_cache.clear()
+    evo._connecting_desde.clear()
+    evo._cache_qr_set("barbearia", "data:image/png;base64,QQ==")
+    reset = {"n": 0}
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "connecting")
+    monkeypatch.setattr(operacao.evo, "connecting_travado", lambda instance=None, **k: True)
+    monkeypatch.setattr(
+        operacao.evo, "reiniciar_qr",
+        lambda instance=None: reset.__setitem__("n", reset["n"] + 1) or {"base64": "x"},
+    )
+    assert operacao.garantir_conexao("barbearia") == "connecting"
+    assert reset["n"] == 1
 
 
 def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):
@@ -2110,25 +2130,30 @@ def test_reiniciar_qr_apaga_instancia_presa(monkeypatch):
     assert evo._qr_cache["salao-teste"]["b64"]
 
 
-def test_qr_painel_nao_conecta_em_connecting(monkeypatch):
-    """Painel com cache vazio em connecting não chama connect (evita thrash vs bot)."""
+def test_qr_painel_povoa_cache_em_connecting_sem_qr(monkeypatch, tmp_path):
+    """Sem QR no volume: painel/bot pedem connect uma vez e gravam cache compartilhado."""
+    from barbearia import db as dbmod
     from barbearia import evolution as evo
 
     evo._qr_cache.clear()
+    evo._connecting_desde.clear()
+    monkeypatch.setattr(dbmod, "CAMINHO_BANCO", str(tmp_path / "x.db"))
     chamados = {"n": 0}
 
     def _fake_conectar(instance=None):
         chamados["n"] += 1
-        return {"base64": "x"}
+        return {"base64": "data:image/png;base64,QUE="}
 
     monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
     monkeypatch.setattr(evo, "conectar", _fake_conectar)
     b64, idade = evo.obter_qr_base64("salao-teste")
-    assert b64 == "" and idade is None and chamados["n"] == 0
+    assert b64.startswith("data:image") and idade == 0 and chamados["n"] == 1
+    # segunda leitura reusa cache (memória/disco), sem novo connect
+    evo._qr_cache.clear()  # simula outro container; disco ainda tem
+    b2, _ = evo.obter_qr_base64("salao-teste")
+    assert b2 == b64 and chamados["n"] == 1
     st = evo.status_para_painel("salao-teste")
-    assert st.get("estado") == "connecting" and st.get("temQr") is False and chamados["n"] == 0
-    b2, _ = evo.obter_qr_base64("salao-teste", forcar=True)
-    assert chamados["n"] == 1 and b2 == "x"
+    assert st.get("temQr") is True and st.get("estado") == "connecting"
 
 
 def test_webhook_exige_apikey_e_ignora_eco_fromme(monkeypatch):
@@ -2263,16 +2288,26 @@ def test_assert_instance_livre_bloqueia_salao_inativo():
 
 
 def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
-    """estado=connecting: enfileira na hora; garantir_conexao não chama connect."""
+    """estado=connecting com QR: enfileira; garantir_conexao não invalida o QR."""
+    from barbearia import evolution as evo
     from barbearia import operacao
     from barbearia.evolution import ErroEnvio
 
-    chamados = {"send": 0, "connect": 0}
+    evo._qr_cache.clear()
+    evo._connecting_desde.clear()
+    evo._cache_qr_set("barbearia", "data:image/png;base64,QQ==")
+    evo.marcar_connecting("barbearia")
+    chamados = {"send": 0, "connect": 0, "reset": 0}
 
     monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(operacao.evo, "connecting_travado", lambda instance=None, **k: False)
     monkeypatch.setattr(
         operacao.evo, "conectar",
         lambda instance=None: chamados.__setitem__("connect", chamados["connect"] + 1) or {},
+    )
+    monkeypatch.setattr(
+        operacao.evo, "reiniciar_qr",
+        lambda instance=None: chamados.__setitem__("reset", chamados["reset"] + 1) or {},
     )
 
     def boom(*a, **k):
@@ -2286,7 +2321,7 @@ def test_fila_connecting_enfileira_sem_send_e_nao_reinicia_connect(monkeypatch):
     assert chamados["send"] == 0
     assert db.contar_fila_envio(1) == 1
     assert operacao.garantir_conexao("barbearia") == "connecting"
-    assert chamados["connect"] == 0
+    assert chamados["connect"] == 0 and chamados["reset"] == 0
     assert operacao.drenar_fila(1, "barbearia") == 0
 
 
