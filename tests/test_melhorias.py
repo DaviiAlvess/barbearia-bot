@@ -16,7 +16,11 @@ from barbearia.ia import ErroIA  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _sem_rascunho():
+def _sem_rascunho(monkeypatch):
+    from barbearia import frases
+    # sorteio previsível: sempre a primeira versão ainda não usada
+    monkeypatch.setattr(frases.random, "choice", lambda xs: xs[0])
+    frases._ultima.clear()
     respostas_prontas._rascunhos.clear()
     yield
     respostas_prontas._rascunhos.clear()
@@ -570,3 +574,62 @@ def test_sem_ia_conversa_de_cliente_novo_ate_marcar():
     assert "Fechado, Pedro" in _fala(at, tel, "Pedro")
     assert agenda.agendamentos_futuros(tel)[0]["hora"] == "10:00"
     assert db.obter_cliente(tel)["nome"] == "Pedro"
+
+
+# ---------------- banco de respostas ----------------
+def test_banco_de_respostas_tem_varias_versoes_e_nao_repete(monkeypatch):
+    from barbearia import frases
+    for chave, meta in frases.PADRAO.items():
+        for v in meta["versoes"]:
+            assert not frases.validar(chave, [v]), (chave, v)
+            assert "me perde" not in v
+    import random as _r
+    monkeypatch.setattr(frases.random, "choice", _r.SystemRandom().choice)  # sorteio real
+    vistas = [frases.f("agradecimento", telefone=TEL, s=", Ana") for _ in range(6)]
+    assert all(a != b for a, b in zip(vistas, vistas[1:], strict=False))
+
+
+def test_campo_desconhecido_e_chave_aberta_sao_recusados():
+    from barbearia import frases
+    assert frases.validar("marcado", ["Fechado {cliente}!"])
+    assert frases.validar("marcado", ["Fechado {s!"])
+    assert not frases.validar("marcado", ["Fechado{s}! {servico} {dia} às {hora}."])
+
+
+def test_frase_sem_nome_fica_natural():
+    from barbearia import frases
+    txt = frases.f("marcado", s="", servico="Corte", dia="sábado (21/11)", hora="10:00",
+                   barbeiro="Rafael")
+    assert " ," not in txt and ",!" not in txt and txt[0].isupper() and "21/11" in txt
+
+
+def test_dono_personaliza_respostas_no_painel_e_o_bot_usa():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import frases
+    c = _login_painel(TestClient(painel.app))
+    assert "Respostas prontas" in c.get("/respostas").text
+    r = _post(c, "/respostas/salvar", data={"chave": "agradecimento",
+              "textos": "Valeu{s}, tmj!\n\nDe nada{s}, volte sempre!"}, follow_redirects=False)
+    assert "ok=" in r.headers["location"]
+    assert frases.versoes("agradecimento") == ["Valeu{s}, tmj!", "De nada{s}, volte sempre!"]
+    assert _fala(Atendente(IAFora()), TEL, "obrigado") in ("Valeu, tmj!", "De nada, volte sempre!")
+    r = _post(c, "/respostas/salvar", data={"chave": "agradecimento", "textos": "Oi {cliente}"},
+              follow_redirects=False)
+    assert "erro=" in r.headers["location"]
+    assert frases.versoes("agradecimento")[0] == "Valeu{s}, tmj!"   # erro não apaga
+    _post(c, "/respostas/restaurar", data={"chave": "agradecimento"})
+    assert frases.versoes("agradecimento") == frases.PADRAO["agradecimento"]["versoes"]
+
+
+def test_respostas_de_um_salao_nao_vazam_para_outro():
+    from barbearia import contas, frases, tenancy
+    frases.salvar("agradecimento", ["Só do salão 1"])
+    sid2 = contas.criar_salao("outro", "Outro", "Rua X", "5575990009999")
+    tok = tenancy.definir_salao(sid2)
+    try:
+        assert frases.versoes("agradecimento") == frases.PADRAO["agradecimento"]["versoes"]
+    finally:
+        tenancy.limpar_salao(tok)

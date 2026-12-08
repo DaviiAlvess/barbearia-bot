@@ -350,7 +350,7 @@ class Atendente:
                     db.guardar_aviso(telefone, aviso)
                 err = str(e).lower()
                 cota = "429" in err or "quota" in err or "resource_exhausted" in err
-                if pacote.get("intencao") == "humano" and not cota:
+                if pacote.get("intencao") == "humano":
                     with contextlib.suppress(Exception):
                         ferramentas.executar("chamar_atendente_humano", {}, telefone, self.enviar)
                 baloes = respostas_prontas.baloes_fallback(
@@ -740,24 +740,16 @@ class Atendente:
             partes_nome = (cliente.get("nome") or "").split()
             nome = partes_nome[0] if partes_nome else ""
             saud = f", {nome}" if nome else ""
+            from barbearia import frases
+            base = {"s": saud, "nome": nome, "periodo": frases.periodo(agenda.agora().hour),
+                    "salao": db.nome_salao(), "ia": persona._nome_assistente()}
             if aguardando:
-                texto = random.choice([
-                    f"Oi{saud}! Ainda tô aqui — me fala de novo o que você precisa que eu te ajudo agora.",
-                    f"E aí{saud}, me perde a demora. Quer marcar, ver preço ou horário? É só dizer.",
-                    f"Oi{saud}, voltei. Em que eu te ajudo: marcar horário, preço ou outra dúvida?",
-                ])
+                texto = frases.f("retomada_sem_resposta", telefone=telefone, **base)
             elif marcacao_meio:
-                texto = random.choice([
-                    f"Oi{saud}, a gente parou no meio da marcação. {ultima_bot.splitlines()[-1]}",
-                    f"E aí{saud}? Continua valendo — {ultima_bot.splitlines()[-1]}",
-                ])
+                texto = frases.f("retomada_marcacao", telefone=telefone,
+                                 pergunta=ultima_bot.splitlines()[-1], **base)
             else:
-                texto = random.choice([
-                    f"Oi{saud}! Vi que a gente ficou no meio do papo. Ainda quer marcar o horário?",
-                    f"E aí{saud}, conseguiu decidir? Se quiser, eu fecho o horário pra você por aqui.",
-                    f"Oi{saud}, passando de novo: ainda posso te ajudar a marcar? Se mudou de ideia, "
-                    f"é só falar 👍",
-                ])
+                texto = frases.f("retomada_aberta", telefone=telefone, **base)
             db.marcar_followup(telefone, agora)
             saida.append((telefone, texto))
         return saida

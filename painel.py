@@ -288,6 +288,21 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a.fechado .vazio-dia{font-size:.68rem}
 .wa-link{color:var(--navy-mid);text-decoration:underline;text-underline-offset:2px}
 .metric .chip{display:none}
+.resp-grupo summary{cursor:pointer;font-size:16px;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.resp-grupo summary::-webkit-details-marker{display:none}
+.resp-grupo summary::before{content:"▸";color:var(--muted)}
+.resp-grupo[open] summary::before{content:"▾"}
+.resp-item{padding:16px 0;border-top:1px solid var(--line);margin-top:12px}
+.resp-topo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.resp-topo h3{font-size:16px;margin:0}
+.resp-item textarea{font-size:14px;line-height:1.45;margin:0}
+.resp-campos{font-size:12px;color:var(--muted);margin:0;line-height:1.8}
+.resp-campos code,.page-head code,.card code{background:#e9edf3;border-radius:6px;padding:1px 5px;font-size:12px}
+.resp-exemplo{background:#e7f6ec;border:1px solid #cbe9d5;border-radius:12px 12px 12px 4px;
+  padding:10px 12px;font-size:14px;white-space:pre-line;color:#123}
+.resp-exemplo small{display:block;font-size:11px;color:#4c7a5d;margin-bottom:4px;font-weight:650}
+.resp-acoes{display:flex;gap:8px;flex-wrap:wrap}
+button.btn-leve{background:var(--white);color:var(--navy);border:1px solid var(--line)}
 .alm-grade{display:grid;gap:8px}
 .alm-dia{display:grid;grid-template-columns:110px minmax(140px,190px) 1fr;gap:8px;align-items:center;
   padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#f8fafc}
@@ -1021,6 +1036,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav("/sem-chat", "Sem chat", caminho),
             '<span class="nav-grupo">Autonomia</span>',
             _link_nav("/configuracoes", "Automações", caminho),
+            _link_nav("/respostas", "Respostas prontas", caminho),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
@@ -3644,6 +3660,104 @@ async def post_teste_tom(request: Request):
     qs = "teste_erro=" + quote(resultado.get("erro") or "Não deu para testar.")
     resp = RedirectResponse(f"/configuracoes?{qs}#teste-tom", status_code=303)
     return resp
+
+
+@app.get("/respostas", dependencies=[Depends(autenticar_dono)])
+def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | None = None):
+    from barbearia import frases
+    msg = ""
+    if ok:
+        msg = f'<p class="ok">{e(ok)}</p>'
+    if erro:
+        msg = f'<p class="erro">{e(erro)}</p>'
+    grupos_html = ""
+    for grupo in frases.GRUPOS:
+        itens = [(k, v) for k, v in frases.PADRAO.items() if v["grupo"] == grupo]
+        cards = ""
+        n_pers = 0
+        for chave, meta in itens:
+            versoes = frases.versoes(chave)
+            pers = frases.personalizada(chave)
+            n_pers += pers
+            campos = " ".join(
+                f'<code>{{{e(c)}}}</code>' for c in meta["campos"]
+            )
+            exemplo = frases.exemplo(versoes[0]) if versoes else ""
+            texto_area = "\n\n".join(versoes)
+            restaurar = (
+                f'<button type=submit form="rest-{chave}" class="btn-leve" '
+                f"onclick=\"return confirm('Voltar ao texto padrão?')\">Voltar ao padrão</button>"
+                f'<form id="rest-{chave}" method=post action=/respostas/restaurar>'
+                f'<input type=hidden name=chave value="{chave}"></form>'
+                if pers else ""
+            )
+            cards += f"""
+            <article class="resp-item" id="{chave}">
+              <div class="resp-topo"><h3>{e(meta['titulo'])}</h3>
+                {'<span class="selo selo-clube">Sua versão</span>' if pers else ''}</div>
+              <p class="vazio">{e(meta['quando'])} · {len(versoes)} versão(ões) — o bot sorteia
+                uma e não repete a última pro mesmo cliente.</p>
+              <form method=post action=/respostas/salvar class=stack-form>
+                <input type=hidden name=chave value="{chave}">
+                <textarea name=textos rows="{min(12, 2 + len(versoes) * 2)}"
+                  aria-label="Versões de {e(meta['titulo'])}">{e(texto_area)}</textarea>
+                <p class="resp-campos">Campos: {campos}</p>
+                <div class="resp-exemplo"><small>Como o cliente vê (exemplo)</small>{e(exemplo)}</div>
+                <div class="resp-acoes"><button type=submit>Salvar</button>{restaurar}</div>
+              </form>
+            </article>"""
+        abre = " open" if aberto == grupo or (erro and aberto == grupo) else ""
+        selo = f' <span class="selo selo-clube">{n_pers} sua(s)</span>' if n_pers else ""
+        grupos_html += (
+            f'<details class="card resp-grupo"{abre}><summary><b>{e(grupo)}</b>{selo}'
+            f'<span class="vazio"> · {len(itens)} situações</span></summary>{cards}</details>'
+        )
+    corpo = f"""
+    <section class="page-head">
+      <span class="eyebrow">AUTONOMIA</span>
+      <h1>Respostas prontas</h1>
+      <p>O que o bot manda quando a IA não responde (sem chave, sem cota ou fora do ar).
+      Mesmo sem IA ele consulta a agenda, marca, remarca e cancela — aqui você escolhe as palavras.</p>
+    </section>
+    {msg}
+    <div class="card"><p class="vazio">Cada versão fica separada por uma <b>linha em branco</b>.
+    Escreva do jeito que você fala com o cliente. Os campos entre chaves, como
+    <code>{{s}}</code> e <code>{{hora}}</code>, são preenchidos sozinhos: <code>{{s}}</code> vira
+    “, João” (ou nada, se o bot ainda não sabe o nome) — use colado, ex.: <code>Fechado{{s}}!</code></p></div>
+    {grupos_html}"""
+    return pagina("Respostas prontas", corpo)
+
+
+@app.post("/respostas/salvar", dependencies=[Depends(autenticar_dono)])
+def salvar_respostas(chave: str = Form(...), textos: str = Form("")):
+    from barbearia import frases
+    meta = frases.PADRAO.get(chave)
+    if not meta:
+        return RedirectResponse("/respostas?erro=" + quote("Situação desconhecida."), status_code=303)
+    grupo = quote(meta["grupo"])
+    versoes = frases.separar_versoes(textos)
+    erros = frases.validar(chave, versoes)
+    if erros:
+        return RedirectResponse(
+            f"/respostas?aberto={grupo}&erro=" + quote(f"{meta['titulo']}: " + " ".join(erros))
+            + f"#{chave}", status_code=303)
+    padrao = [v.strip() for v in meta["versoes"]]
+    frases.salvar(chave, None if versoes == padrao else versoes)
+    aviso = "voltou ao padrão" if not versoes else "salva"
+    return RedirectResponse(
+        f"/respostas?aberto={grupo}&ok=" + quote(f"{meta['titulo']}: {aviso}.") + f"#{chave}",
+        status_code=303)
+
+
+@app.post("/respostas/restaurar", dependencies=[Depends(autenticar_dono)])
+def restaurar_respostas(chave: str = Form(...)):
+    from barbearia import frases
+    meta = frases.PADRAO.get(chave) or {}
+    frases.salvar(chave, None)
+    return RedirectResponse(
+        f"/respostas?aberto={quote(meta.get('grupo') or '')}&ok="
+        + quote(f"{meta.get('titulo', 'Resposta')}: voltou ao padrão.") + f"#{chave}",
+        status_code=303)
 
 
 @app.get("/clientes-sumidos", dependencies=[Depends(autenticar_dono)])
