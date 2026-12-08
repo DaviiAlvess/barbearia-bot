@@ -372,9 +372,9 @@ def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tup
         idade = int(agora - float(cached["ts"]))
         return str(cached["b64"]), idade
 
-    # Connecting com cache compartilhado (disco): reusa. Sem cache: pede connect
-    # uma vez e grava no volume — senão o painel fica cego enquanto o bot já
-    # pediu QR noutro processo.
+    # Connecting: reusa o QR do volume só enquanto ainda está dentro do TTL.
+    # Antes reusávamos para sempre em connecting — a imagem ficava "ok", mas o
+    # WhatsApp já tinha invalidado o código ("não é possível").
     if not forcar:
         try:
             st = (estado_conexao(nome) or "").lower()
@@ -383,8 +383,10 @@ def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tup
         if st == "connecting":
             marcar_connecting(nome)
             if cached and cached.get("b64"):
-                return str(cached["b64"]), int(agora - float(cached["ts"]))
-            # sem QR em lugar nenhum → precisa de um connect (forçar povoar cache)
+                idade = int(agora - float(cached["ts"]))
+                if idade < _QR_TTL_SEG:
+                    return str(cached["b64"]), max(idade, 0)
+            # sem QR ou QR vencido → connect novo e grava no volume compartilhado
             forcar = True
 
     data = conectar(nome)

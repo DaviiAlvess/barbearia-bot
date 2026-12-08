@@ -4319,13 +4319,14 @@ def ver_whatsapp(ok: str | None = None):
         {aviso_gemini}{aviso_ok}
         <p class=vazio>Instância deste salão: <code>{e(instance)}</code></p>
         <ol class=passos>
-          <li>No celular do WhatsApp: <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
-          <li>Escaneie <b>este</b> QR em até ~20 segundos (depois o WhatsApp recusa — use <b>Gerar QR novo</b>)</li>
+          <li>No celular: WhatsApp → <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>
+          (não use a câmera normal do celular)</li>
+          <li>Escaneie <b>este</b> QR em até ~20 segundos</li>
         </ol>
         <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp"
          width="280" height="280" style="image-rendering:pixelated">
-        <p class=vazio>{e(idade_txt)} A página renova o QR sozinha.
-        Se a câmera disser que não dá, toque em <b>Gerar QR novo</b> e escaneie na hora.</p>
+        <p class=vazio>{e(idade_txt)} O código expira rápido; a página troca sozinha.
+        Se falhar, toque em <b>Gerar QR novo</b> e aponte na hora.</p>
         <div class=toolbar style="justify-content:flex-start">
           <form method=post action=/whatsapp/reiniciar>
             <button type=submit>Gerar QR novo</button>
