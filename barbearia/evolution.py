@@ -37,10 +37,10 @@ WEBHOOK_EVENTS = [
     "QRCODE_UPDATED",
 ]
 
-# Cache do QR: reusa a mesma imagem por 5 min (evita reload trocar o código).
+# Cache do QR: o código do WhatsApp expira em ~20s. Reusar por minutos deixa a
+# imagem ok visualmente, mas o app responde "não é possível ler o QR".
 # Bot e painel são containers separados — grava em /app/dados (volume compartilhado).
-# Se o WhatsApp recusar por expiração real, o dono usa "Gerar QR novo".
-_QR_TTL_SEG = 300
+_QR_TTL_SEG = 20
 _CONNECTING_TRAVADO_SEG = 8 * 60  # connecting sem QR usable → reset
 _qr_cache: dict[str, dict[str, Any]] = {}
 _connecting_desde: dict[str, float] = {}
@@ -359,7 +359,7 @@ def connecting_travado(instance: str | None = None, *, limite_seg: float | None 
 
 
 def obter_qr_base64(instance: str | None = None, *, forcar: bool = False) -> tuple[str, int | None]:
-    """Devolve (base64, idade_em_segundos). Reusa o mesmo QR até ~5 min."""
+    """Devolve (base64, idade_em_segundos). Reusa o mesmo QR só até ~20s."""
     nome = _inst(instance)
     agora = time.time()
     cached = _cache_qr_get(nome)
