@@ -582,6 +582,18 @@ def extrair_texto_mensagem(message: dict | None, message_type: str | None = None
     """Extrai texto útil do payload Baileys / Evolution."""
     if not message:
         return None
+    # Mensagem temporária / visualização única / editada vem embrulhada
+    for embrulho in ("ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2",
+                     "viewOnceMessageV2Extension", "documentWithCaptionMessage"):
+        dentro = (message.get(embrulho) or {}).get("message")
+        if isinstance(dentro, dict):
+            return extrair_texto_mensagem(dentro, None)
+    edit = (message.get("editedMessage") or {}).get("message") or {}
+    novo = (edit.get("protocolMessage") or {}).get("editedMessage")
+    if isinstance(novo, dict):
+        return extrair_texto_mensagem(novo, None)
+    if message.get("reactionMessage") or message.get("protocolMessage"):
+        return None  # reação 👍 / apagou mensagem: não é pedido
     if message.get("conversation"):
         return str(message["conversation"]).strip()
     ext = message.get("extendedTextMessage") or {}
@@ -598,6 +610,10 @@ def extrair_texto_mensagem(message: dict | None, message_type: str | None = None
     if message.get("videoMessage"):
         cap = (message.get("videoMessage") or {}).get("caption")
         return (cap or "").strip() or "[o cliente mandou um vídeo; peça com jeito para escrever]"
+    if message.get("locationMessage") or message.get("liveLocationMessage"):
+        return "[o cliente mandou a localização dele; se for pra saber como chegar, passe o endereço]"
+    if message.get("contactMessage") or message.get("contactsArrayMessage"):
+        return "[o cliente mandou um contato; pergunte com jeito se quer marcar para essa pessoa]"
     if message.get("documentMessage"):
         return "[o cliente mandou um arquivo; peça com jeito para escrever]"
     if message.get("stickerMessage"):

@@ -34,12 +34,84 @@ def servicos():
     return db.listar_servicos()
 
 
+# Jeito que o cliente fala → palavra do serviço na tabela
+_SINONIMOS_SERVICO = {
+    "cabelo": "corte", "cortar": "corte", "cortes": "corte", "degrade": "corte",
+    "degradee": "corte", "disfarcado": "corte", "navalhado": "corte", "social": "corte",
+    "maquina": "corte", "maquininha": "corte", "tesoura": "corte", "americano": "corte",
+    "barbas": "barba", "bigode": "barba", "cavanhaque": "barba", "barbear": "barba",
+    "sobrancelhas": "sobrancelha", "sombrancelha": "sobrancelha", "pe": "pezinho",
+    "acabamento": "pezinho", "luzes": "luzes", "luz": "luzes", "nevou": "platinado",
+    "nevado": "platinado", "descolorir": "platinado", "descoloracao": "platinado",
+    "hidratar": "hidratacao", "pigmentar": "pigmentacao",
+}
+_PALAVRAS_VAZIAS = {"e", "com", "de", "do", "da", "um", "uma", "o", "a", "quero", "fazer",
+                    "so", "mais", "pra", "para", "no", "na", "meu", "minha", "tambem"}
+
+
+def _tokens_servico(txt: str) -> list[str]:
+    import re
+    base = _normalizar(txt).replace("+", " e ").replace("/", " / ")
+    out = []
+    for t in re.findall(r"[a-z0-9/]+", base):
+        if t in _PALAVRAS_VAZIAS:
+            continue
+        out.append(_SINONIMOS_SERVICO.get(t, t))
+    return out
+
+
+def _servico_por_palavras(nome: str, tabela, *, fuzzy: bool = True) -> str | None:
+    """'barba e cabelo' → Corte + Barba; 'corte+barba' → Corte + Barba; 'cort' → Corte."""
+    import difflib
+    pedidos = set(_tokens_servico(nome)) - {"/"}
+    if not pedidos:
+        return None
+    # cada serviço vira alternativas de conjuntos de palavras ("Luzes / Platinado" = 2 jeitos)
+    alternativas: list[tuple[str, set[str]]] = []
+    vocab: set[str] = set()
+    for s in tabela:
+        principal, _, extra = s.partition("(")
+        for alt in principal.split("/"):
+            toks = {t for t in _tokens_servico(alt) if t != "/"}
+            if toks:
+                alternativas.append((s, toks))
+                vocab |= toks
+        for alt in extra.rstrip(")").split("/"):
+            toks = {t for t in _tokens_servico(alt) if t != "/"}
+            if toks:
+                alternativas.append((s, toks))
+                vocab |= toks
+    # erro de digitação / prefixo: "cort" → corte, "brba" → barba
+    corrigidos = set()
+    for t in pedidos:
+        if t in vocab:
+            corrigidos.add(t)
+            continue
+        if not fuzzy:
+            continue
+        pref = [v for v in vocab if len(t) >= 4 and (v.startswith(t) or t.startswith(v))]
+        if pref:
+            corrigidos.add(sorted(pref, key=len)[0])
+            continue
+        perto = difflib.get_close_matches(t, sorted(vocab), n=1, cutoff=0.8)
+        if perto:
+            corrigidos.add(perto[0])
+    melhores = [(s, toks) for s, toks in alternativas if toks <= corrigidos]
+    if not melhores:
+        return None
+    melhores.sort(key=lambda x: -len(x[1]))
+    return melhores[0][0]
+
+
 def achar_servico(nome):
     tabela = servicos()
-    alvo = _normalizar(nome)
+    alvo = _normalizar(nome or "")
     for s in tabela:
         if _normalizar(s) == alvo:
             return s
+    por_palavra = _servico_por_palavras(nome or "", tabela)
+    if por_palavra:
+        return por_palavra
     alvo = alvo.replace("+", "e")
     nomes = {s: _normalizar(s).replace("+", "e").split(" (")[0] for s in tabela}
     for s, ns in nomes.items():  # "platinado" -> "Luzes / Platinado"
@@ -62,9 +134,23 @@ def achar_barbeiro(nome):
         return None
     equipe = barbeiros()
     alvo = _normalizar(nome)
+    for pref in ("com o ", "com a ", "o ", "a ", "seu ", "barbeiro "):
+        if alvo.startswith(pref):
+            alvo = alvo[len(pref):].strip()
+    if alvo in ("", "qualquer", "qualquer um", "tanto faz", "quem tiver", "quem estiver livre",
+                "nenhum", "sem preferencia", "qualquer barbeiro"):
+        return None
     for b in equipe:
         if _normalizar(b) == alvo:
             return b
+    # "Rafa" → Rafael, "Rafael Souza" → Rafael
+    parecidos = [
+        b for b in equipe
+        if _normalizar(b).split()[0].startswith(alvo[:4]) and len(alvo) >= 3
+        or alvo.split()[0] == _normalizar(b).split()[0]
+    ]
+    if len(parecidos) == 1:
+        return parecidos[0]
     raise ErroAgenda(f"Não temos barbeiro chamado '{nome}'. Equipe: {', '.join(equipe)}")
 
 
@@ -89,28 +175,66 @@ def interpretar_data(txt: str) -> dict:
     """
     if not txt or not str(txt).strip():
         raise ErroAgenda("Informe a data (ex.: sábado, amanhã, 21/11 ou 2026-11-21).")
+    import re
     bruto = str(txt).strip()
     n = _normalizar(bruto)
+    n = re.sub(r"[!?.,]+$", "", n).strip()
     hoje = agora().date()
+    # "pra amanhã", "no sábado", "dia 25", "essa sexta"
+    n = re.sub(r"^(?:(?:pra|para|no|na|nesse|nessa|neste|nesta|esse|essa|este|esta|o|a|"
+               r"dia|de|em|ate|proximo|proxima)\s+)+", "", n).strip()
+    que_vem = bool(re.search(r"\b(que vem|proxim[oa])\b", _normalizar(bruto)))
+    n = re.sub(r"\s*(que vem|-?feira)\b", "", n).strip()
+    d = None
 
-    if n in ("hoje", "hj"):
+    if n in ("hoje", "hj", "agora", "hoje mesmo"):
         d = hoje
-    elif n.startswith("amanh"):
-        d = hoje + timedelta(days=1)
-    elif n in ("depois de amanha", "depois de amanhã"):
+    elif n in ("depois de amanha", "dps de amanha", "depois d amanha"):
         d = hoje + timedelta(days=2)
-    else:
+    elif n.startswith("amanh") or n in ("amnh", "amn", "amanah", "amanha cedo", "manha cedo"):
+        d = hoje + timedelta(days=1)
+    elif n in ("ontem", "anteontem") or n.startswith("semana passada"):
+        raise ErroAgenda("Essa data já passou. Pergunte para qual dia a partir de hoje.")
+    elif n in ("fim de semana", "final de semana", "fds"):
+        d = _proximo_dia_semana(5, hoje)
+    elif n in ("semana", "semana que vem", "proxima semana") or n.startswith("semana"):
+        raise ErroAgenda(
+            "Semana que vem é vago: pergunte qual dia da semana o cliente prefere."
+        )
+    if d is None and (m := re.fullmatch(r"(?:daqui|em|dentro de)\s*(?:a\s*)?(\d{1,2})\s*dias?", n)):
+        d = hoje + timedelta(days=int(m.group(1)))
+    if d is None and (m := re.fullmatch(r"(\d{1,2})", n)):
+        # "dia 25": este mês; se já passou, o próximo
+        dia = int(m.group(1))
+        ano, mes = hoje.year, hoje.month
+        for _ in range(3):
+            try:
+                cand = date(ano, mes, dia)
+                if cand >= hoje:
+                    d = cand
+                    break
+            except ValueError:
+                pass
+            mes += 1
+            if mes > 12:
+                mes, ano = 1, ano + 1
+        if d is None:
+            raise ErroAgenda(f"Dia {dia} não existe nos próximos meses.")
+    if d is None:
         # AAAA-MM-DD
         try:
             d = ler_data(bruto[:10] if len(bruto) >= 10 and bruto[4] == "-" else bruto)
         except ErroAgenda:
             d = None
         # DD/MM ou DD/MM/AAAA
-        if d is None and "/" in bruto:
-            partes = bruto.replace("-", "/").split("/")
+        m_dm = re.search(r"\b(\d{1,2})\s*[/.-]\s*(\d{1,2})(?:\s*[/.-]\s*(\d{2,4}))?\b", bruto)
+        if d is None and m_dm:
+            partes = [g for g in m_dm.groups() if g]
             try:
                 dia, mes = int(partes[0]), int(partes[1])
                 ano = int(partes[2]) if len(partes) >= 3 else hoje.year
+                if ano < 100:
+                    ano += 2000
                 d = date(ano, mes, dia)
                 if d < hoje and len(partes) < 3:
                     d = date(ano + 1, mes, dia)
@@ -118,9 +242,15 @@ def interpretar_data(txt: str) -> dict:
                 d = None
         # nome do dia da semana → próxima ocorrência
         if d is None:
+            primeira = n.split()[0] if n.split() else ""
             for i, nome in enumerate(DIAS_SEMANA):
-                if _normalizar(nome) == n or n.startswith(_normalizar(nome)[:3]):
+                nn = _normalizar(nome)
+                if primeira == nn or primeira == nn[:3] or (
+                    len(primeira) >= 4 and nn.startswith(primeira)
+                ):
                     d = _proximo_dia_semana(i, hoje)
+                    if que_vem and d == hoje:
+                        d = hoje + timedelta(days=7)
                     break
         if d is None:
             raise ErroAgenda(
@@ -160,6 +290,17 @@ def interpretar_hora(txt: str) -> dict:
     if not bruto:
         raise ErroAgenda("Informe a hora (ex.: 13:00, 15h, 1 da tarde).")
     n = _normalizar(bruto).replace("-", " ")
+    _palavras_num = {
+        "uma": 1, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7,
+        "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12, "treze": 13,
+        "catorze": 14, "quatorze": 14, "quinze": 15, "dezesseis": 16, "dezessete": 17,
+        "dezoito": 18, "dezenove": 19, "vinte": 20, "trinta": 30, "quarenta": 40,
+    }
+    n = re.sub(r"\bvinte e (uma|duas|tres)\b",
+               lambda m: str(20 + _palavras_num[m.group(1)]), n)
+    n = re.sub(r"\bquarenta e cinco\b", "45", n)
+    n = re.sub(r"\b(" + "|".join(_palavras_num) + r")\b",
+               lambda m: str(_palavras_num[m.group(1)]), n)
     if "meio dia e meia" in n or "meio dia e media" in n:
         return {"hora": "12:30", "bruto": bruto, "como_falar": "Fale 12:30."}
     if "meio dia" in n:
@@ -183,6 +324,13 @@ def interpretar_hora(txt: str) -> dict:
         )
         if m:
             hh, mm = int(m.group(1)), 0
+            # "10 e meia", "2 e 15", "9 e 45"
+            resto = n[m.end():]
+            m2 = re.match(r"\s*(?:h|hs|hrs?|horas?)?\s*e\s*(meia|[0-5]?\d)\b", resto)
+            if m2:
+                mm = 30 if m2.group(1) == "meia" else int(m2.group(1))
+                if mm > 59:
+                    mm = 0
 
     if hh is None:
         raise ErroAgenda(
@@ -730,8 +878,29 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
                 "Falha ao aplicar limiar de faltas em agendar(%s)", telefone, exc_info=True,
             )
 
+    nome_limpo = (nome_cliente or "").strip()
+    if not nome_limpo:
+        raise ErroAgenda("Falta o nome do cliente. Pergunte o nome antes de marcar.")
     motivos: list[str] = []
     with db.conexao(imediata=True) as con:
+        # Mesmo cliente (mesmo número + mesmo nome) não fica com dois horários colados.
+        # Nome diferente = está marcando para outra pessoa (filho, amigo) → permite.
+        conflito = con.execute(
+            """SELECT id, inicio, fim, servico, nome_cliente FROM agendamentos
+               WHERE salao_id = ? AND telefone = ? AND status IN ('confirmado','pendente')
+                 AND inicio < ? AND fim > ?""",
+            (_sid(), telefone, fim.strftime(FMT), inicio.strftime(FMT)),
+        ).fetchall()
+        for c in conflito:
+            if int(c["id"]) in ignorar:
+                continue
+            if _normalizar(c["nome_cliente"] or "") == _normalizar(nome_limpo):
+                raise ErroAgenda(
+                    f"Este cliente já tem {c['servico']} marcado em {c['inicio'][8:10]}/"
+                    f"{c['inicio'][5:7]} às {c['inicio'][11:]} (#{c['id']}). "
+                    "Se ele quer trocar, use remarcar_agendamento; se é para outra pessoa, "
+                    "peça o nome dela."
+                )
         for b in candidatos:
             if b not in barbeiros_do_dia(d):
                 continue
@@ -867,7 +1036,18 @@ def entrar_lista_espera(telefone, data_txt, servico, barbeiro=None):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
+    if d < agora().date():
+        raise ErroAgenda("Essa data já passou.")
     with db.conexao() as con:
+        ja = con.execute(
+            """SELECT id FROM lista_espera WHERE salao_id = ? AND telefone = ? AND data = ?
+                 AND servico = ? AND COALESCE(barbeiro,'') = COALESCE(?,'')
+                 AND avisado = 0""",
+            (_sid(), telefone, d.isoformat(), servico, barbeiro),
+        ).fetchone()
+        if ja:
+            return {"ok": True, "ja_estava": True, "data": d.isoformat(),
+                    "servico": servico, "barbeiro": barbeiro}
         con.execute(
             "INSERT INTO lista_espera (salao_id, telefone, data, servico, barbeiro) VALUES (?, ?, ?, ?, ?)",
             (_sid(), telefone, d.isoformat(), servico, barbeiro),

@@ -244,6 +244,15 @@ DECLARACOES = [
 ]
 
 
+# Só o dono enxerga a agenda de outras pessoas (nome/telefone de clientes).
+SO_DONO = {"checar_horario", "quem_no_horario", "agendar_para_cliente"}
+DECLARACOES_CLIENTE = [d for d in DECLARACOES if d["name"] not in SO_DONO]
+
+
+def declaracoes(modo_dono: bool) -> list[dict]:
+    return DECLARACOES if modo_dono else DECLARACOES_CLIENTE
+
+
 def avisar_lista_espera(data_iso, barbeiro, enviar):
     """Avisa quem espera; só marca avisado após envio OK (ou opt-out / sem bot)."""
     import logging
@@ -302,11 +311,32 @@ def avisar_lista_espera(data_iso, barbeiro, enviar):
             agenda.marcar_lista_espera_avisado(espera_id)
 
 
+def _id_agendamento(valor, telefone) -> int:
+    """Aceita 12, "12", "#12"; sem id e com 1 horário só, usa esse."""
+    txt = str(valor if valor is not None else "").strip().lstrip("#")
+    if txt.isdigit():
+        return int(txt)
+    futuros = agenda.agendamentos_futuros(telefone)
+    if len(futuros) == 1:
+        return int(futuros[0]["id"])
+    if not futuros:
+        raise agenda.ErroAgenda("Esse cliente não tem horário marcado.")
+    raise agenda.ErroAgenda(
+        "Ele tem mais de um horário: pergunte qual (use os ids de meus_agendamentos)."
+    )
+
+
 def executar(nome, args, telefone, enviar=None):
     """Roda a ferramenta e devolve um dict (que volta para a IA).
     enviar(telefone, texto) é usado para mandar mensagem para outras pessoas
     (dono da barbearia, clientes da lista de espera)."""
     try:
+        if nome in SO_DONO:
+            from barbearia.atendente import _eh_dono
+            if not _eh_dono(telefone):
+                return {"erro": "Essa consulta é só para o dono do salão. "
+                                "Use ver_horarios_livres para o cliente."}
+        args = args if isinstance(args, dict) else {}
         if nome == "resolver_data":
             return agenda.interpretar_data(args.get("quando") or args.get("data") or "")
         if nome == "resolver_hora":
@@ -368,13 +398,13 @@ def executar(nome, args, telefone, enviar=None):
         if nome == "meus_agendamentos":
             return {"agendamentos": agenda.agendamentos_futuros(telefone)}
         if nome == "cancelar_agendamento":
-            r = agenda.cancelar(telefone, int(args.get("id")))
+            r = agenda.cancelar(telefone, _id_agendamento(args.get("id"), telefone))
             if enviar:
                 c = r["cancelado"]
                 avisar_lista_espera(c["inicio"][:10], c["barbeiro"], enviar)
             return r
         if nome == "remarcar_agendamento":
-            r = agenda.remarcar(telefone, int(args.get("id")), args.get("nova_data"),
+            r = agenda.remarcar(telefone, _id_agendamento(args.get("id"), telefone), args.get("nova_data"),
                                 args.get("nova_hora"), args.get("barbeiro"))
             if enviar:
                 avisar_lista_espera(r["antigo"][:10], r["antigo_barbeiro"], enviar)
@@ -427,3 +457,10 @@ def executar(nome, args, telefone, enviar=None):
         return {"erro": str(e)}
     except (TypeError, ValueError) as e:
         return {"erro": f"Parâmetro inválido: {e}"}
+    except Exception:  # noqa: BLE001
+        # Nunca deixa uma falha interna derrubar a conversa: a IA recebe o erro
+        # e oferece outra saída ao cliente em vez de ficar muda.
+        import logging
+        logging.getLogger(__name__).exception("Ferramenta %s falhou (%s)", nome, telefone)
+        return {"erro": "Não consegui concluir agora. Ofereça tentar de novo ou outra opção, "
+                        "sem dizer que o sistema falhou."}

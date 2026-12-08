@@ -36,6 +36,13 @@ def _ultima_pergunta_bot(hist: list[dict]) -> str | None:
 
 def _achar_servico(texto_n: str) -> str | None:
     nomes = list(db.listar_servicos().keys())
+    try:
+        from barbearia import agenda
+        achou = agenda._servico_por_palavras(texto_n, nomes, fuzzy=False)
+        if achou:
+            return achou
+    except Exception:  # noqa: BLE001
+        pass
     # prioriza nomes mais longos (Corte + Barba antes de Corte)
     for nome in sorted(nomes, key=len, reverse=True):
         n = _sem_acento(nome)
@@ -72,6 +79,7 @@ def _achar_quando(texto: str) -> str | None:
         r"\bsegunda\b", r"\bter[cç]a\b", r"\bquarta\b", r"\bquinta\b",
         r"\bsexta\b", r"\bs[aá]bado\b", r"\bdomingo\b",
         r"\bsemana que vem\b", r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b",
+        r"\bdia\s+\d{1,2}\b", r"\bfim de semana\b", r"\bdaqui\s+\d{1,2}\s+dias?\b",
     ]
     for p in padroes:
         m = re.search(p, t, re.I)
@@ -80,35 +88,34 @@ def _achar_quando(texto: str) -> str | None:
     return None
 
 
+_RX_HORA = re.compile(
+    r"meio\s*dia(?:\s*e\s*meia)?"
+    r"|\b(?:[01]?\d|2[0-3])\s*(?:h|:)\s*(?:[0-5]\d)?(?!\s*/)(?:\s*e\s*(?:meia|[0-5]?\d))?"
+    r"|\b(?:[01]?\d|2[0-3])(?:\s*e\s*(?:meia|[0-5]?\d))?\s*(?:da\s+tarde|da\s+noite|da\s+manha|hrs?|horas?)\b"
+    r"|\b(?:[01]?\d|2[0-3])\s*e\s*(?:meia|15|30|45)\b"
+    r"|\b(?:as|a)\s+(?:[01]?\d|2[0-3])(?:\s*e\s*(?:meia|[0-5]?\d))?\b(?!\s*/)"
+)
+
+
 def _achar_hora(texto: str) -> str | None:
-    """Extrai hora em HH:MM 24h ('1h'/'1 da tarde' → 13:00)."""
-    t = (texto or "").strip()
+    """Extrai hora em HH:MM 24h ('1h'/'1 da tarde'/'10 e meia' → 13:00/10:30).
+
+    Só lê número como hora quando há sinal de hora (h, :, 'da tarde', 'às 3') ou a
+    mensagem é só o número — '1/12' (data) e 'uma barba' não viram horário."""
+    from barbearia import agenda
+    t = _sem_acento((texto or "").strip())
     if not t:
         return None
-    try:
-        from barbearia import agenda
-        return agenda.interpretar_hora(t)["hora"]
-    except Exception:  # noqa: BLE001
-        pass
-    # Fallback: pedaço com hora no meio da frase
-    m = re.search(
-        r"\b([01]?\d|2[0-3])\s*[h:]\s*([0-5]\d)?\b"
-        r"|\b([01]?\d|2[0-3])\s*(da\s+tarde|da\s+noite|da\s+manh[aã]|hrs?)\b",
-        t.lower(),
-    )
-    if not m:
-        m = re.fullmatch(r"([01]?\d|2[0-3])", t.lower())
-        if not m:
-            return None
+    if re.fullmatch(r"(?:as\s+)?(?:[01]?\d|2[0-3])(?:\s*e\s*(?:meia|[0-5]?\d))?", t):
         try:
-            from barbearia import agenda
-            return agenda.interpretar_hora(m.group(1))["hora"]
+            return agenda.interpretar_hora(t)["hora"]
         except Exception:  # noqa: BLE001
             return None
-    trecho = m.group(0)
+    m = _RX_HORA.search(t)
+    if not m:
+        return None
     try:
-        from barbearia import agenda
-        return agenda.interpretar_hora(trecho)["hora"]
+        return agenda.interpretar_hora(m.group(0))["hora"]
     except Exception:  # noqa: BLE001
         return None
 
@@ -176,15 +183,28 @@ def _lado_fork_preco_marcar(texto_n: str) -> str | None:
 
 
 def _intencao(texto_n: str) -> str:
-    if re.search(r"\b(cancela|desmarca|desmarcar)\b", texto_n):
-        return "cancelar"
-    if re.search(r"\b(remarcar|reagendar|mudar|trocar|adiar).*(horario|hora|dia|marc)\b", texto_n) or \
-       re.search(r"\b(mudar|trocar)\b.*(horario|hora)\b", texto_n):
+    if re.search(r"\b(remarca\w*|reagenda\w*|adiar|adia)\b", texto_n) or re.search(
+        r"\b(mudar|trocar|passar|muda|troca)\b.{0,25}\b(horario|hora|dia|data|marcacao)\b", texto_n,
+    ):
         return "remarcar"
-    if re.search(r"\b(meu horario|tenho algo|o que marquei|minha marca[cç][aã]o)\b", texto_n):
-        return "consultar"
+    if re.search(r"\b(cancel\w*|desmarc\w*)\b", texto_n):
+        return "cancelar"
     if re.search(
-        r"\b(pre[cç]os?|tabela|valores|quanto (fica|custa|e|é)|manda (a |os )?(tabela|pre[cç]os?|servi[cç]os)|"
+        r"\b(nao vou (poder|conseguir)|vai dar nao|nao vai dar|imprevisto|surgiu um)\b", texto_n,
+    ):
+        return "imprevisto"
+    if re.search(
+        r"\b(meu horario|meus horarios|tenho algo|tenho horario|o que marquei|"
+        r"minha marca[cç][aã]o|que horas (e|eh|ficou) (o )?meu|quando e meu|ta marcado|"
+        r"esta marcado|ficou marcado)\b", texto_n,
+    ):
+        return "consultar"
+    if re.search(r"\b(vou atrasar|atrasad[oa]|chego atrasad|to atrasad|estou atrasad|"
+                 r"atrasar uns|tolerancia)\b", texto_n):
+        return "atraso"
+    if re.search(
+        r"\b(pre[cç]os?|tabela|valor(?:es)?|quanto (fica|custa|e|é|sai|ta|esta|cobra)|"
+        r"manda (a |os )?(tabela|pre[cç]os?|servi[cç]os)|"
         r"ver (a |os )?(tabela|pre[cç]os?|servi[cç]os)|quais servi[cç]os)\b",
         texto_n,
     ) or texto_n in {"preco", "precos", "tabela", "valores", "servicos"}:
@@ -193,11 +213,18 @@ def _intencao(texto_n: str) -> str:
         return "endereco"
     if re.search(r"\b(abre|funcionamento|que horas (abre|fecha)|abre domingo|horario de funcionamento)\b", texto_n):
         return "funcionamento"
-    if re.search(r"\b(fidelidade|brinde|cart[aã]o)\b", texto_n):
+    if re.search(r"\b(fidelidade|brinde|cart[aã]o fidelidade|cart[aã]ozinho|selos?|carimbos?)\b", texto_n):
         return "fidelidade"
-    if re.search(r"\b(pagamento|aceita (pix|cartao|cartão|dinheiro)|formas de pagamento)\b", texto_n):
+    if re.search(
+        r"\b(pagamento|pagar|aceita\w* (pix|cartao|credito|debito|dinheiro)|tem pix|"
+        r"formas? de pagamento|passa cartao|maquininha)\b", texto_n,
+    ):
         return "pagamento"
-    if re.search(r"\b(humano|atendente|pessoa|algu[eé]m da equipe|reclam)\b", texto_n):
+    if re.search(
+        r"\b(humano|atendente|algu[eé]m da equipe|reclama\w*|falar com (o |a |um |uma )?"
+        r"(dono|gerente|pessoa|responsavel|alguem|barbeiro de verdade)|pessoa de verdade|"
+        r"robo|bot)\b", texto_n,
+    ) and not re.search(r"\b(voce e (um )?robo|e (um )?robo|e bot)\b", texto_n):
         return "humano"
     if re.search(
         r"\b(marcar|agendar|quero cortar|tem vaga|tem horario|hor[aá]rio|kero|quero)\b",
@@ -406,6 +433,16 @@ def preparar_turno(
         )
     elif intencao == "consultar":
         linhas.append("Use meus_agendamentos e responda direto.")
+    elif intencao == "imprevisto":
+        linhas.append(
+            "Cliente teve imprevisto. Se ele tem horário marcado, pergunte numa frase se prefere "
+            "remarcar ou cancelar (remarcar primeiro, com leveza). Sem sermão."
+        )
+    elif intencao == "atraso":
+        linhas.append(
+            "Cliente vai atrasar. Agradeça o aviso, diga a tolerância de atraso da casa "
+            "(Outras informações) e, se passar disso, ofereça remarcar. Curto."
+        )
     elif intencao == "humano":
         linhas.append("Use chamar_atendente_humano sem discutir.")
     elif intencao == "saudacao" and not pegos:

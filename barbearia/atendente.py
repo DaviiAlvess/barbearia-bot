@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import random
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -29,6 +30,7 @@ log = logging.getLogger(__name__)
 CONVERSA_EXPIRA_HORAS = 6       # depois disso, começa conversa nova (mas lembra do cliente)
 MAX_HISTORICO = 40              # quantas mensagens guardar por conversa
 MAX_RODADAS_FERRAMENTA = 6
+PRAZO_TURNO_SEG = 75            # cliente não fica mais que isso esperando (trava = 90s)
 MAX_CARACTERES = 1500           # textos maiores são cortados (evita abuso e gasto de IA)
 LIMITE_MENSAGENS = 12           # máximo de mensagens por cliente...
 JANELA_SEGUNDOS = 60            # ...dentro desta janela
@@ -91,6 +93,31 @@ _NEGACOES = {
     "deixa pra depois", "deixa para depois", "só olhando",
     "so olhando", "ainda não", "ainda nao", "vou pensar", "mais tarde",
 }
+
+
+# A IA dizendo que marcou sem a ferramenta ter devolvido ok = cliente vai na hora
+# e não tem horário. Isso é o pior defeito possível; checamos no servidor.
+_RX_AFIRMA_MARCOU = re.compile(
+    r"\b(marquei|agendei|remarquei|reservei|"
+    r"(t[aá]|est[aá]|ficou|foi|j[aá] (t[aá]|est[aá]))\s+(tudo\s+)?(marcad|agendad|reservad|remarcad)\w*|"
+    r"hor[aá]rio\s+(t[aá]|est[aá]|ficou)\s+confirmad\w*|confirmei\s+(seu|o seu|teu))",
+    re.I,
+)
+_FERRAMENTAS_MARCAM = {"agendar", "remarcar_agendamento", "agendar_para_cliente"}
+
+
+def _resultado_marcacao(turno: list[dict]) -> str | None:
+    """'ok' se alguma marcação deu certo no turno, 'erro' se tentou e falhou, None se nem tentou."""
+    estado = None
+    for h in turno:
+        for p in h.get("parts") or []:
+            fr = p.get("functionResponse") or {}
+            if fr.get("name") not in _FERRAMENTAS_MARCAM:
+                continue
+            if (fr.get("response") or {}).get("ok"):
+                return "ok"
+            estado = "erro"
+    return estado
 
 
 def telefone_dono() -> str:
@@ -316,7 +343,7 @@ class Atendente:
             hist.append({"role": "user", "parts": [{"text": texto_ia}]})
 
             try:
-                resposta = self._rodar_ia(instrucoes, hist, telefone)
+                resposta = self._rodar_ia(instrucoes, hist, telefone, modo_dono=modo_dono)
             except ErroIA as e:
                 log.error("Falha na IA para %s: %s", telefone, e)
                 for aviso in avisos:  # devolve os avisos para não perder o contexto
@@ -341,6 +368,29 @@ class Atendente:
                 db.marcar_followup(telefone, 0)
                 return baloes
 
+            # Disse que marcou mas nada foi marcado → manda a IA corrigir (uma vez).
+            res_marc = _resultado_marcacao(hist[inicio_turno:])
+            if _RX_AFIRMA_MARCOU.search(resposta or "") and res_marc != "ok" and (
+                res_marc == "erro" or not pendentes
+            ):
+                log.warning("IA afirmou marcação sem ok da ferramenta (%s): %r", telefone, resposta)
+                hist.append({"role": "user", "parts": [{"text": (
+                    "[Sistema — invisível ao cliente: você escreveu que o horário está marcado, "
+                    "mas a ferramenta agendar NÃO devolveu ok neste turno. Nada foi marcado. "
+                    "Se o cliente já confirmou serviço/dia/hora, chame ver_horarios_livres e "
+                    "agendar agora. Se não, peça a confirmação. Nunca diga que marcou sem ok.]"
+                )}]})
+                try:
+                    resposta = self._rodar_ia(instrucoes, hist, telefone, modo_dono=modo_dono)
+                except ErroIA:
+                    resposta = ""
+                if _RX_AFIRMA_MARCOU.search(resposta or "") and (
+                    _resultado_marcacao(hist[inicio_turno:]) != "ok"
+                ):
+                    resposta = ("Só confirmando antes de fechar: me fala o serviço, o dia e o "
+                                "horário que você quer que eu verifico e marco agora?")
+            respostas_prontas.limpar_rascunho(telefone)
+
             apagou = any(p.get("functionCall", {}).get("name") == "apagar_meus_dados"
                          for h in hist[inicio_turno:] for p in h["parts"])
             if not apagou:  # se o cliente pediu para apagar os dados, não guarda nem a conversa
@@ -363,9 +413,14 @@ class Atendente:
         finally:
             trava.release()
 
-    def _rodar_ia(self, instrucoes: str, hist: list[dict], telefone: str) -> str:
+    def _rodar_ia(self, instrucoes: str, hist: list[dict], telefone: str,
+                  *, modo_dono: bool = False) -> str:
+        decl = ferramentas.declaracoes(modo_dono)
+        limite = time.monotonic() + PRAZO_TURNO_SEG
         for _ in range(MAX_RODADAS_FERRAMENTA):
-            conteudo = self.ia.gerar(instrucoes, hist, ferramentas.DECLARACOES)
+            if time.monotonic() > limite:
+                raise ErroIA("Turno passou do prazo — responde no modo reserva")
+            conteudo = self.ia.gerar(instrucoes, hist, decl)
             # Guarda campos aceitos pela API (inclui thoughtSignature do functionCall)
             parts = [lp for p in conteudo.get("parts") or [] if (lp := _limpar_part(p))]
             hist.append({"role": "model", "parts": parts})

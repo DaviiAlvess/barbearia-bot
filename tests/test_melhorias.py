@@ -1,0 +1,289 @@
+"""Defeitos corrigidos: datas/horas/serviços que o cliente fala, privacidade das
+ferramentas do dono, marcação dupla, IA dizendo que marcou sem marcar e o modo
+reserva (sem Gemini) marcando horário de verdade."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_bot import SABADO, TEL, FakeIA, ambiente  # noqa: E402,F401
+
+from barbearia import agenda, contexto_conversa, db, ferramentas, respostas_prontas  # noqa: E402
+from barbearia.atendente import Atendente  # noqa: E402
+from barbearia.ia import ErroIA  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _sem_rascunho():
+    respostas_prontas._rascunhos.clear()
+    yield
+    respostas_prontas._rascunhos.clear()
+
+
+# ---------------- como o cliente fala ----------------
+@pytest.mark.parametrize("fala,data", [
+    ("amnh", "2026-11-20"), ("pra amanhã", "2026-11-20"), ("dia 25", "2026-11-25"),
+    ("25", "2026-11-25"), ("próxima sexta", "2026-11-20"), ("no sábado", SABADO),
+    ("daqui 2 dias", SABADO), ("fim de semana", SABADO), ("25/11 às 15h", "2026-11-25"),
+    ("quinta que vem", "2026-11-26"), ("dia 5", "2026-12-05"),
+])
+def test_datas_faladas(fala, data):
+    assert agenda.interpretar_data(fala)["data"] == data
+
+
+@pytest.mark.parametrize("fala", ["ontem", "semana que vem", "quando", "31/02"])
+def test_datas_vagas_ou_passadas_pedem_esclarecimento(fala):
+    with pytest.raises(agenda.ErroAgenda):
+        agenda.interpretar_data(fala)
+
+
+@pytest.mark.parametrize("fala,hora", [
+    ("10 e meia", "10:30"), ("2 e 15", "14:15"), ("quinze horas", "15:00"),
+    ("9h30", "09:30"), ("meio dia e meia", "12:30"), ("às 4", "16:00"),
+    ("8 da noite", "20:00"), ("16hrs", "16:00"),
+])
+def test_horas_faladas(fala, hora):
+    assert agenda.interpretar_hora(fala)["hora"] == hora
+
+
+@pytest.mark.parametrize("fala,servico", [
+    ("corte+barba", "Corte + Barba"), ("Corte Barba", "Corte + Barba"),
+    ("barba e cabelo", "Corte + Barba"), ("cabelo", "Corte"), ("degradê", "Corte"),
+    ("cort", "Corte"), ("brba", "Barba"), ("sobrancelhas", "Sobrancelha"),
+    ("platinado", "Luzes / Platinado"), ("acabamento", "Pezinho (acabamento)"),
+])
+def test_servicos_falados(fala, servico):
+    assert agenda.achar_servico(fala) == servico
+
+
+@pytest.mark.parametrize("fala,barbeiro", [
+    ("Rafa", "Rafael"), ("com o Diego", "Diego"), ("tanto faz", None), ("qualquer um", None),
+])
+def test_barbeiro_falado(fala, barbeiro):
+    assert agenda.achar_barbeiro(fala) == barbeiro
+
+
+@pytest.mark.parametrize("texto,hora", [
+    ("quero marcar dia 1/12", None), ("quero uma barba", None), ("tenho 2 filhos", None),
+    ("sábado 10 e meia", "10:30"), ("pode ser 2 da tarde", "14:00"), ("15h", "15:00"),
+])
+def test_coach_nao_inventa_hora(texto, hora):
+    assert contexto_conversa._achar_hora(texto) == hora
+
+
+@pytest.mark.parametrize("texto,intencao", [
+    ("quero cancelar", "cancelar"), ("quero remarcar", "remarcar"),
+    ("dá pra trocar o horário pra sábado?", "remarcar"), ("não vou poder ir", "imprevisto"),
+    ("vou atrasar 10 min", "atraso"), ("qual o valor da barba", "preco"),
+    ("aceita cartão?", "pagamento"), ("é pra outra pessoa", "geral"),
+    ("quero falar com o dono", "humano"), ("que horas é meu horário?", "consultar"),
+])
+def test_intencoes(texto, intencao):
+    assert contexto_conversa._intencao(contexto_conversa._sem_acento(texto)) == intencao
+
+
+# ---------------- privacidade ----------------
+def test_cliente_nao_ve_agenda_dos_outros():
+    ferramentas.executar("agendar", {"nome_cliente": "Ana", "data": SABADO, "hora": "10:00",
+                                     "servico": "Corte"}, "5511900000001")
+    r = ferramentas.executar("quem_no_horario", {"data": SABADO, "hora": "10:00"}, TEL)
+    assert "erro" in r and "Ana" not in str(r)
+    r = ferramentas.executar("checar_horario", {"data": SABADO, "hora": "10:00",
+                                                "servico": "Corte"}, TEL)
+    assert "erro" in r
+    nomes = {d["name"] for d in ferramentas.declaracoes(False)}
+    assert not nomes & ferramentas.SO_DONO
+
+
+def test_ia_do_cliente_nao_recebe_ferramentas_do_dono():
+    ia = FakeIA(["Oi! Qual seu nome?"])
+    recebidas = []
+    gerar = ia.gerar
+    ia.gerar = lambda i, h, f: (recebidas.append({d["name"] for d in f}), gerar(i, h, f))[1]
+    Atendente(ia).responder(TEL, "oi")
+    assert recebidas and not recebidas[0] & ferramentas.SO_DONO
+
+
+# ---------------- marcação ----------------
+def test_mesmo_cliente_nao_fica_com_dois_horarios_colados():
+    base = {"data": SABADO, "hora": "10:00", "servico": "Corte"}
+    assert ferramentas.executar("agendar", {**base, "nome_cliente": "Davi"}, TEL)["ok"]
+    r = ferramentas.executar("agendar", {**base, "nome_cliente": "Davi", "hora": "10:15"}, TEL)
+    assert "já tem" in r["erro"]
+    # outra pessoa (filho) pelo mesmo número pode
+    assert ferramentas.executar("agendar", {**base, "nome_cliente": "Davi Jr"}, TEL)["ok"]
+
+
+def test_agendar_sem_nome_pede_nome():
+    r = ferramentas.executar("agendar", {"nome_cliente": "", "data": SABADO, "hora": "10:00",
+                                         "servico": "Corte"}, TEL)
+    assert "nome" in r["erro"].lower()
+
+
+def test_cancelar_aceita_id_com_hashtag_ou_sem_id():
+    r = ferramentas.executar("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "10:00",
+                                         "servico": "Corte"}, TEL)
+    assert ferramentas.executar("cancelar_agendamento", {"id": f"#{r['id']}"}, TEL)["ok"]
+    ferramentas.executar("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "11:00",
+                                     "servico": "Corte"}, TEL)
+    assert ferramentas.executar("cancelar_agendamento", {}, TEL)["ok"]
+
+
+def test_lista_de_espera_nao_duplica():
+    a = ferramentas.executar("entrar_lista_espera", {"data": SABADO, "servico": "Corte"}, TEL)
+    b = ferramentas.executar("entrar_lista_espera", {"data": SABADO, "servico": "corte"}, TEL)
+    assert a["ok"] and b.get("ja_estava")
+    with db.conexao() as con:
+        assert con.execute("SELECT COUNT(*) FROM lista_espera").fetchone()[0] == 1
+
+
+def test_falha_interna_de_ferramenta_nao_derruba_conversa(monkeypatch):
+    monkeypatch.setattr(agenda, "fidelidade", lambda t: 1 / 0)
+    r = ferramentas.executar("ver_fidelidade", {}, TEL)
+    assert "erro" in r
+
+
+# ---------------- IA dizendo que marcou sem marcar ----------------
+def test_ia_que_mente_que_marcou_e_corrigida():
+    ia = FakeIA([
+        "Pronto Davi, marquei seu corte sábado às 10:00!",   # mentira: não chamou agendar
+        ("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "10:00", "servico": "Corte"}),
+        "Fechado! Corte sábado às 10:00 com o Rafael.",
+    ])
+    baloes = Atendente(ia).responder(TEL, "sim, pode marcar")
+    assert "Fechado" in " ".join(baloes)
+    assert len(agenda.agendamentos_futuros(TEL)) == 1
+    # a correção foi pedida à IA
+    assert any("NÃO devolveu ok" in str(h) for h in ia.chamadas[1][1])
+
+
+def test_ia_que_insiste_na_mentira_vira_pergunta_segura():
+    ia = FakeIA(["Tá marcado, sábado 10:00!", "Já está agendado sim!"])
+    baloes = Atendente(ia).responder(TEL, "marca aí")
+    texto = " ".join(baloes)
+    assert "marcado" not in texto.lower() and "confirm" in texto.lower()
+    assert agenda.agendamentos_futuros(TEL) == []
+
+
+def test_resposta_sobre_horario_existente_nao_e_tratada_como_mentira():
+    ferramentas.executar("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "10:00",
+                                     "servico": "Corte"}, TEL)
+    ia = FakeIA(["Seu corte tá marcado sábado às 10:00 com o Rafael."])
+    baloes = Atendente(ia).responder(TEL, "que horas é meu horário?")
+    assert "10:00" in " ".join(baloes) and len(ia.chamadas) == 1
+
+
+# ---------------- sem Gemini: marca de verdade ----------------
+class IAFora:
+    def gerar(self, *a, **k):
+        raise ErroIA("HTTP 503: indisponível")
+
+
+class IASemCota:
+    def gerar(self, *a, **k):
+        raise ErroIA("HTTP 429: RESOURCE_EXHAUSTED quota")
+
+
+@pytest.mark.parametrize("ia", [IAFora(), IASemCota()])
+def test_sem_ia_o_cliente_ainda_consegue_marcar(ia):
+    at = Atendente(ia)
+    r1 = " ".join(at.responder(TEL, "quero marcar um corte sábado"))
+    assert "08:00" in r1 and "?" in r1          # horários reais da agenda
+    r2 = " ".join(at.responder(TEL, "10 e meia"))
+    assert "10:30" in r2 and "nome" in r2.lower()
+    r3 = " ".join(at.responder(TEL, "Davi"))
+    assert "Fechado" in r3 and "10:30" in r3
+    futuros = agenda.agendamentos_futuros(TEL)
+    assert len(futuros) == 1 and futuros[0]["hora"] == "10:30"
+    assert db.obter_cliente(TEL)["nome"] == "Davi"
+
+
+def test_sem_ia_cliente_conhecido_confirma_com_sim():
+    db.salvar_cliente(TEL, nome="Davi")
+    at = Atendente(IAFora())
+    r1 = " ".join(at.responder(TEL, "tem barba sábado às 15h?"))
+    assert "15:00" in r1
+    r2 = " ".join(at.responder(TEL, "sim"))
+    assert "Fechado" in r2
+    assert agenda.agendamentos_futuros(TEL)[0]["servico"] == "Barba"
+
+
+def test_sem_ia_horario_ocupado_oferece_os_mais_proximos():
+    for i, tel in enumerate(("5571900000001", "5571900000002")):
+        ferramentas.executar("agendar", {"nome_cliente": f"C{i}", "data": SABADO,
+                                         "hora": "10:00", "servico": "Corte"}, tel)
+    r = " ".join(Atendente(IAFora()).responder(TEL, "corte sábado 10h"))
+    assert "ocupado" in r and "09:30" in r and "10:30" in r
+
+
+def test_sem_ia_dia_fechado():
+    r = " ".join(Atendente(IAFora()).responder(TEL, "quero corte domingo"))
+    assert "não abre" in r
+
+
+# ---------------- WhatsApp ----------------
+def test_rajada_de_mensagens_vira_uma_resposta(monkeypatch):
+    import threading
+
+    import bot_whatsapp
+    recebidos = []
+    monkeypatch.setattr(bot_whatsapp, "AGRUPAR_SEG", 0.3)
+    monkeypatch.setattr(bot_whatsapp, "processar", lambda n, t, s, i: recebidos.append(t))
+    ts = [threading.Thread(target=bot_whatsapp.agrupar_e_processar, args=(TEL, m, 1, "x"))
+          for m in ("oi", "quero marcar", "sábado 15h")]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(recebidos) == 1
+    assert all(m in recebidos[0] for m in ("oi", "quero marcar", "sábado 15h"))
+
+
+@pytest.mark.parametrize("msg,texto", [
+    ({"ephemeralMessage": {"message": {"conversation": "quero marcar"}}}, "quero marcar"),
+    ({"viewOnceMessageV2": {"message": {"imageMessage": {"caption": "esse corte"}}}},
+     "esse corte"),
+    ({"editedMessage": {"message": {"protocolMessage": {
+        "editedMessage": {"conversation": "sábado 15h"}}}}}, "sábado 15h"),
+    ({"reactionMessage": {"text": "👍"}}, None),
+])
+def test_mensagens_embrulhadas_do_whatsapp(msg, texto):
+    from barbearia import evolution
+    assert evolution.extrair_texto_mensagem(msg) == texto
+
+
+def test_salao_sem_chave_gemini_ainda_atende(monkeypatch):
+    import bot_whatsapp
+    from barbearia import contas
+    monkeypatch.setattr(contas, "gemini_api_key", lambda *a, **k: "")
+    at = bot_whatsapp._atendente(1, "barbearia")
+    r = " ".join(at.responder(TEL, "corte sábado às 9"))
+    assert "09:00" in r
+
+
+def test_audio_sem_ia_pede_para_escrever():
+    r = " ".join(Atendente(IAFora()).responder(
+        TEL, "[o cliente mandou um áudio que você não consegue ouvir; peça com jeito para escrever]"))
+    assert "áudio" in r and ("escreve" in r or "escrito" in r)
+
+
+def test_gemini_fora_do_ar_desiste_rapido(monkeypatch):
+    import time
+
+    import requests
+
+    from barbearia import ia as ia_mod
+
+    def cai(*a, **k):
+        time.sleep(0.05)
+        raise requests.ConnectionError("sem rede")
+
+    monkeypatch.setattr(ia_mod.requests, "post", cai)
+    monkeypatch.setattr(ia_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ia_mod, "PRAZO_TOTAL_SEG", 3.5)
+    t0 = time.monotonic()
+    with pytest.raises(ErroIA):
+        ia_mod.Gemini(api_key="x").gerar("i", [{"role": "user", "parts": [{"text": "oi"}]}], [])
+    assert time.monotonic() - t0 < 5

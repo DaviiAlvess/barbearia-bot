@@ -18,6 +18,9 @@ FALLBACKS = [
     "gemini-2.5-flash",
     "gemini-flash-latest",
 ]
+# Teto de espera por chamada (todas as tentativas e modelos somados). Passou disso,
+# o atendente responde no modo reserva em vez de deixar o cliente no vácuo.
+PRAZO_TOTAL_SEG = float(os.getenv("GEMINI_PRAZO_SEG", "40"))
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
 
 
@@ -131,6 +134,7 @@ class Gemini:
     def gerar(self, instrucoes, historico, ferramentas):
         """Retorna o 'content' do modelo: {"role": "model", "parts": [...]}"""
         ultimo_erro = None
+        limite = time.monotonic() + PRAZO_TOTAL_SEG
         candidatos = self._modelos_candidatos()
         i = 0
         while i < len(candidatos):
@@ -140,11 +144,14 @@ class Gemini:
             for com_thinking in (False, True):
                 corpo = self._montar_corpo(instrucoes, historico, ferramentas, com_thinking)
                 for tentativa in range(3):
+                    resta = limite - time.monotonic()
+                    if resta < 3:
+                        raise ErroIA(f"Prazo esgotado ({PRAZO_TOTAL_SEG:.0f}s): {ultimo_erro}")
                     try:
                         r = requests.post(
                             URL.format(modelo=modelo),
                             headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
-                            json=corpo, timeout=35,
+                            json=corpo, timeout=min(35, resta),
                         )
                         if r.status_code == 200:
                             if modelo != self.modelo:

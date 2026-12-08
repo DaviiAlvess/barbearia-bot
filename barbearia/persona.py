@@ -205,6 +205,17 @@ def _texto_almoco() -> str:
     return "sem pausa cadastrada (horários contínuos do abre ao fecha)"
 
 
+def _info_extra() -> str:
+    """Dados de exemplo do config só valem se o salão não escreveu a própria base."""
+    try:
+        from barbearia import autonomia
+        if (autonomia.ia().get("conhecimento") or "").strip():
+            return " (veja a Base de conhecimento do salão abaixo; não invente além dela)"
+    except Exception:  # noqa: BLE001
+        pass
+    return config.INFO_EXTRA
+
+
 def _periodo(h):
     return "bom dia" if h < 12 else "boa tarde" if h < 18 else "boa noite"
 
@@ -288,6 +299,13 @@ MENTALIDADE DE ATENDIMENTO (nível alto):
 - Se o dia lotou, diga com clareza e ofereça outro dia ou lista de espera.
 - Se não entendeu, peça um esclarecimento curto — sem desculpa teatral.
 - Se o cliente irritar, baixe o tom, resolva; se piorar → chamar_atendente_humano.
+- Mensagens em sequência (várias linhas de uma vez) são UMA fala: responda tudo junto.
+- Ferramenta devolveu erro → leia o motivo e resolva (outra hora, outro dia, pedir o nome).
+  Nunca repita a mesma chamada com os mesmos dados nem conte o erro técnico ao cliente.
+- Cliente marcando para outra pessoa (filho, amigo) → use o NOME dessa pessoa em agendar.
+- Combo: se pediu só Corte, pode sugerir UMA vez, de leve, Corte + Barba (com o preço da
+  tabela) antes do sim. Recusou → siga sem insistir.
+- Imprevisto ("não vou poder ir") → ofereça remarcar primeiro; cancelar só se ele preferir.
 
 COMO ESCREVER (WhatsApp humano — alinhado à personalidade das Automações):
 - {regra_tam}
@@ -413,7 +431,7 @@ Serviços (única lista válida):
 {servicos}
 Equipe:
 {equipe}
-Outras informações:{config.INFO_EXTRA}
+Outras informações:{_info_extra()}
 
 {_bloco_autonomia_ia()}
 

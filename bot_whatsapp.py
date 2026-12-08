@@ -13,6 +13,7 @@ Rodar:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import secrets
 import threading
@@ -53,7 +54,12 @@ except Exception:  # noqa: BLE001
 
 _vistos: OrderedDict[str, None] = OrderedDict()
 _VISTOS_MAX = 2000
-_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="wa")
+_pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="wa")
+# Cliente costuma mandar em rajada ("oi" / "quero marcar" / "sábado 15h").
+# Junta o que chegar nesse intervalo e responde UMA vez, com tudo em mente.
+AGRUPAR_SEG = float(os.getenv("AGRUPAR_MENSAGENS_SEG", "2.5"))
+_rajadas: dict[tuple[int, str], list[str]] = {}
+_trava_rajadas = threading.Lock()
 
 _FROME_MARCACAO = re.compile(
     r"\b(marcar|marca|agendar|agenda|hor[aá]rio|reserva|reservar|"
@@ -122,26 +128,43 @@ def _enviar_salao(salao_id: int, instance: str):
     return enviar
 
 
+class _SemIA:
+    """Salão sem chave Gemini: o Atendente cai no modo reserva, que ainda
+    consulta a agenda real e marca horário (em vez de responder 'repete?')."""
+
+    def __init__(self, salao_id: int):
+        self.salao_id = salao_id
+
+    def gerar(self, *_a, **_k):
+        raise ErroIA(f"Salão {self.salao_id} sem chave Gemini.")
+
+
 def _atendente(salao_id: int, instance: str) -> Atendente:
     key = contas.gemini_api_key(salao_id)
     if not key:
-        raise ErroIA(
-            f"Salão {salao_id} sem chave Gemini. Cadastre em Salão / Admin.",
-        )
+        log.warning("Salão %s sem chave Gemini — atendendo no modo reserva", salao_id)
+        return Atendente(_SemIA(salao_id), enviar=_enviar_salao(salao_id, instance))
     return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
 
 
 def _atendente_programadas(salao_id: int, instance: str) -> Atendente:
     """Lembretes/retenção/clube não precisam de Gemini — só de WhatsApp."""
-    key = contas.gemini_api_key(salao_id)
-    if key:
-        return Atendente(Gemini(api_key=key), enviar=_enviar_salao(salao_id, instance))
+    return _atendente(salao_id, instance)
 
-    class _SemIA:
-        def responder(self, *_a, **_k):
-            raise ErroIA(f"Salão {salao_id} sem chave Gemini.")
 
-    return Atendente(_SemIA(), enviar=_enviar_salao(salao_id, instance))
+def agrupar_e_processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
+    """Primeira mensagem da rajada espera AGRUPAR_SEG; as seguintes só entram no balde."""
+    chave = (int(salao_id), numero)
+    with _trava_rajadas:
+        if chave in _rajadas:
+            _rajadas[chave].append(texto)
+            return
+        _rajadas[chave] = [texto]
+    if AGRUPAR_SEG > 0:
+        time.sleep(AGRUPAR_SEG)
+    with _trava_rajadas:
+        textos = _rajadas.pop(chave, [texto])
+    processar(numero, "\n".join(t for t in textos if t), salao_id, instance)
 
 
 def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
@@ -157,7 +180,6 @@ def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
                 db.salvar_wa_conectado(wa)
         except Exception:  # noqa: BLE001
             log.debug("Não gravou wa_numero da conversa %s", numero, exc_info=True)
-        time.sleep(0.15)  # agrupa rajada curta sem atrasar a resposta
         bot = _atendente(salao_id, instance)
         digitando = partial(evo.digitando, delay_ms=350, instance=instance)
         try:
@@ -379,7 +401,10 @@ def tratar_mensagem(payload: dict) -> None:
                     "Comando # de %s ignorado (dono cadastrado=%s)",
                     numero, telefone_dono() or "(vazio)",
                 )
-            _pool.submit(processar, numero, texto, salao_id, instance)
+            if texto.startswith("#"):
+                _pool.submit(processar, numero, texto, salao_id, instance)
+            else:
+                _pool.submit(agrupar_e_processar, numero, texto, salao_id, instance)
         finally:
             tenancy.limpar_salao(token)
     except Exception:  # noqa: BLE001
