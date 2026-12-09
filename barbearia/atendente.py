@@ -424,7 +424,11 @@ class Atendente:
                 desvio = guardrails.classificar_entrada(texto)
                 if desvio:  # não gasta IA nem arrisca: volta pro assunto da barbearia
                     log.warning("Entrada barrada (%s) de %s: %r", desvio, telefone, texto[:120])
-                    return [guardrails.resposta_redirecionamento()]
+                    db.registrar_sinalizacao(
+                        telefone, "Tentou mudar as regras" if desvio == "injecao" else "Assunto fora da barbearia",
+                        texto,
+                    )
+                    return [guardrails.resposta_redirecionamento(telefone, desvio)]
             instrucoes = persona.montar(
                 cliente,
                 db.ultimo_atendimento(telefone),
@@ -433,6 +437,11 @@ class Atendente:
                 modo_dono=modo_dono,
             )
             inicio_turno = len(hist)
+            ultima_bot = next(
+                (str(p.get("text")) for h in reversed(hist) if h.get("role") == "model"
+                 for p in (h.get("parts") or []) if p.get("text")), "",
+            )
+            ferramentas.iniciar_turno(telefone, texto, ultima_bot)
             hist.append({"role": "user", "parts": [{"text": texto_ia}]})
 
             try:
@@ -467,6 +476,7 @@ class Atendente:
                 res_marc == "erro" or _cita_horario_nao_marcado(resposta or "", pendentes)
             ):
                 log.warning("IA afirmou marcação sem ok da ferramenta (%s): %r", telefone, resposta)
+                db.registrar_sinalizacao(telefone, "IA disse que marcou sem marcar", resposta)
                 hist.append({"role": "user", "parts": [{"text": (
                     "[Sistema — invisível ao cliente: você escreveu que o horário está marcado, "
                     "mas a ferramenta agendar NÃO devolveu ok neste turno. Nada foi marcado. "
@@ -488,6 +498,7 @@ class Atendente:
                 motivo_fato = guardrails.conferir_fatos(resposta, _base_fatos(hist, pendentes, inicio_turno))
                 if motivo_fato:
                     log.warning("Resposta com fato inventado (%s) %s: %r", motivo_fato, telefone, resposta)
+                    db.registrar_sinalizacao(telefone, f"IA inventou: {motivo_fato}", resposta)
                     hist.append({"role": "user", "parts": [{"text": (
                         f"[Sistema — invisível ao cliente: sua resposta citou algo que não existe "
                         f"({motivo_fato}). Use SOMENTE preços da tabela e horários que as ferramentas "
@@ -512,13 +523,17 @@ class Atendente:
                         return baloes
             respostas_prontas.limpar_rascunho(telefone)
 
-            apagou = any(p.get("functionCall", {}).get("name") == "apagar_meus_dados"
-                         for h in hist[inicio_turno:] for p in h["parts"])
+            apagou = any(
+                (p.get("functionResponse") or {}).get("name") == "apagar_meus_dados"
+                and ((p.get("functionResponse") or {}).get("response") or {}).get("ok") is not False
+                for h in hist[inicio_turno:] for p in h["parts"]
+            )
             if not apagou:  # se o cliente pediu para apagar os dados, não guarda nem a conversa
                 db.salvar_conversa(telefone, _cortar_historico(hist), agora)
-            limpa = humanizar.respeitar_estilo(
-                humanizar.suavizar_tom(guardrails.sanitizar_resposta(resposta))
-            )
+            filtrada = guardrails.sanitizar_resposta(resposta, telefone=telefone)
+            if filtrada != resposta:
+                db.registrar_sinalizacao(telefone, "Resposta da IA trocada pelo filtro", resposta)
+            limpa = humanizar.respeitar_estilo(humanizar.suavizar_tom(filtrada))
             baloes = humanizar.em_baloes(limpa)
             if not baloes:
                 # modelo devolveu vazio: resposta pronta da situação
@@ -534,6 +549,7 @@ class Atendente:
                 return baloes
             return baloes
         finally:
+            ferramentas.encerrar_turno(telefone)
             trava.release()
 
     def _rodar_ia(self, instrucoes: str, hist: list[dict], telefone: str,

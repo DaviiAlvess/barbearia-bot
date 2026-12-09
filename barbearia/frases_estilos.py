@@ -33,6 +33,15 @@ PROFISSIONAL: dict[str, list[str]] = {
         "Certo{s}, já avisei a equipe. Em instantes alguém responde por aqui.",
         "Entendido{s}. Encaminhei para a equipe; logo retornamos.",
     ],
+    "fora_escopo": [
+        "Esse assunto foge ao que posso tratar por aqui{s}. Posso ajudar com horários, serviços e valores da barbearia.",
+        "Desculpe{s}, por aqui atendo apenas assuntos da barbearia. Gostaria de verificar um horário?",
+    ],
+    "desvio_regras": [
+        "Não é possível alterar isso por aqui{s}. Condições especiais são tratadas diretamente com a equipe. "
+        "Gostaria de verificar um horário?",
+        "Desculpe{s}, não posso modificar valores ou regras. Posso chamar alguém da equipe, se preferir.",
+    ],
     "audio": [
         "{periodo}{s}. Por aqui não consigo ouvir áudios. Poderia escrever sua mensagem, por favor?",
         "Desculpe{s}, não consigo abrir áudios. Pode enviar por escrito, por favor?",
@@ -281,6 +290,14 @@ DESCONTRAIDO: dict[str, list[str]] = {
     ],
     "remarcado": [
         "Trocado{s}! 🔁 Agora é {servico_min} {dia} às {hora} com o {barbeiro}.",
+    ],
+    "fora_escopo": [
+        "Haha{s}, nisso eu não entro não 😅 Aqui é papo de barbearia: horário, serviço e preço. Bora marcar?",
+        "Esse papo eu passo{s} 😄 Meu negócio é a barbearia: agenda e corte. Quer ver um horário?",
+    ],
+    "desvio_regras": [
+        "Isso eu não consigo mexer{s} 😅 Desconto e exceção só com a equipe. Quer que eu chame alguém?",
+        "Aí não dá{s}, regra é regra por aqui 😄 Mas posso ver um horário bom pra você!",
     ],
     "audio": [
         "Opa{s}, áudio não abre aqui 😅 Manda escrito que eu resolvo rapidinho!",

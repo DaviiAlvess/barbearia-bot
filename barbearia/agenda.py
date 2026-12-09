@@ -1448,8 +1448,13 @@ def registrar_avaliacao(telefone, nota, comentario=None):
         ).fetchone()
         if not row:
             raise ErroAgenda("Não achei atendimento recente desse cliente para avaliar.")
-        con.execute("UPDATE agendamentos SET nota = ?, comentario = ? WHERE salao_id = ? AND id = ?",
-                    (nota, comentario, sid, row["id"]))
+        con.execute(
+            "UPDATE agendamentos SET nota = ?, comentario = ?, "
+            "presenca = COALESCE(presenca, 'veio'), "
+            "presenca_origem = COALESCE(presenca_origem, 'avaliacao') "
+            "WHERE salao_id = ? AND id = ?",
+            (nota, comentario, sid, row["id"]),
+        )
     return {"ok": True, "barbeiro": row["barbeiro"], "nota": nota}
 
 
@@ -1519,6 +1524,84 @@ def marcar_falta(agendamento_id: int) -> dict:
     return {"ok": True, "id": agendamento_id, "telefone": row["telefone"],
             "nome": row["nome_cliente"], "faltas": n, "servico": row["servico"],
             "barbeiro": row["barbeiro"]}
+
+
+# ---------- presença: o cliente veio, faltou ou não foi atendido? ----------
+PRESENCAS = ("veio", "faltou", "nao_atendido")
+
+
+def marcar_presenca(agendamento_id: int, resultado: str, origem: str = "manual") -> dict:
+    """Registra o que aconteceu. 'faltou' conta falta do cliente; 'nao_atendido' não conta."""
+    if resultado not in PRESENCAS:
+        raise ErroAgenda("Resultado inválido.")
+    if resultado == "faltou":
+        r = marcar_falta(agendamento_id)
+        _gravar_presenca(agendamento_id, "faltou", origem)
+        return {**r, "presenca": "faltou"}
+    with db.conexao(imediata=True) as con:
+        row = con.execute(
+            """SELECT id, telefone, status, inicio FROM agendamentos
+               WHERE salao_id = ? AND id = ? AND status IN ('confirmado', 'pendente')""",
+            (_sid(), agendamento_id),
+        ).fetchone()
+        if not row:
+            raise ErroAgenda("Agendamento não encontrado ou já resolvido.")
+        if resultado == "veio":
+            con.execute(
+                "UPDATE agendamentos SET presenca = 'veio', presenca_origem = ?, status = 'confirmado' "
+                "WHERE salao_id = ? AND id = ?",
+                (origem, _sid(), agendamento_id),
+            )
+        else:  # nao_atendido: sai da receita e da lista de pendências, sem punir o cliente
+            con.execute(
+                "UPDATE agendamentos SET presenca = 'nao_atendido', presenca_origem = ?, status = 'cancelado' "
+                "WHERE salao_id = ? AND id = ?",
+                (origem, _sid(), agendamento_id),
+            )
+    return {"ok": True, "id": agendamento_id, "telefone": row["telefone"], "presenca": resultado}
+
+
+def _gravar_presenca(agendamento_id: int, resultado: str, origem: str) -> None:
+    with db.conexao() as con:
+        con.execute(
+            "UPDATE agendamentos SET presenca = ?, presenca_origem = ? WHERE salao_id = ? AND id = ?",
+            (resultado, origem, _sid(), agendamento_id),
+        )
+
+
+def presenca_automatica() -> int:
+    """Marca 'veio' só onde há PROVA: o cliente já avaliou o atendimento (nota) depois do horário.
+
+    Sem prova, o horário fica pendente para o dono/barbeiro confirmar na agenda.
+    """
+    with db.conexao() as con:
+        cur = con.execute(
+            """UPDATE agendamentos SET presenca = 'veio', presenca_origem = 'avaliacao'
+               WHERE salao_id = ? AND status = 'confirmado' AND presenca IS NULL
+                 AND nota IS NOT NULL AND fim < ?""",
+            (_sid(), agora().strftime(FMT)),
+        )
+        return cur.rowcount or 0
+
+
+def pendentes_de_presenca(dias: int = 14, barbeiro: str | None = None, limite: int = 40) -> list[dict]:
+    """Horários que já passaram e ninguém confirmou se o cliente veio. Do mais antigo ao mais recente."""
+    presenca_automatica()
+    desde = (agora() - timedelta(days=max(1, min(int(dias), 90)))).strftime(FMT)
+    sql = (
+        """SELECT id, telefone, nome_cliente, barbeiro, servico, preco, inicio, fim
+           FROM agendamentos
+           WHERE salao_id = ? AND status = 'confirmado' AND presenca IS NULL
+             AND fim < ? AND inicio >= ?"""
+    )
+    args: list = [_sid(), agora().strftime(FMT), desde]
+    if barbeiro:
+        sql += " AND barbeiro = ?"
+        args.append(barbeiro)
+    sql += " ORDER BY inicio LIMIT ?"
+    args.append(max(1, min(int(limite), 100)))
+    with db.conexao() as con:
+        return [dict(r) for r in con.execute(sql, args).fetchall()]
 
 
 def _minutos_do_servico(nome_servico: str) -> int:
@@ -1640,7 +1723,7 @@ def historico_recente(dias: int = 45, *, limite: int = 80) -> list[dict]:
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, telefone, nome_cliente, barbeiro, servico, preco,
-                      inicio, fim, status, pedido_avaliacao, nota
+                      inicio, fim, status, pedido_avaliacao, nota, presenca
                FROM agendamentos
                WHERE salao_id = ?
                  AND inicio >= ?
@@ -1662,9 +1745,12 @@ def historico_recente(dias: int = 45, *, limite: int = 80) -> list[dict]:
         elif st == "cancelado":
             item["rotulo"] = "Cancelou"
             item["classe"] = "cancelou"
-        else:
+        elif item.get("presenca") == "veio":
             item["rotulo"] = "Atendido"
             item["classe"] = "atendido"
+        else:
+            item["rotulo"] = "Falta confirmar"
+            item["classe"] = "confirmar"
         saida.append(item)
     return saida
 

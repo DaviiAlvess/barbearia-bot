@@ -287,6 +287,9 @@ def test_historico_recente_atendido_falta_cancelou(monkeypatch):
     monkeypatch.setattr(agenda, "agora", lambda: datetime(2026, 11, 19, 12, 0))
     hist = agenda.historico_recente(45)
     rotulos = {i["id"]: i["rotulo"] for i in hist}
+    assert rotulos[feito["id"]] == "Falta confirmar"  # ninguém confirmou ainda
+    agenda.marcar_presenca(feito["id"], "veio")
+    rotulos = {i["id"]: i["rotulo"] for i in agenda.historico_recente(45)}
     assert rotulos[feito["id"]] == "Atendido"
     assert rotulos[falta["id"]] == "Faltou"
     assert rotulos[cancel["id"]] == "Cancelou"
@@ -1063,11 +1066,18 @@ def test_persona_sempre_ve_agendamentos_pendentes():
 
 
 def test_apagar_dados(monkeypatch):
-    ia = FakeIA([("apagar_meus_dados", {}), "Pronto, apaguei seus dados. Qualquer coisa é só chamar!"])
+    ia = FakeIA([
+        ("apagar_meus_dados", {}),  # 1ª vez: o servidor barra, ninguém confirmou ainda
+        "Vou apagar seus dados e horários. Confirma?",
+        ("apagar_meus_dados", {}),
+        "Pronto, apaguei seus dados. Qualquer coisa é só chamar!",
+    ])
     bot = Atendente(ia)
     agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
     db.salvar_cliente(TEL, nome="Ana")
-    bot.responder(TEL, "quero apagar meus dados, pode confirmar")
+    bot.responder(TEL, "quero apagar meus dados")
+    assert db.obter_cliente(TEL) is not None  # não apagou sem o "sim"
+    bot.responder(TEL, "sim")
     assert db.obter_cliente(TEL) is None
     assert db.carregar_conversa(TEL)[0] == []
     assert agenda.agendamentos_futuros(TEL) == []

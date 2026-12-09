@@ -451,6 +451,15 @@ td small{color:var(--muted)}
 .selo-clube{background:var(--navy-soft);color:var(--navy)}
 .selo-atraso{background:#f8e8e8;color:var(--danger)}
 .selo-falta{background:#eee;color:var(--muted)}
+.selo-ok{background:#e3f4e6;color:#1f6b33}
+.presenca-card{border-left:4px solid var(--accent,#c9a227)}
+.presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
+.presenca-lista li,.sinal-lista li{display:flex;gap:10px;justify-content:space-between;align-items:center;
+  flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line,#eee)}
+.presenca-lista small,.sinal-lista small{display:block;color:var(--muted)}
+.presenca-botoes{display:flex;gap:6px;flex-wrap:wrap}
+.sinal-lista li.novo{background:#fff8e1}
+.sinal-lista .trecho{margin-top:4px;font-size:.92em;word-break:break-word}
 .total{font-size:1.05rem;font-weight:700;margin:4px 0 12px}
 .toggle-row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:8px 0 12px}
 .toggle-row label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;
@@ -1027,6 +1036,15 @@ def erro_agenda(_request, exc: agenda.ErroAgenda):
     return pagina("Erro", f"<div class=card><p>⚠️ {e(str(exc))}</p><a href=/>Voltar</a></div>")
 
 
+def _sinalizacoes_novas() -> int:
+    try:
+        if tenancy.salao_id(obrigatorio=False) is None:
+            return 0
+        return db.contar_sinalizacoes_novas()
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def _link_nav(href: str, rotulo: str, caminho: str, *, sair: bool = False) -> str:
     classes = []
     if sair:
@@ -1092,6 +1110,11 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             '<span class="nav-grupo">Autonomia</span>',
             _link_nav("/configuracoes", "Automações", caminho),
             _link_nav("/respostas", "Respostas prontas", caminho),
+            _link_nav(
+                "/sinalizadas",
+                "Alertas do bot" + (f" ({_n_sinal})" if (_n_sinal := _sinalizacoes_novas()) else ""),
+                caminho,
+            ),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
@@ -1539,6 +1562,45 @@ def sair():
     return resp
 
 
+def _card_presenca(user: dict[str, Any], d) -> str:
+    """'Como foi o atendimento?': horários que já passaram sem ninguém confirmar se o cliente veio."""
+    try:
+        fixo = _barbeiro_fixo(user)
+        itens = agenda.pendentes_de_presenca(barbeiro=fixo)
+    except HTTPException:
+        return ""
+    if not itens:
+        return ""
+    linhas = []
+    for i in itens:
+        quando = str(i["inicio"])
+        dia = f"{quando[8:10]}/{quando[5:7]}"
+        def _b(resultado: str, rotulo: str, cls: str = "", i=i) -> str:
+            c = f' class="{cls}"' if cls else ""
+            return (
+                f'<form method=post action=/agenda/presenca style="display:inline">'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=resultado value={resultado}>'
+                f'<input type=hidden name=data value={d.isoformat()}>'
+                f'<button{c} type=submit>{rotulo}</button></form>'
+            )
+        linhas.append(
+            "<li>"
+            f'<div><b>{e(i["nome_cliente"] or "Cliente")}</b> · {e(i["servico"])}'
+            f'<small> {dia} às {quando[11:16]} · {e(i["barbeiro"])}</small></div>'
+            f'<div class="presenca-botoes">{_b("veio", "Atendeu")}'
+            f'{_b("faltou", "Faltou", "btn-leve")}{_b("nao_atendido", "Não atendido", "btn-leve")}</div>'
+            "</li>"
+        )
+    return f"""
+    <div class="card presenca-card">
+      <h3>Como foi o atendimento?</h3>
+      <p class=vazio>Confirme o que aconteceu — assim o faturamento e as faltas ficam certos.
+      Quando o cliente avalia pelo WhatsApp, eu marco “Atendeu” sozinho.</p>
+      <ul class="presenca-lista">{"".join(linhas)}</ul>
+    </div>"""
+
+
 def _card_pendencias() -> str:
     """Checklist do salão: o que falta pro bot atender direito (some quando está tudo ok)."""
     pend = contas.pendencias()
@@ -1592,6 +1654,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             )
         if faltas:
             selos.append(f'<span class="selo selo-falta">{faltas} falta(s)</span>')
+        if i.get("presenca") == "veio":
+            selos.append('<span class="selo selo-ok">Veio ✓</span>')
         selos_html = (" ".join(selos) + " ") if selos else ""
         # barbeiro vê a agenda toda, mas só age nos próprios horários
         pode_agir = (
@@ -1855,6 +1919,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
           <p class=vazio>Se ligado em Automações, ao abrir vaga (cancelamento ou falta) o bot avisa.
           Você também pode chamar pelo WhatsApp.</p>
         </div>"""
+    corpo = _card_presenca(user, d) + corpo
     if user.get("papel") == "dono":
         corpo = _card_pendencias() + corpo
     return pagina("Agenda", corpo)
@@ -2126,6 +2191,54 @@ def agenda_avisar_atraso(
         )
     _enviar_whats_cliente(nxt["telefone"], txt.strip())
     return RedirectResponse(f"/?data={quote(data)}&ok=marcado", status_code=303)
+
+
+@app.post("/agenda/presenca")
+def agenda_presenca(
+    id: int = Form(...), resultado: str = Form(...), data: str = Form(""),
+    user: dict[str, Any] = Depends(autenticar),
+):
+    _agendamento_permitido(user, id)  # barbeiro só mexe nos próprios horários
+    destino = f"/?data={quote(data)}" if data else "/"
+    try:
+        agenda.marcar_presenca(id, resultado, origem="barbeiro" if user.get("papel") == "barbeiro" else "dono")
+    except agenda.ErroAgenda as exc:
+        sep = "&" if "?" in destino else "?"
+        return RedirectResponse(f"{destino}{sep}erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse(destino, status_code=303)
+
+
+@app.get("/sinalizadas", dependencies=[Depends(autenticar_dono)])
+def ver_sinalizadas():
+    itens = db.listar_sinalizacoes()
+    novas = sum(1 for i in itens if not i["visto"])
+    if itens:
+        linhas = "".join(
+            f'<li class="{"" if i["visto"] else "novo"}"><div><b>{e(i["motivo"])}</b>'
+            f'<small> {e(str(i["criado_em"])[:16])} · {e(_tel_bonito(i["telefone"]) if i["telefone"] else "—")}</small>'
+            f'<div class="trecho">{e(i["trecho"])}</div></div></li>'
+            for i in itens
+        )
+        miolo = f"<ul class=sinal-lista>{linhas}</ul>"
+    else:
+        miolo = "<p class=vazio>Nada sinalizado. Quando o bot barrar ou corrigir algo, aparece aqui.</p>"
+    botao = (
+        '<form method=post action=/sinalizadas/vistas><button class="btn-leve" type=submit>'
+        f"Marcar {novas} como vistas</button></form>" if novas else ""
+    )
+    return pagina("Alertas do bot", f"""
+    <div class=card>
+      <h3>Alertas do bot</h3>
+      <p class=vazio>O que o filtro do bot barrou ou corrigiu: tentativa de mudar as regras, assunto fora
+      da barbearia, preço ou horário que não existe. Nenhum cliente recebeu a resposta errada.</p>
+      {botao}{miolo}
+    </div>""")
+
+
+@app.post("/sinalizadas/vistas", dependencies=[Depends(autenticar_dono)])
+def sinalizadas_vistas():
+    db.marcar_sinalizacoes_vistas()
+    return RedirectResponse("/sinalizadas", status_code=303)
 
 
 @app.post("/agenda/falta")

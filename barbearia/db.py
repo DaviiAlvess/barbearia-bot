@@ -107,6 +107,17 @@ CREATE INDEX IF NOT EXISTS idx_ag_salao_telefone ON agendamentos (salao_id, tele
 
 {_DDL_CONVERSAS};
 
+CREATE TABLE IF NOT EXISTS sinalizacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL DEFAULT 1,
+    telefone TEXT NOT NULL DEFAULT '',
+    motivo TEXT NOT NULL,
+    trecho TEXT NOT NULL DEFAULT '',
+    visto INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_sinal_salao ON sinalizacoes (salao_id, visto, id);
+
 CREATE TABLE IF NOT EXISTS lista_espera (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     salao_id INTEGER NOT NULL DEFAULT 1,
@@ -243,7 +254,9 @@ MIGRACOES = {
                      "nota": "INTEGER", "comentario": "TEXT",
                      "google_event_id": "TEXT",
                      "observacoes": "TEXT",
-                     "finalizado_em": "TEXT"},
+                     "finalizado_em": "TEXT",
+                     # veio | faltou | nao_atendido — NULL = ainda ninguém confirmou
+                     "presenca": "TEXT", "presenca_origem": "TEXT"},
     "saloes": {
         "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
         "evolution_instance": "TEXT NOT NULL DEFAULT ''",
@@ -1880,3 +1893,44 @@ def membro_clube_por_telefone(telefone: str) -> dict[str, Any] | None:
             (_sid(), telefone),
         ).fetchone()
         return dict(row) if row else None
+
+
+# ---------- conversas sinalizadas (o que o filtro do bot barrou/corrigiu) ----------
+def registrar_sinalizacao(telefone: str, motivo: str, trecho: str = "") -> None:
+    """Guarda para o dono revisar. Nunca derruba o atendimento."""
+    try:
+        with conexao() as con:
+            con.execute(
+                "INSERT INTO sinalizacoes (salao_id, telefone, motivo, trecho) VALUES (?, ?, ?, ?)",
+                (_sid(), telefone or "", (motivo or "")[:60], (trecho or "")[:300]),
+            )
+            # mantém só as 300 mais recentes por salão
+            con.execute(
+                """DELETE FROM sinalizacoes WHERE salao_id = ? AND id NOT IN
+                   (SELECT id FROM sinalizacoes WHERE salao_id = ? ORDER BY id DESC LIMIT 300)""",
+                (_sid(), _sid()),
+            )
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("Falha ao registrar sinalização", exc_info=True)
+
+
+def listar_sinalizacoes(limite: int = 60) -> list[dict]:
+    with conexao() as con:
+        rows = con.execute(
+            "SELECT * FROM sinalizacoes WHERE salao_id = ? ORDER BY id DESC LIMIT ?",
+            (_sid(), max(1, min(int(limite), 300))),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def contar_sinalizacoes_novas() -> int:
+    with conexao() as con:
+        r = con.execute(
+            "SELECT COUNT(*) AS n FROM sinalizacoes WHERE salao_id = ? AND visto = 0", (_sid(),),
+        ).fetchone()
+    return int(r["n"] if r else 0)
+
+
+def marcar_sinalizacoes_vistas() -> None:
+    with conexao() as con:
+        con.execute("UPDATE sinalizacoes SET visto = 1 WHERE salao_id = ?", (_sid(),))

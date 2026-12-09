@@ -111,3 +111,19 @@ docker compose pull && docker compose up -d --build   # atualizar
 | Containers param ao sair do SSH | `loginctl show-user barbearia \| grep Linger` deve ser `yes` |
 | `rootlesskit: permission denied` (AppArmor) | o `setup-rootless.sh` já cria o perfil; se falhou no meio, rode de novo ou veja o hint do instalador |
 | Porta 8080 já usada (ex. Condo) | use `PAINEL_PORTA=8090` no `.env` |
+
+## Limite de envio no Caddy (recomendado)
+
+O painel já recusa envios acima de 6 MB, mas vale barrar antes no Caddy. No bloco do site
+(`barbergestao.universalizeautomacao.com.br`) do seu Caddyfile:
+
+```
+barbergestao.universalizeautomacao.com.br {
+    request_body {
+        max_size 6MB
+    }
+    reverse_proxy localhost:8090
+}
+```
+
+Depois: `sudo systemctl reload caddy` (ou `docker exec <caddy> caddy reload --config /etc/caddy/Caddyfile`).

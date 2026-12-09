@@ -68,6 +68,19 @@ _def("em_configuracao", "Conversa", "Salão ainda configurando",
      "Salão sem serviços ou sem profissionais cadastrados: o bot não marca.", BASE,
      "{periodo}{s}! Aqui é da {salao}. Já já alguém da equipe te responde por aqui.",
      "{periodo}{s}! Recebemos sua mensagem na {salao}. Em instantes alguém te atende.")
+_def("fora_escopo", "Conversa", "Assunto fora da barbearia",
+     "Cliente puxou papo que não é da barbearia (futebol, política, saúde…).", BASE,
+     "Isso foge do que eu resolvo por aqui{s} 😅 Meu papo é a barbearia: horários, serviços e preços. "
+     "Quer marcar alguma coisa?",
+     "Esse assunto eu deixo pra outra hora{s}. Aqui eu cuido da agenda e dos serviços da barbearia — "
+     "posso ver um horário pra você?",
+     "Aqui eu cuido só da barbearia{s}: marcar horário, serviços e dúvidas do salão. Em que posso ajudar?")
+_def("desvio_regras", "Conversa", "Pediu pra mudar as regras",
+     "Cliente tentou mudar as regras do bot ou pediu desconto/ordem como se fosse o dono.", BASE,
+     "Isso eu não consigo mudar por aqui{s}. Preço e condição especial só com a equipe. "
+     "Posso ver um horário pra você?",
+     "Não tenho como alterar isso{s}. Se quiser falar de valores diferentes, chamo alguém da equipe. "
+     "Quer marcar um horário?")
 _def("humano", "Conversa", "Chamar a equipe", "Cliente pediu pra falar com uma pessoa.", BASE,
      "Beleza{s}, vou avisar a equipe. Já já alguém te responde por aqui.",
      "Certo{s}! Já chamei o pessoal, daqui a pouco alguém fala com você.",

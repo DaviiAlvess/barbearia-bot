@@ -1,5 +1,6 @@
 """Ferramentas que a IA pode chamar. É assim que ela consulta a agenda de verdade
 em vez de inventar horário ou preço."""
+import re
 import time
 
 from barbearia import agenda, db
@@ -326,6 +327,61 @@ def _id_agendamento(valor, telefone) -> int:
     )
 
 
+# ---------- confirmação no servidor ----------
+# Cancelar e apagar dados não têm volta. A IA só consegue executar se o cliente acabou
+# de responder "sim" a uma pergunta de confirmação do bot — não depende de ela obedecer o prompt.
+_ACOES_COM_CONFIRMACAO = {"cancelar_agendamento", "apagar_meus_dados"}
+_turno: dict[str, tuple[str, str]] = {}  # telefone -> (mensagem atual, última fala do bot)
+_RX_PERGUNTA_CONFIRMA = re.compile(
+    r"\?.*$|confirm|certeza|cancel|apag", re.IGNORECASE | re.DOTALL,
+)
+_AFIRMA = {
+    "sim", "s", "pode", "isso", "mesmo", "confirmo", "confirma", "confirmado", "ok", "okay", "claro",
+    "certeza", "com", "positivo", "uhum", "aham", "fechado", "fechou", "cancela", "cancele", "cancelar",
+    "apaga", "apague", "apagar", "blz", "beleza", "ta", "bora",
+}
+
+
+def _norm(txt: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (txt or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9 ]", " ", t).strip()
+
+
+def e_confirmacao(texto: str) -> bool:
+    t = " ".join(_norm(texto).split())
+    if not t or re.search(r"\bnao\b|\bnunca\b|\bdepois\b|\bmanter\b", t):
+        return False
+    palavras = t.split()
+    # só vale se TODAS as palavras forem de concordância ("sim pode cancelar"); "quero cancelar" não vale
+    return len(palavras) <= 4 and all(p in _AFIRMA for p in palavras)
+
+
+def iniciar_turno(telefone: str, mensagem: str, ultima_fala_bot: str) -> None:
+    _turno[telefone] = (mensagem or "", ultima_fala_bot or "")
+
+
+def encerrar_turno(telefone: str) -> None:
+    _turno.pop(telefone, None)
+
+
+def _falta_confirmar(nome: str, telefone: str) -> dict | None:
+    """None = pode executar. Fora de um atendimento (painel/testes/dono) não bloqueia."""
+    if nome not in _ACOES_COM_CONFIRMACAO or telefone not in _turno:
+        return None
+    mensagem, ultima = _turno[telefone]
+    perguntou = bool(ultima) and "?" in ultima and bool(_RX_PERGUNTA_CONFIRMA.search(ultima))
+    if perguntou and e_confirmacao(mensagem):
+        return None
+    return {
+        "ok": False,
+        "erro": "NÃO executado: o cliente ainda não confirmou. Pergunte 'Confirma?' deixando claro "
+                "o que será feito e espere ele responder sim.",
+        "aguardando_confirmacao": True,
+    }
+
+
 def _sanear_cliente(nome, observacoes):
     """Nome e observações entram no prompt nas próximas conversas: só texto curto e inofensivo."""
     import re as _re
@@ -337,6 +393,9 @@ def _sanear_cliente(nome, observacoes):
 
 
 def executar(nome, args, telefone, enviar=None):
+    barrado = _falta_confirmar(nome, telefone)
+    if barrado:
+        return barrado
     """Roda a ferramenta e devolve um dict (que volta para a IA).
     enviar(telefone, texto) é usado para mandar mensagem para outras pessoas
     (dono da barbearia, clientes da lista de espera)."""

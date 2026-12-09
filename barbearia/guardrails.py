@@ -81,9 +81,22 @@ def classificar_entrada(texto: str) -> str | None:
     return None
 
 
-def resposta_redirecionamento() -> str:
+def resposta_redirecionamento(telefone: str | None = None, motivo: str = "fora") -> str:
+    """Texto que segue a personalidade escolhida pelo salão (editável em Respostas prontas)."""
+    chave = "desvio_regras" if motivo == "injecao" else "fora_escopo"
+    try:
+        from barbearia import frases
+        txt = frases.f(chave, telefone=telefone, s="")
+        if (txt or "").strip():
+            return txt
+    except Exception:  # noqa: BLE001
+        pass
     import random
     return random.choice(_REDIRECIONAMENTOS)
+
+
+def _redirecionamento(telefone: str | None) -> str:
+    return resposta_redirecionamento(telefone, "fora")
 
 
 _REDIRECIONAMENTOS = (
@@ -114,16 +127,16 @@ def nomes_servicos_permitidos() -> set[str]:
     return set(db.listar_servicos().keys())
 
 
-def sanitizar_resposta(texto: str) -> str:
+def sanitizar_resposta(texto: str, telefone: str | None = None) -> str:
     """Bloqueia falas de sistema caiu, serviços inventados e papo fora da barbearia."""
     if not (texto or "").strip():
         return texto
     if _BLOQUEIO_SISTEMA.search(texto):
         return _SUBSTITUTO_SISTEMA
     if _FORA_ESCOPO_FORTE.search(texto):
-        return _REDIRECIONA_BARBEARIA
+        return _redirecionamento(telefone)
     if _FORA_ESCOPO.search(texto) and not _parece_barbeiria(texto):
-        return _REDIRECIONA_BARBEARIA
+        return _redirecionamento(telefone)
 
     permitidos = nomes_servicos_permitidos()
     if _tem_servico_fantasma(texto, permitidos):
