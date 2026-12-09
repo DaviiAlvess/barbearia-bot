@@ -74,7 +74,14 @@ _FROME_CURTO = re.compile(
 )
 
 
-def _fromme_marcacao_dono(texto: str, destino: str) -> bool:
+def _mesmo_numero(a: str, b: str) -> bool:
+    try:
+        return db.normalizar_telefone_br(a) == db.normalizar_telefone_br(b)
+    except ValueError:
+        return db.normalizar_telefone(a) == db.normalizar_telefone(b)
+
+
+def _fromme_marcacao_dono(texto: str, destino: str, numero: str = "") -> bool:
     """Só comandos explícitos de marcação (# ou frases tipo 'marca fulano…').
 
     Respostas curtas (sim/14h/corte) no chat do *cliente* não vão para o
@@ -85,6 +92,10 @@ def _fromme_marcacao_dono(texto: str, destino: str) -> bool:
         return False
     if t.startswith("#"):
         return True
+    # Frase solta num chat de CLIENTE ("seu horário tá confirmado") é conversa
+    # normal do dono — só vira comando se for no chat do próprio dono.
+    if not (numero and destino and _mesmo_numero(numero, destino)):
+        return False
     return bool(_FROME_MARCACAO.search(t))
 
 
@@ -385,7 +396,7 @@ def tratar_mensagem(payload: dict) -> None:
                 if not destino:
                     log.warning("fromMe ignorado: TELEFONE_DONO cadastrado vazio (salão %s)", salao_id)
                     return
-                if not texto.startswith("#") and not _fromme_marcacao_dono(texto, destino):
+                if not texto.startswith("#") and not _fromme_marcacao_dono(texto, destino, numero):
                     return
                 log.info("fromMe → dono %s (salão %s): %s", destino, salao_id, texto[:80])
                 _pool.submit(processar, destino, texto, salao_id, instance)

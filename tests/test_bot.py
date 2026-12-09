@@ -366,7 +366,7 @@ def test_primeiro_contato_pede_e_salva_nome():
     # próxima conversa já reconhece
     ia2 = FakeIA(["Oi Marcos, tudo bem? Quer marcar de novo?"])
     assert "Marcos" in Atendente(ia2).responder(TEL, "oi")[0]
-    assert "Cliente conhecido: Marcos" in ia2.chamadas[0][0]
+    assert 'Cliente conhecido: "Marcos"' in ia2.chamadas[0][0]
 
 
 def test_passa_para_humano_e_avisa_dono(monkeypatch):

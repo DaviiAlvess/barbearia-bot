@@ -953,6 +953,12 @@ async def _guardar_caminho(request: Request, call_next):
                 return resp
             # Lê o body uma vez e devolve o mesmo bytes ao FastAPI (Form(...) quebra
             # se o middleware só chama request.form() sem repor o receive).
+            try:
+                tamanho = int(request.headers.get("content-length") or 0)
+            except ValueError:
+                tamanho = 0
+            if tamanho > 6 * 1024 * 1024:  # logo tem teto de 2 MB; nada legítimo passa disso
+                return Response("Envio grande demais.", status_code=413)
             body = await request.body()
             enviado = (request.headers.get("x-csrf-token") or "").strip()
             if not enviado:

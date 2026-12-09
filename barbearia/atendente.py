@@ -110,9 +110,47 @@ _NEGACOES = {
 _RX_AFIRMA_MARCOU = re.compile(
     r"\b(marquei|agendei|remarquei|reservei|"
     r"(t[aá]|est[aá]|ficou|foi|j[aá] (t[aá]|est[aá]))\s+(tudo\s+)?(marcad|agendad|reservad|remarcad)\w*|"
-    r"hor[aá]rio\s+(t[aá]|est[aá]|ficou)\s+confirmad\w*|confirmei\s+(seu|o seu|teu))",
+    r"hor[aá]rio\s+(t[aá]|est[aá]|ficou)\s+confirmad\w*|confirmei\s+(seu|o seu|teu)|"
+    r"(seu|teu)\s+(corte|hor[aá]rio|agendamento|atendimento)\s+(t[aá]|est[aá]|ficou)\s+(confirmad|agendad|marcad)\w*|"
+    r"\bagendad[oa]!|\bconfirmad[oa]!|te\s+espero\b[^.\n]{0,40}\d{1,2}[:h]\d{0,2})",
     re.I,
 )
+def _horas_do_texto(txt: str) -> set[str]:
+    return {f"{int(h):02d}:{m}" for h, m in re.findall(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", txt or "")}
+
+
+def _cita_horario_nao_marcado(resposta: str, pendentes: list[dict]) -> bool:
+    """A resposta cita um HH:MM que o cliente não tem marcado? (pega 'marquei' para um 2º horário)."""
+    citadas = _horas_do_texto(resposta)
+    if not citadas:
+        return not pendentes
+    reais = {str(p.get("hora") or "") for p in pendentes}
+    return bool(citadas - reais)
+
+
+def _base_fatos(hist: list[dict], pendentes: list[dict], inicio_turno: int = 0) -> str:
+    """Tudo que é REAL neste turno (ferramentas, conversa, agenda do cliente, expediente).
+
+    O texto que a IA escreveu NESTE turno não conta como prova — é justamente o que se confere.
+    """
+    partes: list[str] = []
+    for i, h in enumerate(hist):
+        for p in h.get("parts") or []:
+            if p.get("text") and not (i >= inicio_turno and h.get("role") == "model"):
+                partes.append(str(p["text"]))
+            fr = p.get("functionResponse")
+            if fr:
+                partes.append(json.dumps(fr.get("response") or {}, ensure_ascii=False, default=str))
+    for p in pendentes:
+        partes.append(f"{p.get('hora') or ''} R$ {p.get('preco') or ''}")
+    hoje = agenda.agora().date()
+    for i in range(0, 8):  # abre/fecha de cada dia da semana
+        faixa = agenda.expediente(hoje + timedelta(days=i))
+        if faixa:
+            partes.append(f"{faixa[0]:%H:%M} {faixa[1]:%H:%M}")
+    return "\n".join(partes)
+
+
 _FERRAMENTAS_MARCAM = {"agendar", "remarcar_agendamento", "agendar_para_cliente"}
 
 
@@ -140,11 +178,15 @@ def _eh_dono(telefone: str) -> bool:
     dono = telefone_dono()
     if not dono:
         return False
+    # Comparação estrita: número completo (nada de casar só pelo final, para um
+    # número de outro DDD nunca virar "dono").
+    try:
+        return db.normalizar_telefone_br(telefone) == db.normalizar_telefone_br(dono)
+    except ValueError:
+        pass
     a, b = db.normalizar_telefone(telefone), db.normalizar_telefone(dono)
     if a and b:
-        if a == b or a.endswith(b) or b.endswith(a):
-            return True
-        return db._telefones_equivalentes(a, b)
+        return a == b
     # fallback (ex.: testes com TELEFONE_DONO=dono)
     return (telefone or "").strip() == dono
 
@@ -221,13 +263,34 @@ def _cliente_aguardando_resposta(hist: list[dict]) -> bool:
     return False
 
 
+_BANCOS_PRONTOS: set[tuple[str, int]] = set()
+
+
+def _garantir_banco() -> None:
+    """Prepara o banco uma vez por arquivo (não a cada mensagem): evita disputar o lock de escrita."""
+    import os
+    caminho = str(db.CAMINHO_BANCO)
+    try:
+        chave = (caminho, os.stat(caminho).st_ino) if caminho != ":memory:" else None
+    except OSError:
+        chave = None
+    if chave and chave in _BANCOS_PRONTOS:
+        return
+    db.criar_tabelas()
+    try:
+        if caminho != ":memory:":
+            _BANCOS_PRONTOS.add((caminho, os.stat(caminho).st_ino))
+    except OSError:
+        pass
+
+
 class Atendente:
     def __init__(self, ia, enviar: Enviar | None = None):
         """ia: objeto com .gerar(instrucoes, historico, ferramentas)
         enviar(telefone, texto): canal para mensagens ativas (lembretes, lista de espera, dono)."""
         self.ia = ia
         self._enviar_canal = enviar
-        db.criar_tabelas()
+        _garantir_banco()
 
     # ------------------------------------------------------------------
     def enviar(self, telefone: str, texto: str) -> None:
@@ -248,6 +311,9 @@ class Atendente:
             return []
         if _eh_dono(telefone) and texto.startswith("#"):
             return [self._comando_dono(texto)]
+        # Blocos [Sistema…]/[Dica…] são do servidor: cliente não pode forjar um.
+        if not re.fullmatch(r"\[o cliente mandou [^\[\]]{3,200}\]", texto):  # marcador do servidor (áudio/foto)
+            texto = texto.replace("[", "(").replace("]", ")")
 
         agora = time.time()
         if db.eh_sem_bot(telefone):
@@ -354,6 +420,11 @@ class Atendente:
                 conversa_nova = False
 
             modo_dono = _eh_dono(telefone)
+            if not modo_dono:
+                desvio = guardrails.classificar_entrada(texto)
+                if desvio:  # não gasta IA nem arrisca: volta pro assunto da barbearia
+                    log.warning("Entrada barrada (%s) de %s: %r", desvio, telefone, texto[:120])
+                    return [guardrails.resposta_redirecionamento()]
             instrucoes = persona.montar(
                 cliente,
                 db.ultimo_atendimento(telefone),
@@ -393,7 +464,7 @@ class Atendente:
             # Disse que marcou mas nada foi marcado → manda a IA corrigir (uma vez).
             res_marc = _resultado_marcacao(hist[inicio_turno:])
             if _RX_AFIRMA_MARCOU.search(resposta or "") and res_marc != "ok" and (
-                res_marc == "erro" or not pendentes
+                res_marc == "erro" or _cita_horario_nao_marcado(resposta or "", pendentes)
             ):
                 log.warning("IA afirmou marcação sem ok da ferramenta (%s): %r", telefone, resposta)
                 hist.append({"role": "user", "parts": [{"text": (
@@ -411,6 +482,34 @@ class Atendente:
                 ):
                     resposta = ("Só confirmando antes de fechar: me fala o serviço, o dia e o "
                                 "horário que você quer que eu verifico e marco agora?")
+            # Preço/horário que não existe (nem na tabela, nem nas ferramentas, nem na conversa):
+            # pede correção uma vez; se insistir, responde com os dados reais (modo reserva).
+            if not modo_dono:
+                motivo_fato = guardrails.conferir_fatos(resposta, _base_fatos(hist, pendentes, inicio_turno))
+                if motivo_fato:
+                    log.warning("Resposta com fato inventado (%s) %s: %r", motivo_fato, telefone, resposta)
+                    hist.append({"role": "user", "parts": [{"text": (
+                        f"[Sistema — invisível ao cliente: sua resposta citou algo que não existe "
+                        f"({motivo_fato}). Use SOMENTE preços da tabela e horários que as ferramentas "
+                        f"devolveram (ver_horarios_livres). Reescreva a resposta ao cliente.]"
+                    )}]})
+                    try:
+                        resposta = self._rodar_ia(instrucoes, hist, telefone, modo_dono=modo_dono)
+                    except ErroIA:
+                        resposta = ""
+                    if not resposta or guardrails.conferir_fatos(resposta, _base_fatos(hist, pendentes, inicio_turno)):
+                        so_cliente = hist[: inicio_turno + 1]
+                        baloes = respostas_prontas.baloes_fallback(
+                            texto, pacote=pacote, cliente=cliente, pendentes=pendentes, telefone=telefone,
+                        )
+                        db.salvar_conversa(
+                            telefone,
+                            _cortar_historico(so_cliente)
+                            + [{"role": "model", "parts": [{"text": "\n\n".join(baloes)}]}],
+                            agora,
+                        )
+                        db.marcar_followup(telefone, 0)
+                        return baloes
             respostas_prontas.limpar_rascunho(telefone)
 
             apagou = any(p.get("functionCall", {}).get("name") == "apagar_meus_dados"

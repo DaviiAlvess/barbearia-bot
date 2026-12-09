@@ -80,6 +80,11 @@ def _curto(texto: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", t).strip()
 
 
+_NAO_NOME = {"ta", "bom", "mano", "marcar", "pode", "sim", "nao", "beleza", "blz", "ok", "okay", "certo",
+             "confirmo", "confirma", "isso", "claro", "fechado", "fechou", "quero", "uhum", "aham",
+             "cancela", "cancelar", "remarcar", "horario", "dia", "hora", "obrigado", "obrigada"}
+
+
 def _parece_nome(texto: str) -> str | None:
     """'João', 'é o Pedro', 'meu nome é Ana Paula' → nome; frases comuns → None."""
     t = (texto or "").strip()
@@ -88,6 +93,9 @@ def _parece_nome(texto: str) -> str | None:
         t = m.group(1)
     t = re.sub(r"[.!,]+$", "", t).strip()
     if not re.fullmatch(r"[A-Za-zÀ-ÿ' ]{2,40}", t) or len(t.split()) > 4:
+        return None
+    palavras = set(_curto(t).split())
+    if palavras & _NAO_NOME or _curto(t) in _SIM:
         return None
     if _curto(t) in _SIM | _NAO | {"oi", "ola", "bom dia", "boa tarde", "boa noite", "obrigado",
                                    "valeu", "tchau", "corte", "barba", "hoje", "amanha"}:
@@ -294,6 +302,10 @@ def montar(
             if alvo:
                 _guardar_rascunho(telefone, id=alvo["id"])
                 return _f("cancelar_escolhido", telefone, s, horario=_p_txt(alvo))
+        negou = curto in _NAO or bool(re.search(r"\bnao\b", curto))
+        if negou or curto in {"manter", "mantem", "deixa"}:
+            limpar_rascunho(telefone)
+            return _f("cancelar_desistiu", telefone, s)
         if alvo and (curto in _SIM or intencao == "cancelar"):
             r = ferramentas.executar("cancelar_agendamento", {"id": alvo["id"]}, telefone)
             limpar_rascunho(telefone)

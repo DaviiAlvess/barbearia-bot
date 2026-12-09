@@ -1,4 +1,5 @@
 """Regras da agenda: dias abertos, horários livres por barbeiro, agendar e cancelar."""
+import contextlib
 import logging
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -519,7 +520,9 @@ def _cabe(inicio, fim, d, ocupados, barbeiro: str | None = None):
     return all(not _sobrepoe(inicio, fim, o_ini, o_fim) for o_ini, o_fim in ocupados)
 
 
-def por_que_nao_cabe(inicio, fim, d, ocupados, barbeiro: str | None = None) -> str | None:
+def por_que_nao_cabe(
+    inicio, fim, d, ocupados, barbeiro: str | None = None, ignorar_antecedencia: bool = False,
+) -> str | None:
     """Motivo humano se o slot não estiver livre (None = livre)."""
     abre_fecha = expediente(d)
     if not abre_fecha:
@@ -533,7 +536,7 @@ def por_que_nao_cabe(inicio, fim, d, ocupados, barbeiro: str | None = None) -> s
     for a1, a2, motivo in _faixas_bloqueadas(d, barbeiro):
         if _sobrepoe(inicio, fim, a1, a2):
             return f"{motivo} ({a1.strftime('%H:%M')}–{a2.strftime('%H:%M')})"
-    if inicio < agora() + timedelta(minutes=15):
+    if not ignorar_antecedencia and inicio < agora() + timedelta(minutes=15):
         return "horário já passou ou está muito em cima"
     for o_ini, o_fim in ocupados:
         if _sobrepoe(inicio, fim, o_ini, o_fim):
@@ -855,6 +858,11 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
         inicio = _hm(d, hora)
     except (ValueError, AttributeError):
         raise ErroAgenda("Hora inválida, use HH:MM.") from None
+    hoje = agora().date()
+    if d < hoje:
+        raise ErroAgenda("Essa data já passou.")
+    if d > hoje + timedelta(days=config.DIAS_ANTECEDENCIA):
+        raise ErroAgenda(f"Só abrimos agenda com até {config.DIAS_ANTECEDENCIA} dias de antecedência.")
     if not expediente(d):
         raise ErroAgenda("A barbearia não abre nesse dia.")
     preco, minutos = servicos()[servico]
@@ -1027,7 +1035,16 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
         exceto_ids={int(agendamento_id)},
         status_forcado=status_antigo,
     )
-    cancelar(telefone, agendamento_id)
+    try:
+        cancelar(telefone, agendamento_id)
+    except ErroAgenda:
+        # O antigo sumiu no meio (ex.: dono cancelou no painel): desfaz o novo para
+        # o cliente não ficar com um horário que a conversa disse que não deu certo.
+        novo_id = (novo or {}).get("id") if isinstance(novo, dict) else None
+        if novo_id:
+            with contextlib.suppress(ErroAgenda):
+                cancelar(telefone, novo_id)
+        raise
     return {"ok": True, "antigo": row["inicio"], "antigo_barbeiro": row["barbeiro"], "novo": novo}
 
 
@@ -1467,7 +1484,7 @@ def confirmar_pendente(agendamento_id: int) -> dict:
         # Exclui pelo ID (não por horário): outro no mesmo início/fim
         # não pode ser confundido com "eu mesmo".
         ocup = _ocupados_exceto(con, row["barbeiro"], d, {int(agendamento_id)})
-        motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"])
+        motivo = por_que_nao_cabe(ini, fim, d, ocup, row["barbeiro"], ignorar_antecedencia=True)
         if motivo:
             raise ErroAgenda(
                 f"Não dá para confirmar: {motivo}. "

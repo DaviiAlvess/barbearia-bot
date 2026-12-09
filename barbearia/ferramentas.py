@@ -326,6 +326,16 @@ def _id_agendamento(valor, telefone) -> int:
     )
 
 
+def _sanear_cliente(nome, observacoes):
+    """Nome e observações entram no prompt nas próximas conversas: só texto curto e inofensivo."""
+    import re as _re
+    n = (str(nome).strip() if nome else "")
+    if n and not _re.fullmatch(r"[A-Za-zÀ-ÿ' ]{2,40}", n) or len(n.split()) > 4:
+        n = ""
+    o = _re.sub(r"[\[\]{}<>\r\n\t`]+", " ", str(observacoes or "")).strip()[:120]
+    return (n or None), (o or None)
+
+
 def executar(nome, args, telefone, enviar=None):
     """Roda a ferramenta e devolve um dict (que volta para a IA).
     enviar(telefone, texto) é usado para mandar mensagem para outras pessoas
@@ -424,7 +434,8 @@ def executar(nome, args, telefone, enviar=None):
             barbeiro = args.get("barbeiro_preferido")
             if barbeiro:
                 barbeiro = agenda.achar_barbeiro(barbeiro)
-            db.salvar_cliente(telefone, args.get("nome"), barbeiro, args.get("observacoes"))
+            nome_ok, obs_ok = _sanear_cliente(args.get("nome"), args.get("observacoes"))
+            db.salvar_cliente(telefone, nome_ok, barbeiro, obs_ok)
             return {"ok": True}
         if nome == "registrar_avaliacao":
             r = agenda.registrar_avaliacao(telefone, args.get("nota"), args.get("comentario"))
