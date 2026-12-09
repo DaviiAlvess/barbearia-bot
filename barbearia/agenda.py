@@ -873,7 +873,7 @@ def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
 
 def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
             exceto_ids: set[int] | None = None, status_forcado: str | None = None,
-            *, janela=None, limite_dias=None):
+            *, janela=None, limite_dias=None, origem: str = ""):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
@@ -945,10 +945,10 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
                 cur = con.execute(
                     """INSERT INTO agendamentos
                        (salao_id, telefone, nome_cliente, barbeiro, servico, preco,
-                        inicio, fim, status)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        inicio, fim, status, origem)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (_sid(), telefone, nome_cliente, b, servico, preco,
-                     inicio.strftime(FMT), fim.strftime(FMT), status),
+                     inicio.strftime(FMT), fim.strftime(FMT), status, (origem or "")[:20]),
                 )
                 novo_id = cur.lastrowid
                 con.execute(
@@ -1325,7 +1325,7 @@ def agenda_do_dia(d: date):
     with db.conexao() as con:
         rows = con.execute(
             """SELECT id, inicio, fim, barbeiro, servico, nome_cliente, telefone, preco,
-                      status, observacoes, pedido_avaliacao
+                      status, observacoes, pedido_avaliacao, origem
                FROM agendamentos
                WHERE salao_id = ? AND status IN ('confirmado', 'pendente')
                  AND inicio LIKE ?

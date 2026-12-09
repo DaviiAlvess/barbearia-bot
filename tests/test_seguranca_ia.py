@@ -864,3 +864,29 @@ def test_ia_nunca_inventa_horario_nem_o_que_cliente_propos():
     assert guardrails.conferir_fatos("Fechado, 16:00!", base, horas_ok=horas_ok) is not None
     # oferecer 15:00 (veio da ferramenta) passa
     assert guardrails.conferir_fatos("Tenho 15:00, serve?", base, horas_ok=horas_ok) is None
+
+
+def test_marcacao_por_campanha_fica_sinalizada(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia
+    autonomia.salvar_campanhas(True)
+    c = db.criar_campanha("natal", "Natal", "", "2026-11-20", "2026-11-30")
+    r = agenda.horarios_livres("2026-11-21", "Corte")
+    barb, hora = next((n, h) for n, h in r["livres_por_barbeiro"].items() if h)
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: None)
+    painel._MARCACAO_PUBLICA.clear()
+    cli = TestClient(painel.app)
+    cli.get(f"/c/{c['token']}")
+    _post(cli, f"/c/{c['token']}/marcar", {
+        "servico": "Corte", "data": "2026-11-21", "hora": hora, "barbeiro": barb,
+        "nome": "Zé Camp", "telefone": "75988884444", "site": ""})
+    # o agendamento tem origem campanha
+    ag = agenda.agenda_do_dia(__import__("datetime").date(2026, 11, 21))
+    assert any((x.get("origem") or "") == "campanha" for x in ag)
+    assert db.contar_marcacoes_campanha() >= 1
+    # aparece o selo na Agenda do dono
+    dono = _login_painel(TestClient(painel.app))
+    assert "Campanha</span>" in dono.get("/?data=2026-11-21").text

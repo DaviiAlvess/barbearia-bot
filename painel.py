@@ -1757,6 +1757,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             selos.append(f'<span class="selo selo-falta">{faltas} falta(s)</span>')
         if i.get("presenca") == "veio":
             selos.append('<span class="selo selo-ok">Veio ✓</span>')
+        if (i.get("origem") or "") == "campanha":
+            selos.append('<span class="selo selo-clube">Campanha</span>')
         selos_html = (" ".join(selos) + " ") if selos else ""
         # barbeiro vê a agenda toda, mas só age nos próprios horários
         pode_agir = (
@@ -6508,7 +6510,9 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
       <p>Natal, Ano Novo, feriado ou qualquer aviso: você gera um link com os horários livres de cada
       profissional. O cliente escolhe o horário e marca sozinho, sem precisar conversar com o bot, e
       você pode mandar o link para quem quiser. Os horários são sempre os reais da agenda.</p></section>{msg}
-    <div class=card>{chave}</div>"""
+    <div class=card>{chave}
+      <p class=vazio style="margin-top:10px">Já marcados pelos links: <b>{db.contar_marcacoes_campanha()}</b>.
+      Aparecem na sua Agenda com o selo <span class="selo selo-clube">Campanha</span>.</p></div>"""
     if not ligado:
         return pagina("Campanhas", topo)
     base = _base_publica(request)
@@ -6874,7 +6878,8 @@ def marcar_publico(request: Request, token: str, servico: str = Form(""), data: 
         from barbearia import campanhas as camp
         try:
             r = agenda.agendar(tel, nome, data, hora, servico, barbeiro,
-                               janela=camp.janela_campanha(c), limite_dias=camp.CAMPANHA_MAX_DIAS)
+                               janela=camp.janela_campanha(c), limite_dias=camp.CAMPANHA_MAX_DIAS,
+                               origem="campanha")
         except agenda.ErroAgenda as exc:
             return volta(str(exc).split(" Consulte ver_horarios_livres")[0])
         db.salvar_cliente(tel, nome=nome)

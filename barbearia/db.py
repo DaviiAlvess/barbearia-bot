@@ -317,7 +317,9 @@ MIGRACOES = {
                      "observacoes": "TEXT",
                      "finalizado_em": "TEXT",
                      # veio | faltou | nao_atendido — NULL = ainda ninguém confirmou
-                     "presenca": "TEXT", "presenca_origem": "TEXT"},
+                     "presenca": "TEXT", "presenca_origem": "TEXT",
+                     # de onde veio a marcação: '' (bot/painel) | 'campanha' (link público)
+                     "origem": "TEXT NOT NULL DEFAULT ''"},
     "saloes": {
         "gemini_api_key": "TEXT NOT NULL DEFAULT ''",
         "evolution_instance": "TEXT NOT NULL DEFAULT ''",
@@ -2194,6 +2196,17 @@ def campanha_por_token(token: str) -> dict[str, Any] | None:
     with conexao() as con:
         row = con.execute("SELECT * FROM campanhas WHERE token = ?", (t,)).fetchone()
     return dict(row) if row else None
+
+
+def contar_marcacoes_campanha() -> int:
+    """Quantos agendamentos (confirmados ou pendentes, futuros ou não) vieram de um link de campanha."""
+    with conexao() as con:
+        row = con.execute(
+            "SELECT COUNT(*) AS n FROM agendamentos WHERE salao_id = ? AND origem = 'campanha' "
+            "AND status IN ('confirmado', 'pendente')",
+            (_sid(),),
+        ).fetchone()
+    return int(row["n"] or 0) if row else 0
 
 
 def listar_campanhas(limite: int = 20) -> list[dict[str, Any]]:
