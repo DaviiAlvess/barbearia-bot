@@ -69,9 +69,19 @@ def montar_texto(mensagem: str, *, nome: str, salao: str, link: str) -> str:
     return base.replace("{nome}", primeiro).replace("{salao}", salao).replace("{link}", link)
 
 
-def publico_alvo(publico: str, campanha_id: int | None = None) -> list[dict]:
-    """Clientes que podem receber: aceitam mensagem, têm WhatsApp, não são 'sem bot' nem o dono."""
+def _base_elegiveis() -> list[dict]:
+    """Clientes que podem receber qualquer campanha (independe de campanha/público).
+
+    Carrega de uma vez a lista 'sem bot' e o dono — antes isso era consultado por cliente,
+    o que pesava na tela do dono (3 públicos x N campanhas x N clientes de consultas).
+    """
     dono = db.normalizar_telefone(db.telefone_dono_cadastrado() or "")
+    sem_bot = db.listar_sem_bot()
+
+    def _eh_sem_bot(tel: str) -> bool:
+        n = db.normalizar_telefone(tel)
+        return bool(n) and any(db._telefones_equivalentes(n, i["telefone"]) for i in sem_bot)
+
     with db.conexao() as con:
         rows = con.execute(
             "SELECT c.telefone, c.nome, "
@@ -80,24 +90,57 @@ def publico_alvo(publico: str, campanha_id: int | None = None) -> list[dict]:
             "FROM clientes c WHERE c.salao_id = ? AND c.aceita_mensagens = 1 ORDER BY c.nome",
             (db._sid(),),
         ).fetchall()
-    sumidos = set()
-    if publico == "sumidos":
-        dias = int(autonomia.retencao().get("dias_sem_corte") or 20)
-        sumidos = {c["telefone"] for c in agenda.clientes_sumidos(dias)}
-    ja = db.telefones_ja_enviados(campanha_id) if campanha_id else set()
-    saida = []
+    base = []
     for r in rows:
         tel = r["telefone"]
-        if db.telefone_ficticio(tel) or db.eh_sem_bot(tel) or tel in ja:
+        if db.telefone_ficticio(tel) or _eh_sem_bot(tel):
             continue
         if dono and db.normalizar_telefone(tel) == dono:
             continue
-        if publico == "fieis" and r["atendimentos"] < 3:
-            continue
-        if publico == "sumidos" and tel not in sumidos:
-            continue
-        saida.append({"telefone": tel, "nome": r["nome"] or ""})
-    return saida
+        base.append({"telefone": tel, "nome": r["nome"] or "", "atendimentos": int(r["atendimentos"] or 0)})
+    return base
+
+
+def _sumidos_set() -> set[str]:
+    dias = int(autonomia.retencao().get("dias_sem_corte") or 20)
+    return {c["telefone"] for c in agenda.clientes_sumidos(dias)}
+
+
+def _passa_publico(cli: dict, publico: str, sumidos: set[str]) -> bool:
+    if publico == "fieis":
+        return cli["atendimentos"] >= 3
+    if publico == "sumidos":
+        return cli["telefone"] in sumidos
+    return True  # todos
+
+
+def publico_alvo(publico: str, campanha_id: int | None = None, *,
+                 base: list[dict] | None = None, sumidos: set[str] | None = None) -> list[dict]:
+    """Clientes que podem receber: aceitam mensagem, têm WhatsApp, não são 'sem bot' nem o dono."""
+    base = _base_elegiveis() if base is None else base
+    if sumidos is None:
+        sumidos = _sumidos_set() if publico == "sumidos" else set()
+    ja = db.telefones_ja_enviados(campanha_id) if campanha_id else set()
+    return [
+        {"telefone": c["telefone"], "nome": c["nome"]}
+        for c in base
+        if c["telefone"] not in ja and _passa_publico(c, publico, sumidos)
+    ]
+
+
+def contagens_publico(campanhas: list[dict]) -> dict[int, dict[str, int]]:
+    """{campanha_id: {publico: quantos ainda faltam enviar}} — carrega a base UMA vez."""
+    base = _base_elegiveis()
+    sumidos = _sumidos_set()
+    resultado: dict[int, dict[str, int]] = {}
+    for c in campanhas:
+        cid = int(c.get("id") or 0)
+        ja = db.telefones_ja_enviados(cid) if cid else set()
+        disp = [x for x in base if x["telefone"] not in ja]
+        resultado[cid] = {
+            pub: sum(1 for x in disp if _passa_publico(x, pub, sumidos)) for pub in PUBLICOS
+        }
+    return resultado
 
 
 def enviar(campanha: dict, publico: str, link: str, *, instance: str, salao_id: int,

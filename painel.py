@@ -6229,14 +6229,17 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
         <button type=submit>Gerar link</button>
       </form>
     </details>"""
+    campanhas_lista = db.listar_campanhas(10)
+    contagens = camp.contagens_publico(campanhas_lista)
     cards = ""
-    for c in db.listar_campanhas(10):
+    for c in campanhas_lista:
         url = f"{base}/c/{c['token']}"
         ativa = bool(c["ativa"])
         janela_txt = (f' · abre {e(c["hora_ini"])}–{e(c["hora_fim"])}'
                       if (c.get("hora_ini") and c.get("hora_fim")) else "")
+        cont_c = contagens.get(int(c["id"]), {})
         opcoes_pub = "".join(
-            f'<option value="{k}">{e(v)} ({len(camp.publico_alvo(k, c["id"]))} a enviar)</option>'
+            f'<option value="{k}">{e(v)} ({cont_c.get(k, 0)} a enviar)</option>'
             for k, v in camp.PUBLICOS.items()
         )
         enviar = (
