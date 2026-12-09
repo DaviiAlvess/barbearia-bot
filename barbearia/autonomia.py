@@ -64,7 +64,7 @@ PERSONALIDADES: dict[str, dict[str, Any]] = {
 _IA = {
     "modo": "automatico",  # automatico | manual (pausa IA no WhatsApp)
     "conhecimento": "",
-    "tom": "simpático, firme, leve — resolve sem enrolação",
+    "tom": PERSONALIDADES["parceiro"]["tom"],
     "personalidade": "parceiro",  # chave em PERSONALIDADES
     "formalidade": "leve",  # leve | equilibrado | respeitoso
     "usar_emoji": True,
@@ -172,6 +172,9 @@ def _save(chave: str, dados: dict[str, Any]) -> None:
     db.salvar_config(chave, json.dumps(dados, ensure_ascii=False))
 
 
+_TOM_PADRAO_ANTIGO = "simpático, firme, leve — resolve sem enrolação"
+
+
 def _alinhar_personalidade(cfg: dict[str, Any]) -> dict[str, Any]:
     """Se o tom salvo não bate com o preset, trata como Personalizado.
 
@@ -184,6 +187,10 @@ def _alinhar_personalidade(cfg: dict[str, Any]) -> dict[str, Any]:
     tom = str(cfg.get("tom") or "").strip()
     if pers != "custom":
         preset_tom = str(PERSONALIDADES[pers].get("tom") or "").strip()
+        # tom padrão antigo (antes dos presets) não é personalização do dono
+        if tom == _TOM_PADRAO_ANTIGO:
+            tom = preset_tom
+            cfg["tom"] = preset_tom
         if tom and preset_tom and tom != preset_tom:
             pers = "custom"
     cfg["personalidade"] = pers

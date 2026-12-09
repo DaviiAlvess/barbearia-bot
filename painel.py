@@ -184,7 +184,11 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .owner-chip.has-logo img{width:100%;height:100%;object-fit:cover;display:block}
 .logo-preview{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 14px}
 .logo-preview .owner-chip{width:56px;height:56px;font-size:20px}
-.logo-preview input[type=file]{max-width:100%}
+.logo-preview input[type=file]{max-width:100%;border:1px dashed var(--line);background:#f8fafc;
+  padding:10px;font-size:14px;color:var(--muted)}
+input[type=file]::file-selector-button{margin-right:10px;border:0;border-radius:8px;padding:8px 12px;
+  background:var(--navy);color:#fff;font-weight:650;cursor:pointer}
+button.btn-leve{white-space:nowrap}
 .nav-bar{display:flex}
 .nav-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;
   min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid var(--navy);
@@ -288,9 +292,31 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a.fechado .vazio-dia{font-size:.68rem}
 .wa-link{color:var(--navy-mid);text-decoration:underline;text-underline-offset:2px}
 .metric .chip{display:none}
+.wa-status{display:flex;gap:14px;align-items:flex-start}
+.wa-status h2{margin:0 0 4px}
+.wa-ponto{flex:0 0 14px;height:14px;border-radius:50%;margin-top:6px;background:var(--muted)}
+.wa-on .wa-ponto{background:#2e9e5b;box-shadow:0 0 0 5px #2e9e5b26}
+.wa-off .wa-ponto{background:var(--danger);box-shadow:0 0 0 5px #a3333326}
+.wa-espera .wa-ponto{background:#d39b2a;box-shadow:0 0 0 5px #d39b2a26}
+.wa-numero{font:650 22px/1.2 Georgia,serif;margin:2px 0 6px}
+.passos-num{padding-left:20px;line-height:1.7;margin:8px 0 4px}
+.wa-qr h2{margin-bottom:4px}
+details.detalhes-tec{margin-top:12px;font-size:12px;color:var(--muted)}
+details.detalhes-tec summary{cursor:pointer}
+a.botao-link{display:inline-block;padding:10px 16px;border-radius:12px;background:var(--navy);
+  color:#fff;font-weight:650}
+.auto-sec > h2{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;margin:0}
+.auto-sec > h2::after{content:"▾";margin-left:auto;color:var(--muted);font-size:14px}
+.auto-sec.fechada > h2::after{content:"▸"}
+.auto-sec > h2 + *{margin-top:12px}
+.auto-sec.fechada > :not(h2){display:none !important}
+.sec-estado{font:600 11px/1 "Avenir Next","Segoe UI",sans-serif;letter-spacing:.04em;padding:5px 8px;
+  border-radius:999px;background:#e9edf3;color:var(--muted)}
+.sec-estado.on{background:#e2f3e8;color:#1f6b3a}
 .pers-preview{margin:14px 0;padding:14px;border-radius:14px;background:#e9edf3;display:grid;gap:8px}
 .pers-preview small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .pers-amostra{display:grid;gap:6px}
+.pers-amostra[hidden],.pers-criador[hidden]{display:none}
 .bolha{justify-self:start;max-width:min(100%,460px);background:#fff;border:1px solid var(--line);
   border-radius:14px 14px 14px 4px;padding:9px 12px;font-size:14px;line-height:1.4;color:var(--ink)}
 .pers-criador{border:1px dashed var(--navy-mid);border-radius:14px;padding:14px;margin:6px 0 14px;
@@ -2692,10 +2718,7 @@ def _html_endereco_com_cep(
         <input id={pid}cep name=cep maxlength=9 inputmode=numeric
          value="{e(p.get('cep') or '')}" placeholder="00000-000"
          style="flex:1;min-width:140px" autocomplete=postal-code>
-        <button type=button id={pid}cep_buscar
-         style="white-space:nowrap;padding:10px 14px;border-radius:10px;
-         border:1px solid var(--line);background:var(--panel,#fff);cursor:pointer;
-         font-weight:600">Buscar CEP</button>
+        <button type=button id={pid}cep_buscar class="btn-leve">Buscar CEP</button>
       </div>
       <p class=vazio id={pid}cep_status style="margin-top:6px">Aguardando CEP…</p>
       <div class=form-row>
@@ -2936,10 +2959,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
          value="{e(tel_dono)}" inputmode=numeric
          placeholder="75981829675 ou só o celular"
          style="flex:1;min-width:180px">
-        <button type=button id=btn_wa_conectado
-         style="white-space:nowrap;padding:10px 14px;border-radius:10px;
-         border:1px solid var(--line);background:var(--panel,#fff);cursor:pointer;
-         font-weight:600">Usar WhatsApp conectado</button>
+        <button type=button id=btn_wa_conectado class="btn-leve">Usar WhatsApp conectado</button>
       </div>
       <p class=vazio id=tel_dono_status style="margin-top:6px">
         Pode faltar o 55, o DDD ou o 9 — a gente completa na hora de salvar.
@@ -2985,13 +3005,8 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       <button type=submit>Salvar perfil</button>
     </form>
     </div>
-    <div class=card>
-      <h2>Autonomia do salão</h2>
-      <p class=vazio>Treino da IA, lembretes, fila, retenção, faltas, pós-atendimento e Clube.</p>
-      <p><a class=text-link href="/configuracoes"
-        style="display:inline-flex;padding:11px 16px;background:var(--navy);color:#fff;
-        border-radius:12px;font-weight:650;text-decoration:none">Abrir Automações</a></p>
-    </div>"""
+    <p class=vazio style="text-align:center">O jeito do bot, lembretes e o resto ficam em
+    <a class=text-link href="/configuracoes">Automações</a>.</p>"""
     return pagina("Perfil", corpo)
 
 
@@ -3126,6 +3141,10 @@ def _amostras_personalidade(ia: dict) -> str:
             baloes += f'<div class="bolha">{e(txt)}</div>'
         blocos += f'<div class="pers-amostra" data-pers="{chave_p}" hidden>{baloes}</div>'
     return blocos
+
+
+def _estado(ligado: bool, sim: str, nao: str) -> str:
+    return f'<span class="sec-estado{" on" if ligado else ""}">{e(sim if ligado else nao)}</span>'
 
 
 def _pill(ligado: bool, texto: str) -> str:
@@ -3348,15 +3367,6 @@ def ver_configuracoes(
     form_atual = str(ia.get("formalidade") or "leve")
     tam_atual = str(ia.get("tamanho_resposta") or "curta")
     emoji_on = "1" if ia.get("usar_emoji") else "0"
-    status = (
-        _pill(ia.get("modo") != "manual", "IA no Zap")
-        + _pill(lem.get("modo") == "automatico", "Lembretes")
-        + _pill(fu.get("modo") == "automatico", "Conversas paradas")
-        + _pill(bool(fila.get("avisar_espera")), "Lista espera")
-        + _pill(ret.get("modo") == "automatico", "Clientes sumidos")
-        + _pill(pos.get("modo") == "automatico", "Pós-atendimento")
-        + _pill(bool(clube.get("ativo")), "Clube")
-    )
     presets_json = json.dumps(
         {
             k: {
@@ -3371,20 +3381,15 @@ def ver_configuracoes(
     )
     corpo = f"""
     <section class="page-head">
-      <span class="eyebrow">DIFERENCIAL</span>
+      <span class="eyebrow">AUTONOMIA</span>
       <h1>Automações</h1>
-      <p>Escolha a personalidade em um toque, ligue o que roda sozinho e ajuste o resto só se quiser.
-      O manual continua na Agenda. Tempo de corte/barba fica em
-      <a class=text-link href="/servicos">Serviços</a> — a agenda usa esses minutos.</p>
+      <p>Escolha o jeito do bot e o que ele faz sozinho. Toque em cada seção para abrir.</p>
     </section>
     {msg}
-    <div class="status-strip" aria-label="Resumo do que está ligado">{status}</div>
     <form method=post action=/configuracoes class=stack-form>
       <div class="card auto-sec" id="personalidade">
-        <h2>1. Personalidade <span class=tag>primeiro passo</span></h2>
-        <p class=vazio>Esse é o jeito da casa no WhatsApp <b>e no teste de tom</b>.
-        Um clique muda tom, formalidade e tamanho de verdade com o cliente.
-        Depois você ainda pode afinar (ou ir em Personalizado).</p>
+        <h2>Personalidade do bot</h2>
+        <p class=vazio>Escolha um estilo pronto ou crie o seu em <b>Personalizado</b>.</p>
         <div class=choice-grid>{cards_pers}</div>
         <div class="pers-preview" aria-live="polite">
           <small>Como o bot vai falar com o cliente</small>
@@ -3441,12 +3446,8 @@ def ver_configuracoes(
         </details>
       </div>
       <div class="card auto-sec" id="ia-conversa">
-        <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
-        <p class=vazio>A IA <b>responde como pessoa</b> no WhatsApp.
-        Nas mensagens programadas abaixo (lembrete, fila, pós…), o chip
-        <b>IA humaniza</b> / <b>Texto fixo</b> define como o texto é escrito;
-        <b>Manda sozinho</b> / <b>Só na Agenda</b> define <em>quando</em> dispara.
-        O tom desta seção puxa o jeito.</p>
+        <h2>IA no WhatsApp {_estado(ia.get("modo") != "manual", "Respondendo", "Pausada")}</h2>
+        <p class=vazio>Liga ou pausa o atendimento automático e ensina o que o bot precisa saber.</p>
         <div class=choice-grid>
           {_choice("ia_modo", "automatico", ia.get("modo") or "automatico",
                    "IA ligada", "Responde o cliente sozinha no WhatsApp.")}
@@ -3472,7 +3473,7 @@ def ver_configuracoes(
         Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
       </div>
       <div class="card auto-sec" id="funcionamento">
-        <h2>Horário de funcionamento <span class=tag>salão</span></h2>
+        <h2>Horário de funcionamento</h2>
         <p class=vazio>Escolha de que horas até que horas o salão abre em cada dia.
         O bot só oferece vagas dentro disso. Almoço geral (pausa no meio) fica em
         <a class=text-link href="/bloqueios">Folgas</a> — se não cadastrar almoço,
@@ -3480,7 +3481,7 @@ def ver_configuracoes(
         {dias_h}
       </div>
       <div class="card auto-sec" id="lembretes">
-        <h2>3. Lembretes</h2>
+        <h2>Lembretes {_estado(lem.get("modo") == "automatico", "Automático", "Manual")}</h2>
         <p class=vazio>Padrão: desligado (só na Agenda). A IA continua respondendo quem manda mensagem.</p>
         <div class=choice-grid>
           {_choice("lem_modo", "manual", lem.get("modo") or "manual",
@@ -3507,7 +3508,7 @@ def ver_configuracoes(
           {"checked" if lem.get("incluir_endereco") else ""}> Incluir endereço</label>
       </div>
       <div class="card auto-sec" id="fila">
-        <h2>4. Fila (próximo / atraso)</h2>
+        <h2>Fila: próximo e atraso {_estado(bool(fila.get("avisar_espera")), "Avisa espera", "Manual")}</h2>
         <label class=toggle-row><input type=checkbox name=fila_espera value=1
           {"checked" if fila.get("avisar_espera") else ""}>
           Avisar lista de espera sozinho (padrão: desligado)</label>
@@ -3525,7 +3526,8 @@ def ver_configuracoes(
         <p class=vazio><code>{{atraso_min}}</code> vira o número (ex.: 15) quando você avisa pela Agenda.</p>
       </div>
       <div class="card auto-sec" id="retencao">
-        <h2>5. Clientes sumidos</h2>
+        <h2>Clientes sumidos {_estado(ret.get("modo") == "automatico", "Automático",
+                                      "Desligado" if ret.get("modo") == "off" else "Manual")}</h2>
         <div class=choice-grid>
           {_choice("ret_modo", "off", ret.get("modo") or "manual",
                    "Desligado", "Não mexe em clientes sumidos.")}
@@ -3545,7 +3547,8 @@ def ver_configuracoes(
         <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(_me(ret.get("modelo")))}</textarea>
       </div>
       <div class="card auto-sec" id="faltas-pos">
-        <h2>6. Faltas e pós-atendimento</h2>
+        <h2>Faltas e pós-atendimento {_estado(pos.get("modo") == "automatico", "Pede avaliação",
+                                              "Manual" if pos.get("modo") == "manual" else "Desligado")}</h2>
         <label>Após quantas faltas passar a exigir sua aprovação no próximo horário?</label>
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
         <p class=vazio>Ex.: 2 = depois de 2 faltas o próximo horário precisa da sua ok.
@@ -3590,7 +3593,7 @@ def ver_configuracoes(
           placeholder="Use {{nome}}, {{barbeiro}}, {{link_google}}">{e(_me(pos.get("modelo")))}</textarea>
       </div>
       <div class="card auto-sec" id="clube">
-        <h2>7. Clube de Assinatura</h2>
+        <h2>Clube de assinatura {_estado(bool(clube.get("ativo")), "Ativo", "Desligado")}</h2>
         <label class=toggle-row><input type=checkbox name=clube_ativo value=1
           {"checked" if clube.get("ativo") else ""}> Ativar Clube (padrão: desligado)</label>
         <div class=choice-grid>
@@ -3626,6 +3629,17 @@ def ver_configuracoes(
         var el = document.querySelector('input[name="' + nome + '"][value="' + valor + '"]');
         if (el) el.checked = true;
       }}
+      // Seções recolhidas: só a Personalidade abre de cara (página ficava com 11 telas)
+      document.querySelectorAll('.auto-sec').forEach(function (sec) {{
+        var h = sec.querySelector('h2'); if (!h) return;
+        h.setAttribute('role', 'button'); h.tabIndex = 0;
+        if (sec.id !== 'personalidade' && location.hash !== '#' + sec.id) sec.classList.add('fechada');
+        function alternar() {{ sec.classList.toggle('fechada'); }}
+        h.addEventListener('click', alternar);
+        h.addEventListener('keydown', function (ev) {{
+          if (ev.key === 'Enter' || ev.key === ' ') {{ ev.preventDefault(); alternar(); }}
+        }});
+      }});
       var criador = document.getElementById('pers-criador');
       function mostrar() {{
         var sel = document.querySelector('input[name="ia_personalidade"]:checked');
@@ -4789,41 +4803,60 @@ def ver_whatsapp(ok: str | None = None):
     instance = _instance_whatsapp_atual()
     st = _status_whatsapp(instance)
     gemini_ok = bool(contas.gemini_api_key(int(tenancy.salao_id())))
-    aviso_gemini = ""
-    if not gemini_ok:
-        aviso_gemini = (
-            '<p class="aviso">Cadastre a chave Gemini no '
-            '<a class="text-link" href="/salao">Perfil</a> para o bot responder.</p>'
-        )
+    topo = """<section class="page-head"><span class="eyebrow">CONEXÕES</span><h1>WhatsApp</h1>
+      <p>O número que o bot usa para atender seus clientes.</p></section>"""
+    aviso_gemini = "" if gemini_ok else (
+        '<div class="card"><p class="vazio">Sem chave Gemini o bot atende no <b>modo simples</b> '
+        '(respostas prontas, mas marca e cancela normalmente). Para o bot responder com IA, cole a chave no '
+        '<a class="text-link" href="/salao">Perfil</a>.</p></div>'
+    )
+    tecnico = (
+        f'<details class="detalhes-tec"><summary>Detalhes técnicos</summary>'
+        f'<p>Instância: <code>{e(instance)}</code> · estado: '
+        f'<code>{e(st.get("estado") or "—")}</code></p>'
+        + (f'<p>{e(st["erro"])}</p>' if st.get("erro") else "")
+        + "</details>"
+    )
 
     if st.get("erro") and not st.get("conectado") and not st.get("temQr"):
-        corpo = f"""<div class=card><h3>WhatsApp</h3>
-        {aviso_gemini}
-        <p class=aviso>Não consegui falar com a Evolution API.</p>
-        <p class=vazio>{e(st['erro'])}</p>
-        <p>Instância deste salão: <code>{e(instance)}</code></p>
-        <p>Confira se o container <code>evolution</code> está no ar.</p>
-        <p><a href="/whatsapp">Tentar de novo</a></p></div>"""
+        corpo = f"""{topo}
+        <div class="card wa-status wa-off">
+          <span class="wa-ponto"></span>
+          <div><h2>WhatsApp fora do ar agora</h2>
+          <p class=vazio>O serviço que conecta o WhatsApp não respondeu. Esta página tenta de novo
+          sozinha. Se passar de alguns minutos, reinicie o servidor ou chame o suporte.</p>
+          <p><a class="botao-link" href="/whatsapp">Tentar agora</a></p>
+          {tecnico}</div>
+        </div>{aviso_gemini}"""
         return pagina("WhatsApp", corpo, refresh=8)
 
     if st.get("conectado"):
         num = st.get("numero") or evo.numero_conectado(instance) or ""
-        num_txt = e(num) if num else "(ainda não li o número)"
+        num_txt = e(_tel_bonito(num)) if num else "número ainda não identificado"
         dono = db.telefone_dono_cadastrado()
-        dono_txt = e(dono) if dono else "(cadastre em Salão)"
-        corpo = f"""<div class=card><h3>WhatsApp</h3>
+        dono_txt = e(_tel_bonito(dono)) if dono else "não cadastrado"
+        corpo = f"""{topo}
+        <div class="card wa-status wa-on">
+          <span class="wa-ponto"></span>
+          <div><h2>Conectado</h2>
+          <p class="wa-numero">{num_txt}</p>
+          <p class=vazio>O bot está atendendo por este número. Não precisa escanear QR de novo.</p></div>
+        </div>
+        <div class="card">
+          <h3>WhatsApp do dono</h3>
+          <p>Recebe alertas e os comandos <code>#agenda</code>: <b>{dono_txt}</b> ·
+          <a class=text-link href="/salao">alterar</a></p>
+        </div>
         {aviso_gemini}
-        <p class=ok>Conectado. Não precisa escanear QR.</p>
-        <p>Instância: <code>{e(instance)}</code></p>
-        <p>Aparelho do QR: <b>{num_txt}</b></p>
-        <p>Dono cadastrado (#agenda / alertas): <b>{dono_txt}</b>
-        — <a href="/salao">alterar no Perfil</a></p>
-        <p class=vazio>Cada salão tem WhatsApp separado. Comandos # usam o número cadastrado.</p>
-        <form method=post action=/whatsapp/desconectar style="margin:14px 0 8px"
-         onsubmit="return confirm('Desconectar este celular? O bot para de receber mensagens até escanear um QR novo.')">
-          <button type=submit class=perigo>Desconectar celular</button>
-        </form>
-        <p><a href="/whatsapp">Atualizar</a></p></div>"""
+        <div class="card">
+          <h3>Trocar de celular</h3>
+          <p class=vazio>Desconecte para ligar outro número. O bot para de responder até escanear o QR novo.</p>
+          <form method=post action=/whatsapp/desconectar
+           onsubmit="return confirm('Desconectar este celular? O bot para de receber mensagens até escanear um QR novo.')">
+            <button type=submit class=perigo>Desconectar celular</button>
+          </form>
+          {tecnico}
+        </div>"""
         return pagina("WhatsApp", corpo, refresh=30)
 
     aviso_ok = ""
@@ -4831,54 +4864,44 @@ def ver_whatsapp(ok: str | None = None):
         aviso_ok = '<p class="ok">Celular desconectado. Escaneie o QR abaixo para conectar de novo.</p>'
 
     if st.get("temQr"):
-        idade = st.get("idadeQrSegundos")
-        idade_txt = f"QR gerado há {idade}s." if idade is not None else ""
         ts = int(time.time())
-        corpo = f"""<div class=card><h3>Escaneie o QR</h3>
-        {aviso_gemini}{aviso_ok}
-        <p class=vazio>Instância deste salão: <code>{e(instance)}</code></p>
-        <ol class=passos>
-          <li>No celular: WhatsApp → <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>
-          (não use a câmera normal do celular)</li>
-          <li>Escaneie <b>este</b> QR em até ~20 segundos</li>
-        </ol>
-        <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp"
-         width="280" height="280" style="image-rendering:pixelated">
-        <p class=vazio>{e(idade_txt)} O código expira rápido; a página troca sozinha.
-        Se falhar, toque em <b>Gerar QR novo</b> e aponte na hora.</p>
-        <div class=toolbar style="justify-content:flex-start">
-          <form method=post action=/whatsapp/reiniciar>
-            <button type=submit>Gerar QR novo</button>
+        corpo = f"""{topo}{aviso_ok}
+        <div class="card wa-qr">
+          <h2>Escaneie o QR para conectar</h2>
+          <ol class="passos-num">
+            <li>Abra o WhatsApp no celular do salão</li>
+            <li>Toque em <b>⋮</b> ou <b>Configurações</b> → <b>Aparelhos conectados</b></li>
+            <li>Toque em <b>Conectar um aparelho</b> e aponte para o QR abaixo</li>
+          </ol>
+          <img class=qr src="/whatsapp/qr.png?t={ts}" alt="QR Code do WhatsApp"
+           width="280" height="280" style="image-rendering:pixelated">
+          <p class=vazio style="text-align:center">O QR muda a cada ~20 segundos e a página
+          atualiza sozinha. Não deu? Gere outro:</p>
+          <form method=post action=/whatsapp/reiniciar style="text-align:center">
+            <button type=submit class="btn-leve">Gerar QR novo</button>
           </form>
-        </div>
-        </div>"""
+          {tecnico}
+        </div>{aviso_gemini}"""
         return pagina("WhatsApp", corpo, refresh=8)
 
     estado = (st.get("estado") or "").lower()
     if estado == "connecting":
-        aviso_qr = (
-            '<p class=aviso>WhatsApp está em pareamento (connecting), mas o QR não apareceu '
-            'neste painel.</p>'
-            '<p class=vazio>Toque em <b>Gerar QR novo</b> — isso limpa a sessão antiga e '
-            'mostra um código fresco. Escaneie em seguida (Aparelhos conectados).</p>'
-        )
+        aviso_qr = ("O WhatsApp está quase pronto, mas o QR não apareceu. "
+                    "Toque em <b>Gerar QR novo</b> e escaneie em seguida.")
         refresh = 8
     else:
-        aviso_qr = (
-            '<p class=aviso>Aguardando o QR… a Evolution ainda está gerando.</p>'
-            '<p class=vazio>Se demorar, use <b>Gerar QR novo</b>.</p>'
-        )
+        aviso_qr = "Preparando o QR para conectar… leva alguns segundos."
         refresh = 5
-    corpo = f"""<div class=card><h3>WhatsApp</h3>
-    {aviso_gemini}{aviso_ok}
-    {aviso_qr}
-    <p class=vazio>Instância: <code>{e(instance)}</code> · estado: <code>{e(estado or "—")}</code></p>
-    <div class=toolbar style="justify-content:flex-start;gap:12px">
-      <a href="/whatsapp">Atualizar</a>
+    corpo = f"""{topo}{aviso_ok}
+    <div class="card wa-status wa-espera">
+      <span class="wa-ponto"></span>
+      <div><h2>Conectando</h2>
+      <p class=vazio>{aviso_qr}</p>
       <form method=post action=/whatsapp/reiniciar>
-        <button type=submit>Gerar QR novo</button>
+        <button type=submit class="btn-leve">Gerar QR novo</button>
       </form>
-    </div></div>"""
+      {tecnico}</div>
+    </div>{aviso_gemini}"""
     return pagina("WhatsApp", corpo, refresh=refresh)
 
 

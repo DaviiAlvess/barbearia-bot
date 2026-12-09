@@ -283,7 +283,7 @@ def test_painel_configuracoes_e_clube(monkeypatch):
     assert "com quantos minutos de antecedência" in r.text
     assert "meia hora" in r.text or "2 h" in r.text or "2 horas" in r.text
     assert "IA humaniza" in r.text and "Texto fixo" in r.text
-    assert "responde como pessoa" in r.text
+    assert "atendimento automático" in r.text
     assert "Testar tom" in r.text and 'action=/configuracoes/teste-tom' in r.text
     assert "Quanto custa o corte?" in r.text
     assert "Horário de funcionamento" in r.text

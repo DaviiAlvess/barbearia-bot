@@ -1670,8 +1670,8 @@ def test_painel_whatsapp_qr(monkeypatch):
     monkeypatch.setattr(evo, "numero_conectado", lambda instance=None: "5575999990000")
     r = c.get("/whatsapp")
     assert r.status_code == 200 and "Conectado" in r.text
-    assert "5575999990000" in r.text  # aparelho do QR
-    assert "5575981829675" in r.text   # dono cadastrado (com 9)
+    assert "(75) 99999-0000" in r.text  # aparelho do QR (formatado)
+    assert "(75) 98182-9675" in r.text   # dono cadastrado (com 9, formatado)
     assert "Desconectar celular" in r.text
     assert 'action="/whatsapp/desconectar"' in r.text or "action=/whatsapp/desconectar" in r.text
 
