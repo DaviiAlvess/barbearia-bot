@@ -384,10 +384,12 @@ button.alm-copiar:hover{background:#e4e8ef}
   .servicos-tabela td[data-label]::before{content:attr(data-label);display:block;font-size:12px;
     font-weight:650;color:var(--muted);margin-bottom:4px}
   .servicos-tabela tr:first-child{display:none}
-  .servicos-tabela tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;padding:12px 0;
+  .servicos-tabela tr{display:grid;grid-template-columns:1fr 1fr auto;gap:4px 8px;padding:10px 0;align-items:end;
     border-bottom:1px solid var(--line)}
   .servicos-tabela td{padding:0;border:0}
-  .servicos-tabela td:first-child,.servicos-tabela td:last-child{grid-column:1 / -1}
+  .servicos-tabela td:first-child{grid-column:1 / -1}
+  .servicos-tabela td:last-child button{padding:11px 12px}
+  .servicos-tabela td .vazio{display:none !important}
   .servicos-tabela td input{margin:0}
 }
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
@@ -452,14 +454,29 @@ td small{color:var(--muted)}
 .selo-atraso{background:#f8e8e8;color:var(--danger)}
 .selo-falta{background:#eee;color:var(--muted)}
 .selo-ok{background:#e3f4e6;color:#1f6b33}
+.metrics{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:8px;margin-bottom:12px}
+.metrics .metric{min-height:0;padding:12px 14px}
+.metrics .metric .label{margin-bottom:6px;font-size:12px}
+.metrics .metric strong{font-size:clamp(17px,4.6vw,26px)}
+.metrics .metric p{margin-top:4px;font-size:11px}
+.hero-ring{display:none}
+details.colapso{padding:0}
+details.colapso>summary{cursor:pointer;list-style:none;padding:14px 18px;font:650 16px Georgia,serif;
+display:flex;justify-content:space-between;align-items:center}
+details.colapso>summary::-webkit-details-marker{display:none}
+details.colapso>summary::after{content:"＋";color:var(--muted);font-family:sans-serif}
+details.colapso[open]>summary::after{content:"−"}
+details.colapso>:not(summary){margin-left:18px;margin-right:18px}
+details.colapso>:last-child{margin-bottom:18px}
 .resgate{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;
 border-radius:12px;margin:10px 0;border:2px solid}
 .resgate-on{background:#e3f4e6;border-color:#2e8b47;color:#1f6b33}
 .resgate-off{background:#fdecea;border-color:#c0392b;color:#8a2a1f}
+a.resgate-chip{border-width:1px}
 .resgate-info{display:flex;flex-direction:column;gap:2px}
 .resgate-estado{font-weight:800;font-size:1.05rem}
 .resgate-botao{min-height:48px;min-width:110px;font-weight:700}
-a.resgate-chip{display:block;padding:10px 14px;border-radius:10px;margin:8px 0;font-weight:700;
+a.resgate-chip{display:block;padding:7px 12px;border-radius:999px;margin:0 0 10px;font-weight:650;font-size:13px;
 text-decoration:none;border:2px solid}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
@@ -600,7 +617,6 @@ details.setup-google[open] summary{margin-bottom:10px}
   .form-row button{width:auto;justify-self:start}
 }
 @media(max-width:760px){
-  .metrics{grid-template-columns:1fr}
   .period-label{flex-wrap:wrap;text-align:center}
   /* Safari/iOS bloqueia cookie do Google no iframe — some o quadro e manda abrir no app. */
   .gcal-frame-wrap{display:none}
@@ -1631,8 +1647,8 @@ def _card_pendencias() -> str:
     )
     titulo = ("O bot ainda não marca horário — falta:" if bloqueia
               else "Quase pronto. Para o bot atender melhor:")
-    return (f'<div class="card {"alert-panel" if bloqueia else ""}"><h3>{titulo}</h3>'
-            f'<ul class="pendencias">{itens}</ul></div>')
+    return (f'<details class="card colapso {"alert-panel" if bloqueia else ""}"{" open" if bloqueia else ""}>'
+            f'<summary>{titulo}</summary><ul class="pendencias">{itens}</ul></details>')
 
 
 @app.get("/")
@@ -1801,9 +1817,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             f'<div><label>Barbeiro</label><select name=barbeiro required>{op_barb}</select></div>'
         )
     form_marcar = f"""
-    <div class=card>
-    <h3>Marcar horário</h3>
-    <p class=vazio>Dono e barbeiro podem marcar cliente direto no painel.</p>
+    <details class="card colapso"{" open" if msg else ""}>
+    <summary>Marcar horário no painel</summary>
     {msg}
     <form method=post action=/agendar class=stack-form>
       <input type=hidden name=voltar_data value="{d.isoformat()}">
@@ -1842,7 +1857,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
       atualizar();
     }})();
     </script>
-    </div>"""
+    </details>"""
 
     ir_hoje = (
         f'<div class="period-actions">'
@@ -1867,20 +1882,19 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {ir_hoje}
     <section class="metrics" aria-label="Resumo do dia">
       <article class="metric hero">
-        <div class="label"><span>{"Meu resultado" if user.get("papel") == "barbeiro" else "Resultado do dia"}</span></div>
+        <div class="label"><span>{"Meu resultado" if user.get("papel") == "barbeiro" else "Resultado"}</span></div>
         <strong>{_brl(total)}</strong>
-        <p>{len(confirmados)} atendimento(s) confirmado(s)</p>
-        <span class="hero-ring" aria-hidden="true"></span>
+        <p>{len(confirmados)} confirmado(s)</p>
       </article>
       <article class="metric">
-        <div class="label"><span>Atendimentos</span><span class="chip" aria-hidden="true">·</span></div>
+        <div class="label"><span>Agenda</span></div>
         <strong>{n_agenda}</strong>
-        <p>horários na agenda</p>
+        <p>horários</p>
       </article>
       <article class="metric">
-        <div class="label"><span>Ticket médio</span><span class="chip" aria-hidden="true">·</span></div>
+        <div class="label"><span>Ticket médio</span></div>
         <strong>{_brl(media)}</strong>
-        <p>média por confirmado</p>
+        <p>por confirmado</p>
       </article>
     </section>
     {semana_html}
@@ -1907,8 +1921,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             for k, i in enumerate(itens_troca)
         )
         corpo += f"""
-        <div class=card>
-          <h3>Trocar dois horários</h3>
+        <details class="card colapso">
+          <summary>Trocar dois horários</summary>
           <form method=post action=/agenda/trocar class=stack-form>
             <input type=hidden name=data value="{d.isoformat()}">
             <div class=form-row>
@@ -1919,7 +1933,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
               Avisar os dois no WhatsApp</label>
             <button type=submit>Trocar horários</button>
           </form>
-        </div>"""
+        </details>"""
     espera = agenda.lista_espera_do_dia(d)
     if espera:
         lis = "".join(
@@ -2299,7 +2313,7 @@ def _faixa_resgate_agenda() -> str:
                 f'{e(extra)}</a>')
     aviso = (f" — {n} cliente(s) parou(aram) no meio do atendimento" if n else "")
     return (f'<a class="resgate-chip resgate-off" href="/resgate">Resgate automático DESLIGADO'
-            f'{e(aviso)}. Tocar para ligar</a>')
+            f'{e(aviso)} · ligar</a>')
 
 
 @app.get("/resgate", dependencies=[Depends(autenticar_dono)])
@@ -2964,6 +2978,7 @@ def _html_endereco_com_cep(
         <button type=button id={pid}cep_buscar class="btn-leve">Buscar CEP</button>
       </div>
       <p class=vazio id={pid}cep_status style="margin-top:6px">Aguardando CEP…</p>
+      <details class="ajuste-fino"><summary>Rua, número, bairro e cidade</summary>
       <div class=form-row>
         <div>
           <label for={pid}logradouro>Rua / logradouro</label>
@@ -3000,6 +3015,7 @@ def _html_endereco_com_cep(
            value="{e(p.get('uf') or '')}" placeholder="BA" style="text-transform:uppercase">
         </div>
       </div>
+      </details>
       <label for={pid}endereco>Endereço completo
         <span class=vazio>(montado automático — pode ajustar)</span></label>
       <input id={pid}endereco name=endereco maxlength=200{req}
@@ -4745,7 +4761,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
             f'<span class="vazio" style="display:block;margin-top:4px;font-size:12px">'
             f'{int(m)} min</span></td>'
             f'<td><button class=perigo type=submit form="{fid}" '
-            f"onclick=\"return confirm('Remover ' + {_js(n)} + '?')\">Remover</button></td></tr>"
+            f"onclick=\"return confirm('Remover ' + {_js(n)} + '?')\" aria-label=\"Remover {e(n)}\">✕</button></td></tr>"
         )
 
     if tabela:
@@ -4778,8 +4794,8 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
     {msg}
     {lista}
     </div>
-    <div class=card>
-    <h3>Adicionar serviço</h3>
+    <details class="card colapso">
+    <summary>Adicionar serviço</summary>
     <form method=post action=/servicos/adicionar class=form-row>
       <div><label>Nome</label><input name=nome maxlength=80 required placeholder="Ex.: Corte kids"></div>
       <div><label>Preço (R$)</label><input name=preco type=number step=0.01 min=0 required placeholder="35,00"></div>
@@ -4788,7 +4804,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
       <button type=submit>Adicionar</button>
     </form>
     <p class=vazio style="margin-top:8px">Dica: serviço mais longo = menos encaixes no dia.</p>
-    </div>"""
+    </details>"""
     return pagina("Serviços", corpo)
 
 
