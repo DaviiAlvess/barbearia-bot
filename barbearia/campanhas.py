@@ -7,6 +7,7 @@ salão já com a mensagem pronta — quem confirma e grava na agenda continua se
 from __future__ import annotations
 
 import random
+import time
 from datetime import date, timedelta
 
 from barbearia import agenda, autonomia, db
@@ -145,8 +146,17 @@ def dias_da_pagina(campanha: dict) -> list[date]:
     return dias
 
 
+_GRADE_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_GRADE_TTL = 15.0  # link compartilhado em massa (feriado): evita refazer a grade a cada acesso
+
+
 def grade(campanha: dict, servico: str) -> list[dict]:
     """Por dia: {data, dia_semana, fechado, barbeiros: {nome: [HH:MM…]}} só com horários reais."""
+    chave = (db._sid(), int(campanha.get("id") or 0), servico)
+    agora_ = time.time()
+    em_cache = _GRADE_CACHE.get(chave)
+    if em_cache and agora_ - em_cache[0] < _GRADE_TTL:
+        return em_cache[1]
     saida = []
     janela = janela_campanha(campanha)
     for d in dias_da_pagina(campanha):
@@ -161,4 +171,7 @@ def grade(campanha: dict, servico: str) -> list[dict]:
             if livres:
                 item["barbeiros"][nome] = livres
         saida.append(item)
+    _GRADE_CACHE[chave] = (agora_, saida)
+    if len(_GRADE_CACHE) > 1000:
+        _GRADE_CACHE.clear()
     return saida

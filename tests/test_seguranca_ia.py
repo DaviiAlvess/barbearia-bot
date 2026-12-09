@@ -473,7 +473,8 @@ def test_campanha_alem_de_60_dias_nao_marca():
     from fastapi.testclient import TestClient
 
     import painel
-    from barbearia import autonomia, campanhas as camp
+    from barbearia import autonomia
+    from barbearia import campanhas as camp
     autonomia.salvar_campanhas(True)
     # AGORA=2026-11-19; bem além de CAMPANHA_MAX_DIAS, sem janela: nenhuma data disponível
     c = db.criar_campanha("outro", "Teste", "", "2027-06-01", "2027-06-05")
