@@ -1130,7 +1130,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
         menu = [
             '<span class="nav-grupo">Meu dia</span>',
             _link_nav("/", "Agenda", caminho),
-            _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/bloqueios", "Folgas e ausências", caminho),
             _link_nav("/sair", "Sair", caminho, sair=True),
         ]
         label = "Menu do barbeiro"
@@ -1145,7 +1145,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
         menu = [
             '<span class="nav-grupo">Dia a dia</span>',
             _link_nav("/", "Agenda", caminho),
-            _link_nav("/bloqueios", "Folgas", caminho),
+            _link_nav("/bloqueios", "Folgas e ausências", caminho),
             _link_nav("/registro", "Registro", caminho),
             _link_nav("/avaliacoes", "Avaliações", caminho),
             '<span class="nav-grupo">Casa</span>',
@@ -1989,6 +1989,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
     {semana_html}
     <div class="card panel" id="lista">
       <h2>Movimentação do dia</h2>
+      <p class=vazio style="margin:-4px 0 10px"><a class="text-link" href="/bloqueios?data={d.isoformat()}">
+      Tirar um horário deste dia (dentista, almoço, ausência…)</a></p>
       {"<ul class=agenda-dia>" + linhas + "</ul>" if itens else
        "<p class=vazio>Nenhum horário neste dia. Toque em outro dia acima ou marque abaixo.</p>"}
     </div>
@@ -2662,6 +2664,7 @@ def ver_bloqueios(
     ok: str | None = None,
     erro: str | None = None,
     almoco_de: str | None = None,
+    data: str | None = None,
 ):
     rows = agenda.listar_bloqueios_futuros()
     nome_fix = (user.get("barbeiro_nome") or "").strip()
@@ -2709,6 +2712,14 @@ def ver_bloqueios(
         aviso = f"<p class=erro>{e(erro)}</p>"
 
     card_almoco = _card_almoco_grade(equipe, so_eu=so_eu, nome_fix=nome_fix, alvo=almoco_de)
+    _data_prefill = ""
+    if data:
+        try:
+            _d0 = agenda.ler_data(data)
+            if _d0 >= agenda.agora().date():
+                _data_prefill = _d0.isoformat()
+        except Exception:  # noqa: BLE001
+            _data_prefill = ""
 
     corpo = f"""{aviso}
     <section class="page-head">
@@ -2720,7 +2731,7 @@ def ver_bloqueios(
     <p class=vazio>{ajuda}</p>
     <form method=post action=/bloquear class=form-row>
     <div><label>Data</label><input type=date name=data required
-      min="{agenda.agora().date().isoformat()}"></div>
+      min="{agenda.agora().date().isoformat()}" value="{e(_data_prefill)}"></div>
     {quem}
     <div><label>Tipo</label>
       <select name=tipo id=tipo-bloqueio>
@@ -2732,7 +2743,8 @@ def ver_bloqueios(
     <div><label>Fim</label><input type=time name=hora_fim id=hora-fim></div>
     <div><label>Motivo</label><input name=motivo placeholder="Folga, dentista, fora…"></div>
     <button type=submit>Colocar bloqueio</button></form>
-    <p class=vazio>Em “só um horário”, preencha início e fim.</p>
+    <p class=vazio>Em “só um horário”, preencha início e fim. Ex.: dentista das 13:00 às 16:00 —
+    a manhã e o resto da tarde seguem livres.</p>
     <script>
     (function(){{
       var t=document.getElementById('tipo-bloqueio'); if(!t) return;

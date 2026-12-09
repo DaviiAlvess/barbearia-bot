@@ -703,3 +703,28 @@ def test_mensagens_sem_travessao_e_underscore():
     assert "99999-0000" in h.limpar("Zap (75) 99999-0000")
     assert "R$ 35,00" in h.limpar("Corte - R$ 35,00")
     assert "—" not in h.limpar("a — b") and "_" not in h.limpar("x _y_ z")
+
+
+def test_ausencia_de_faixa_deixa_antes_e_depois_livre():
+    """Dentista 13:00-16:00: manhã e após 16h continuam disponíveis."""
+    agenda.bloquear(SABADO, barbeiro="Rafael", motivo="dentista",
+                    hora_inicio="13:00", hora_fim="16:00")
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    livres = r.get("livres_por_barbeiro", {}).get("Rafael", [])
+    assert "10:00" in livres                     # manhã livre
+    assert not any("13:00" <= h < "16:00" for h in livres)  # bloqueado
+    assert any(h >= "16:00" for h in livres)      # tarde depois livre
+
+
+def test_bloqueios_prefill_data_e_atalho_na_agenda(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    # atalho na agenda aponta para /bloqueios com a data
+    assert f"/bloqueios?data={SABADO}" in c.get(f"/?data={SABADO}").text
+    # a página pré-preenche a data
+    assert f'value="{SABADO}"' in c.get(f"/bloqueios?data={SABADO}").text
+    # exemplo do dentista aparece
+    assert "dentista" in c.get("/bloqueios").text.lower()
