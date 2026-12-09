@@ -29,9 +29,25 @@ _ROBOTISMO = [
 def limpar(texto: str) -> str:
     texto = re.sub(r"\*\*(.+?)\*\*", r"\1", texto)      # tira negrito de markdown
     texto = re.sub(r"(?m)^\s*#+\s*", "", texto)          # tira títulos
-    texto = re.sub(r"(?m)^\s*[-*]\s+", "• ", texto)      # listas viram bolinhas
+    texto = re.sub(r"(?m)^\s*[-*]\s+", "", texto)        # tira marcador de lista (cara de IA)
     texto = re.sub(r"(?m)^\s*\d+[\)\.]\s+", "", texto)   # menu numerado residual
-    return texto.strip()
+    return humanizar_marcas(texto).strip()
+
+
+def humanizar_marcas(texto: str) -> str:
+    """Tira as marcas que denunciam IA: travessão e ênfase com _ — sem quebrar hora, telefone ou preço.
+
+    Hífen colado em número/palavra (09:00-19:00, 99999-0000, bem-vindo) é preservado; só o hífen
+    'solto' entre espaços e o travessão (—, –) viram vírgula.
+    """
+    t = texto or ""
+    t = re.sub(r"\s*[—–]\s*", ", ", t)                   # travessão de IA → vírgula
+    t = re.sub(r" +- +", ", ", t)                         # " - " usado como travessão → vírgula
+    t = re.sub(r"(?<![0-9A-Za-zÀ-ÿ])_([^_\n]+)_(?![0-9A-Za-zÀ-ÿ])", r"\1", t)  # _ênfase_ → ênfase
+    t = t.replace("_", " ")                               # underscore solto vira espaço
+    t = re.sub(r"(?m)^[ \t]*,[ \t]*", "", t)             # vírgula sobrando no começo da linha
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return t
 
 
 def suavizar_tom(texto: str) -> str:

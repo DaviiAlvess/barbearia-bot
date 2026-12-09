@@ -693,3 +693,13 @@ def test_salvar_atendimento_pela_tela(monkeypatch):
     assert cfg["pausado_ate"] == "2026-11-25T08:00" and cfg["usar_horario"] is True
     assert cfg["por_dia"]["3"] == "09:00-18:00" and cfg["por_dia"]["0"] == ""
     assert "Quando o bot atende" in c.get("/configuracoes").text
+
+
+def test_mensagens_sem_travessao_e_underscore():
+    from barbearia import humanizar as h
+    # travessão vira vírgula; underscore some; hora/telefone/preço intactos
+    assert h.limpar("Beleza — às 09:00-09:30") == "Beleza, às 09:00-09:30"
+    assert h.limpar("Seu _horário_ saiu") == "Seu horário saiu"
+    assert "99999-0000" in h.limpar("Zap (75) 99999-0000")
+    assert "R$ 35,00" in h.limpar("Corte - R$ 35,00")
+    assert "—" not in h.limpar("a — b") and "_" not in h.limpar("x _y_ z")

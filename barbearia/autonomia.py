@@ -797,9 +797,9 @@ def montar_aviso(
     ia_cli = cliente_ia if cliente_ia is not None else _cliente_gemini()
     gerado = _texto_de_ia(ia_cli, instrucoes)
     if gerado:
-        # corta balão absurdo; emoji desligado não passa
+        # corta balão absurdo; emoji desligado não passa; tira travessão/_ (cara de IA)
         from barbearia import humanizar
-        return humanizar.respeitar_estilo(gerado[:700].strip())
+        return humanizar.respeitar_estilo(humanizar.humanizar_marcas(gerado[:700].strip()))
     return fixo
 
 
