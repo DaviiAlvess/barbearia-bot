@@ -1,4 +1,4 @@
-"""Respostas prontas humanizadas quando o Gemini falha — por intenção do turno."""
+"""Respostas prontas humanizadas quando o Gemini falha, por intenção do turno."""
 from __future__ import annotations
 
 import random

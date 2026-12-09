@@ -20,8 +20,8 @@ from barbearia import agenda, db
 PERSONALIDADES: dict[str, dict[str, Any]] = {
     "parceiro": {
         "rotulo": "Parceiro da casa",
-        "dica": "Leve, direto, sem firula — o clássico de barbearia.",
-        "tom": "parceiro de barbearia: simpático, firme, leve — resolve sem enrolação",
+        "dica": "Leve, direto, sem firula. O clássico de barbearia.",
+        "tom": "parceiro de barbearia: simpático, firme, leve, resolve sem enrolação",
         "formalidade": "leve",
         "usar_emoji": True,
         "tamanho_resposta": "curta",
@@ -183,7 +183,7 @@ def _save(chave: str, dados: dict[str, Any]) -> None:
     db.salvar_config(chave, json.dumps(dados, ensure_ascii=False))
 
 
-_TOM_PADRAO_ANTIGO = "simpático, firme, leve — resolve sem enrolação"
+_TOM_PADRAO_ANTIGO = "simpático, firme, leve, resolve sem enrolação"
 
 
 def _alinhar_personalidade(cfg: dict[str, Any]) -> dict[str, Any]:

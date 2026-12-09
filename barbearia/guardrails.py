@@ -28,7 +28,7 @@ _SUBSTITUTO_SISTEMA = (
 )
 
 _REDIRECIONA_BARBEARIA = (
-    "Aqui eu cuido só da barbearia — marcar horário, serviços ou dúvidas do salão. "
+    "Aqui eu cuido só da barbearia, marcar horário, serviços ou dúvidas do salão. "
     "Em que posso te ajudar?"
 )
 
@@ -103,7 +103,7 @@ _REDIRECIONAMENTOS = (
     _REDIRECIONA_BARBEARIA,
     "Isso foge do que eu consigo ajudar por aqui 😅 Meu papo é a barbearia: horários, serviços, preços. "
     "Quer marcar alguma coisa?",
-    "Esse assunto eu deixo pra outra hora. Aqui eu resolvo agenda e serviços do salão — "
+    "Esse assunto eu deixo pra outra hora. Aqui eu resolvo agenda e serviços do salão, "
     "posso ver um horário pra você?",
 )
 
@@ -188,7 +188,7 @@ def _tem_servico_fantasma(texto: str, permitidos: set[str]) -> bool:
 def lista_servicos_fechada() -> str:
     itens = db.listar_servicos()
     if not itens:
-        return "(nenhum serviço no painel — NÃO invente; diga que a tabela está vazia e chame um atendente)"
+        return "(nenhum serviço no painel, NÃO invente; diga que a tabela está vazia e chame um atendente)"
     linhas = [
         f"- {nome}: R$ {preco:.2f} (~{mins} min)".replace(".", ",")
         for nome, (preco, mins) in itens.items()

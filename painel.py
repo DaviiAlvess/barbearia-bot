@@ -3,7 +3,7 @@
 Rodar:  uvicorn painel:app --port 8080
 Abrir:  http://localhost:8080
 Dono:   usuário "dono" (ou criado no admin) + PAINEL_SENHA do .env
-Admin:  ADMIN_USER / ADMIN_SENHA — cria salões e donos em /admin
+Admin:  ADMIN_USER / ADMIN_SENHA · cria salões e donos em /admin
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ from barbearia import cep as cep_mod  # noqa: E402
 from barbearia import evolution as evo  # noqa: E402
 from barbearia import google_calendar as gcal  # noqa: E402
 
-app = FastAPI(title=f"{config.NOME_APP} — Painel", docs_url=None, redoc_url=None)
+app = FastAPI(title=f"{config.NOME_APP} · Painel", docs_url=None, redoc_url=None)
 db.criar_tabelas()
 
 
@@ -101,12 +101,12 @@ COOKIE_SESSAO = "painel_sessao"
 COOKIE_CSRF = "painel_csrf"
 COOKIE_TESTE_TOM = "painel_teste_tom"
 SESSAO_DIAS = 7
-TESTE_TOM_MAX_AGE = 2 * 3600  # 2h — preview no painel, não conversa real
+TESTE_TOM_MAX_AGE = 2 * 3600  # 2h · preview no painel, não conversa real
 _caminho_req: ContextVar[str] = ContextVar("caminho_req", default="/")
 _usuario_req: ContextVar[dict[str, Any] | None] = ContextVar("usuario_req", default=None)
 _csrf_req: ContextVar[str] = ContextVar("csrf_req", default="")
 
-# POST sem sessão / callbacks externos — não exigem CSRF
+# POST sem sessão / callbacks externos · não exigem CSRF
 _CSRF_ISENTO_PREFIXOS = ("/static", "/calendario/")
 _CSRF_ISENTO_EXATOS = {
     "/login",
@@ -124,7 +124,7 @@ e = html.escape  # nunca colocar texto do cliente no HTML sem escapar
 
 
 def _mascarar_tel(tel: str) -> str:
-    """Esconde dígitos do meio — barbeiro vê agenda alheia sem o WhatsApp completo."""
+    """Esconde dígitos do meio · barbeiro vê agenda alheia sem o WhatsApp completo."""
     d = "".join(c for c in (tel or "") if c.isdigit())
     if len(d) < 8:
         return "••••"
@@ -405,7 +405,7 @@ th,td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;
   vertical-align:top;font-size:13px}
 th{color:var(--muted);font-size:12px;font-weight:650}
 td small{color:var(--muted)}
-/* Equipe: cards no celular — tabela de 4 colunas esmagava Nome/Especialidade. */
+/* Equipe: cards no celular · tabela de 4 colunas esmagava Nome/Especialidade. */
 .equipe-lista{display:grid;gap:12px;margin:0}
 .equipe-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);
   border-radius:12px;background:#f8fafc;min-width:0}
@@ -644,7 +644,7 @@ details.setup-google[open] summary{margin-bottom:10px}
 }
 @media(max-width:760px){
   .period-label{flex-wrap:wrap;text-align:center}
-  /* Safari/iOS bloqueia cookie do Google no iframe — some o quadro e manda abrir no app. */
+  /* Safari/iOS bloqueia cookie do Google no iframe · some o quadro e manda abrir no app. */
   .gcal-frame-wrap{display:none}
   .gcal-mobile-hint{display:block}
 }
@@ -789,7 +789,7 @@ class IrParaAdmin(Exception):
 
 
 def _caminho_segredo_painel() -> Path:
-    """Arquivo ao lado do SQLite — HMAC sem reutilizar senha do .env."""
+    """Arquivo ao lado do SQLite · HMAC sem reutilizar senha do .env."""
     banco = (db.CAMINHO_BANCO or "barbearia.db").strip() or "barbearia.db"
     if banco == ":memory:":
         return Path(".painel_secret")
@@ -829,7 +829,7 @@ def _assinar(dados: str) -> str:
 
 
 def _fp_senha(senha_hash: str | None) -> str:
-    """Curto fingerprint do hash — troca de senha invalida o cookie."""
+    """Curto fingerprint do hash · troca de senha invalida o cookie."""
     bruto = (senha_hash or "").strip()
     if not bruto:
         return ""
@@ -1494,7 +1494,7 @@ def _verificar_login(username: str, senha: str) -> dict[str, Any] | None:
 
 
 def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
-    """Páginas públicas (privacidade/termos) — exigidas pelo Google OAuth em produção."""
+    """Páginas públicas (privacidade/termos) · exigidas pelo Google OAuth em produção."""
     return pagina(titulo, f"""
     <section class="page-head">
       <span class="eyebrow">{e(config.NOME_APP)}</span>
@@ -1509,7 +1509,7 @@ def _pagina_legal(titulo: str, corpo: str) -> HTMLResponse:
 
 @app.get("/privacidade")
 def privacidade():
-    """Política pública — texto para OAuth Google / LGPD (empresa: CondoOrganize)."""
+    """Política pública · texto para OAuth Google / LGPD (empresa: CondoOrganize)."""
     return _pagina_legal("Política de Privacidade", """
     <p>Esta Política de Privacidade descreve como o <b>AgendBarber</b> coleta, utiliza,
     armazena e protege os dados pessoais dos usuários, em conformidade com a Lei Geral
@@ -1552,7 +1552,7 @@ def privacidade():
 
 @app.get("/termos")
 def termos():
-    """Termos públicos — texto para OAuth Google (empresa: CondoOrganize)."""
+    """Termos públicos · texto para OAuth Google (empresa: CondoOrganize)."""
     return _pagina_legal("Termos de Uso", """
     <p>Estes Termos de Uso regulam a utilização do <b>AgendBarber</b>, um assistente
     virtual voltado para o agendamento automatizado de serviços de barbearia, com
@@ -1628,7 +1628,7 @@ def login_post(request: Request, senha: str = Form(...), next: str = Form("/"),
 @app.get("/cadastro")
 @app.post("/cadastro")
 def cadastro_desativado():
-    """Cadastro público desligado — só o admin cria salão/dono."""
+    """Cadastro público desligado · só o admin cria salão/dono."""
     return RedirectResponse("/login", status_code=303)
 
 
@@ -1680,7 +1680,7 @@ def _card_presenca(user: dict[str, Any], d) -> str:
     return f"""
     <div class="card presenca-card">
       <h3>Como foi o atendimento?</h3>
-      <p class=vazio>Confirme o que aconteceu — assim o faturamento e as faltas ficam certos.
+      <p class=vazio>Confirme o que aconteceu · assim o faturamento e as faltas ficam certos.
       Quando o cliente avalia pelo WhatsApp, eu marco “Atendeu” sozinho.</p>
       {em_lote}
       <ul class="presenca-lista">{"".join(linhas)}</ul>
@@ -1700,7 +1700,7 @@ def _card_pendencias() -> str:
         f'{" <b class=erro>· obrigatório</b>" if p["bloqueia"] else ""}</li>'
         for p in pend
     )
-    titulo = ("O bot ainda não marca horário — falta:" if bloqueia
+    titulo = ("O bot ainda não marca horário · falta:" if bloqueia
               else "Quase pronto. Para o bot atender melhor:")
     return (f'<details class="card colapso {"alert-panel" if bloqueia else ""}"{" open" if bloqueia else ""}>'
             f'<summary>{titulo}</summary><ul class="pendencias">{itens}</ul></details>')
@@ -1847,7 +1847,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             f'<div class="agenda-topo"><span class="hora">{e(str(i["inicio"])[11:16])}</span>'
             f'<span class="barbeiro">{e(i["barbeiro"])}</span></div>'
             f'<div><div class="servico">{selos_html}{e(i["servico"])}</div>'
-            f'<span class="cliente">{e(i["nome_cliente"] or "—")}'
+            f'<span class="cliente">{e(i["nome_cliente"] or "·")}'
             + (
                 f'<small><a class="wa-link" href="https://wa.me/{e(re.sub(r"[^0-9]", "", tel))}" '
                 f'target="_blank" rel="noopener">{e(_tel_bonito(tel))}</a></small>'
@@ -2377,7 +2377,7 @@ def ver_sinalizadas():
     if itens:
         linhas = "".join(
             f'<li class="{"" if i["visto"] else "novo"}"><div><b>{e(i["motivo"])}</b>'
-            f'<small> {e(str(i["criado_em"])[:16])} · {e(_tel_bonito(i["telefone"]) if i["telefone"] else "—")}</small>'
+            f'<small> {e(str(i["criado_em"])[:16])} · {e(_tel_bonito(i["telefone"]) if i["telefone"] else "·")}</small>'
             f'<div class="trecho">{e(i["trecho"])}</div></div></li>'
             for i in itens
         )
@@ -2474,7 +2474,7 @@ def _faixa_atendimento_agenda() -> str:
     if ativo:
         return ""
     return (f'<a class="resgate-chip resgate-off" href="/configuracoes#atendimento-bot">'
-            f'Bot em silêncio — {e(motivo)}. As mensagens ficam no WhatsApp. Tocar para mudar</a>')
+            f'Bot em silêncio · {e(motivo)}. As mensagens ficam no WhatsApp. Tocar para mudar</a>')
 
 
 def _faixa_resgate_agenda() -> str:
@@ -2485,7 +2485,7 @@ def _faixa_resgate_agenda() -> str:
         extra = f" · {n} conversa(s) parada(s) agora" if n else ""
         return (f'<a class="resgate-chip resgate-on" href="/resgate">Resgate automático LIGADO'
                 f'{e(extra)}</a>')
-    aviso = (f" — {n} cliente(s) parou(aram) no meio do atendimento" if n else "")
+    aviso = (f" · {n} cliente(s) parou(aram) no meio do atendimento" if n else "")
     return (f'<a class="resgate-chip resgate-off" href="/resgate">Resgate automático DESLIGADO'
             f'{e(aviso)} · ligar</a>')
 
@@ -2500,8 +2500,8 @@ def ver_conversas_paradas(ok: str = ""):
             linhas += (
                 f'<li><div><b>{e(quem)}</b><small> {e(_tel_bonito(c["telefone"]))} · parado há '
                 f'{c["silencio_min"]} min · {e(c["motivo"])}</small>'
-                f'<div class="trecho">Cliente: {e(c["cliente_disse"] or "—")}</div>'
-                f'<div class="trecho">Bot: {e(c["bot_disse"] or "—")}</div></div>'
+                f'<div class="trecho">Cliente: {e(c["cliente_disse"] or "·")}</div>'
+                f'<div class="trecho">Bot: {e(c["bot_disse"] or "·")}</div></div>'
                 f'<form method=post action=/resgate/chamar>'
                 f'<input type=hidden name=telefone value="{e(c["telefone"])}">'
                 f'<button class="btn-leve" type=submit>Chamar agora</button></form></li>'
@@ -2566,7 +2566,7 @@ def agenda_falta(
         )
         if (txt or "").strip():
             _enviar_whats_cliente(r["telefone"], txt.strip())
-    # Falta libera o horário — mesma paridade do cancelamento com a lista de espera.
+    # Falta libera o horário · mesma paridade do cancelamento com a lista de espera.
     try:
         from barbearia import ferramentas
         data_iso = ((ag_antes or {}).get("inicio") or "")[:10] or data
@@ -2642,7 +2642,7 @@ def _linhas_almoco_por_dia(
         if str(i) not in (por_dia or {}):
             continue
         bloco = por_dia.get(str(i))
-        txt = "sem almoço" if bloco is None else f"{bloco['inicio']}–{bloco['fim']}"
+        txt = "sem almoço" if bloco is None else f"{bloco['inicio']}·{bloco['fim']}"
         linhas += (
             f"<tr><td>{e(nome_dia)}</td><td>{e(txt)}</td>"
             f"<td><form method=post action={action_tirar} style='margin:0'>"
@@ -2696,7 +2696,7 @@ def ver_bloqueios(
     def _faixa(r) -> str:
         hi, hf = (r.get("hora_inicio") or ""), (r.get("hora_fim") or "")
         if hi and hf:
-            return f"{hi}–{hf}"
+            return f"{hi}·{hf}"
         return "dia inteiro"
 
     linhas = "".join(
@@ -2743,7 +2743,7 @@ def ver_bloqueios(
     <div><label>Fim</label><input type=time name=hora_fim id=hora-fim></div>
     <div><label>Motivo</label><input name=motivo placeholder="Folga, dentista, fora…"></div>
     <button type=submit>Colocar bloqueio</button></form>
-    <p class=vazio>Em “só um horário”, preencha início e fim. Ex.: dentista das 13:00 às 16:00 —
+    <p class=vazio>Em “só um horário”, preencha início e fim. Ex.: dentista das 13:00 às 16:00 ·
     a manhã e o resto da tarde seguem livres.</p>
     <script>
     (function(){{
@@ -2810,7 +2810,7 @@ def _card_almoco_grade(equipe: dict, *, so_eu: bool, nome_fix: str, alvo: str | 
             if modo != "herda":
                 rot_sal = "Igual ao salão"
             elif bloco:
-                rot_sal = f"Igual ao salão ({ini}–{fim})"
+                rot_sal = f"Igual ao salão ({ini}·{fim})"
             else:
                 rot_sal = "Igual ao salão (sem pausa)"
             opcoes.append(("herda", rot_sal))
@@ -3152,7 +3152,7 @@ def _html_endereco_com_cep(
     req = " required" if required else ""
     return f"""
       <h3 style="margin:14px 0 8px">Endereço</h3>
-      <p class=vazio>Digite o <b>CEP</b> — a API preenche rua, bairro, cidade e UF.
+      <p class=vazio>Digite o <b>CEP</b> · a API preenche rua, bairro, cidade e UF.
       Depois é só o número.</p>
       <label for={pid}cep>CEP</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -3201,7 +3201,7 @@ def _html_endereco_com_cep(
       </div>
       </details>
       <label for={pid}endereco>Endereço completo
-        <span class=vazio>(montado automático — pode ajustar)</span></label>
+        <span class=vazio>(montado automático · pode ajustar)</span></label>
       <input id={pid}endereco name=endereco maxlength=200{req}
        value="{e(endereco_atual)}"
        placeholder="Rua Exemplo, 123 - Centro - Feira de Santana/BA">
@@ -3280,7 +3280,7 @@ def _html_endereco_com_cep(
 
 @app.get("/api/cep/{cep}", dependencies=[Depends(autenticar_dono_ou_admin)])
 def api_cep(cep: str):
-    """API de CEP do painel (ViaCEP / BrasilAPI / ApiCEP) — preenche o endereço."""
+    """API de CEP do painel (ViaCEP / BrasilAPI / ApiCEP) · preenche o endereço."""
     return JSONResponse(cep_mod.buscar_cep(cep))
 
 
@@ -3309,7 +3309,7 @@ def api_whatsapp_numero():
 
 @app.get("/logo-salao", dependencies=[Depends(autenticar)])
 def servir_logo_salao():
-    """Logo do salão logado (dono ou barbeiro) — usada no chip do topo."""
+    """Logo do salão logado (dono ou barbeiro) · usada no chip do topo."""
     path = db.caminho_logo()
     if not path:
         raise HTTPException(404, "Salão sem logo.")
@@ -3356,7 +3356,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     except Exception:  # noqa: BLE001
         wa_num = ""
     wa_hint = (
-        f'Aparelho conectado: <b>{e(wa_num)}</b> — use o botão para copiar.'
+        f'Aparelho conectado: <b>{e(wa_num)}</b> · use o botão para copiar.'
         if wa_num else
         'Conecte o WhatsApp em <a class=text-link href="/whatsapp">WhatsApp</a> '
         'para puxar o número do aparelho.'
@@ -3409,7 +3409,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
           r.onload=function(){{
             prev.classList.add('has-logo');
             prev.innerHTML='<img src="'+r.result+'" alt="" width="56" height="56">';
-            if(txt) txt.textContent='Prévia — toque em Salvar perfil para usar.';
+            if(txt) txt.textContent='Prévia · toque em Salvar perfil para usar.';
           }};
           r.readAsDataURL(f);
         }});
@@ -3425,7 +3425,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
         <button type=button id=btn_wa_conectado class="btn-leve">Usar WhatsApp conectado</button>
       </div>
       <p class=vazio id=tel_dono_status style="margin-top:6px">
-        Pode faltar o 55, o DDD ou o 9 — a gente completa na hora de salvar.
+        Pode faltar o 55, o DDD ou o 9 · a gente completa na hora de salvar.
         {wa_hint}
       </p>
       <script>
@@ -3464,7 +3464,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
        placeholder="AIza… (deixe em branco para não alterar)">
       <input type=hidden name=manter_gemini value="1">
       <p class=vazio>WhatsApp deste perfil: instância <code>{e(instance)}</code>
-      — conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
+      · conecte em <a class=text-link href="/whatsapp">WhatsApp</a>.</p>
       <button type=submit>Salvar perfil</button>
     </form>
     </div>
@@ -3578,7 +3578,7 @@ def _chip(nome: str, valor: str, atual: str, rotulo: str) -> str:
 
 
 def _amostras_personalidade(ia: dict) -> str:
-    """Balões de exemplo para cada personalidade — o dono vê o jeito antes de escolher."""
+    """Balões de exemplo para cada personalidade · o dono vê o jeito antes de escolher."""
     from barbearia import frases
     nome_ia = (ia.get("nome_assistente") or "").strip() or config.NOME_ATENDENTE
     base = {**frases.EXEMPLO, "salao": db.nome_salao(), "ia": nome_ia, "s": ", João",
@@ -3650,7 +3650,7 @@ def _decodificar_hist_teste_tom(dados: str) -> list | None:
 
 
 def _ler_hist_teste_tom(request: Request) -> list[dict[str, str]]:
-    """Histórico do preview no cookie assinado (só UI — não grava no DB)."""
+    """Histórico do preview no cookie assinado (só UI · não grava no DB)."""
     raw = (request.cookies.get(COOKIE_TESTE_TOM) or "").strip()
     if not raw or "." not in raw:
         return []
@@ -3664,7 +3664,7 @@ def _ler_hist_teste_tom(request: Request) -> list[dict[str, str]]:
 
 
 def _cookie_hist_teste_tom(turnos: list[dict[str, str]]) -> str:
-    """Base64 ASCII — cookie HTTP não aceita acento (latin-1)."""
+    """Base64 ASCII · cookie HTTP não aceita acento (latin-1)."""
     # Cabe em cookie de browser (~4 KB); corta turnos antigos se passar.
     atual = list(turnos)
     while True:
@@ -3697,7 +3697,7 @@ def _bloco_teste_tom(
     tom: str = "",
     personalidade: str = "",
 ) -> str:
-    """Card fora do form principal — testa o tom salvo com a Gemini (multi-turno)."""
+    """Card fora do form principal · testa o tom salvo com a Gemini (multi-turno)."""
     sugestoes = [
         ("Quanto custa o corte?", "quanto custa o corte?"),
         ("Tem horário amanhã?", "tem horário amanhã de manhã?"),
@@ -3725,8 +3725,8 @@ def _bloco_teste_tom(
         <div class="tom-chat" id="tom-chat-scroll" aria-live="polite">{baloes}</div>
         <div class="tom-chat-foot">
           <p class="tom-meta" style="margin:0">{n_pares} mensagem(ns) · Personalidade:
-          <b>{e(personalidade or "—")}</b>
-          · Tom: <b>{e(tom or "—")}</b>
+          <b>{e(personalidade or "·")}</b>
+          · Tom: <b>{e(tom or "·")}</b>
           · Continua como no WhatsApp (só assuntos da barbearia).</p>
           <form method=post action=/configuracoes/teste-tom>{btn_reiniciar}</form>
         </div>
@@ -3743,7 +3743,7 @@ def _bloco_teste_tom(
     <div class="card auto-sec" id="teste-tom">
       <h2>Testar tom <span class=tag>preview</span></h2>
       <p class=vazio>Ajuste personalidade/tom acima, <b>salve</b>, e converse aqui como
-      se fosse o cliente — dá para mandar várias mensagens seguidas e ver o tom
+      se fosse o cliente · dá para mandar várias mensagens seguidas e ver o tom
       mudando ao longo da conversa (e se a IA só fala de barbearia).
       Horários usam o <b>tempo de cada serviço</b> em
       <a class=text-link href="/servicos">Serviços</a>.</p>
@@ -3972,7 +3972,7 @@ def ver_configuracoes(
         <h2>Horário de funcionamento</h2>
         <p class=vazio>Escolha de que horas até que horas o salão abre em cada dia.
         O bot só oferece vagas dentro disso. Almoço geral (pausa no meio) fica em
-        <a class=text-link href="/bloqueios">Folgas</a> — se não cadastrar almoço,
+        <a class=text-link href="/bloqueios">Folgas</a> · se não cadastrar almoço,
         a lista vai <b>do abre ao fecha</b>, sem buraco.</p>
         {dias_h}
       </div>
@@ -4043,7 +4043,7 @@ def ver_configuracoes(
         <textarea name=ret_modelo maxlength=500 placeholder="Use {{nome}}, {{salao}}">{e(_me(ret.get("modelo")))}</textarea>
       </div>
       <div class="card auto-sec" id="faltas-pos">
-        <h2>Faltas e pós-atendimento {_estado(pos.get("modo") == "automatico", "Pede avaliação",
+        <h2>Faltas e pós atendimento {_estado(pos.get("modo") == "automatico", "Pede avaliação",
                                               "Manual" if pos.get("modo") == "manual" else "Desligado")}</h2>
         <label>Após quantas faltas passar a exigir sua aprovação no próximo horário?</label>
         <input name=fal_n type=number min=0 max=20 value="{int(fal.get('exigir_confirmacao_apos') or 2)}">
@@ -4121,7 +4121,7 @@ def ver_configuracoes(
     <div class="card" id="atendimento-bot">
       <h2>Quando o bot atende {estado_atend}</h2>
       <p class=vazio>Por padrão o bot responde a qualquer hora. Aqui você pode pausar até uma data
-      (feriado/férias) e definir um horário de atendimento por dia. Fora disso ele fica em silêncio —
+      (feriado/férias) e definir um horário de atendimento por dia. Fora disso ele fica em silêncio ·
       as mensagens continuam no seu WhatsApp para você ver depois.</p>
       <form method=post action=/configuracoes/atendimento class=stack-form>
         <label>Pausar o atendimento até (deixe em branco para não pausar)</label>
@@ -4355,7 +4355,7 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
             <details class="resp-item" id="{chave}" data-busca="{busca}">
               <summary class="resp-topo"><h3>{e(meta['titulo'])}</h3>
                 {'<span class="selo selo-clube">Sua versão</span>' if pers else ''}</summary>
-              <p class="vazio">{e(meta['quando'])} · {len(versoes)} versão(ões) — o bot sorteia
+              <p class="vazio">{e(meta['quando'])} · {len(versoes)} versão(ões) · o bot sorteia
                 uma e não repete a última pro mesmo cliente.</p>
               <form method=post action=/respostas/salvar class=stack-form>
                 <input type=hidden name=chave value="{chave}">
@@ -4377,19 +4377,19 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
       <span class="eyebrow">AUTONOMIA</span>
       <h1>Respostas prontas</h1>
       <p>O que o bot manda quando a IA não responde (sem chave, sem cota ou fora do ar).
-      Mesmo sem IA ele consulta a agenda, marca, remarca e cancela — aqui você escolhe as palavras.</p>
+      Mesmo sem IA ele consulta a agenda, marca, remarca e cancela · aqui você escolhe as palavras.</p>
     </section>
     {msg}
     <div class="card resp-estilo"><p>Personalidade ativa: <b>{e(rot_estilo)}</b>
     {"· sem emoji" if not estilo_cfg["emoji"] else "· com emoji"}
     {"· linguagem formal" if estilo_cfg["formalidade"] == "respeitoso" else ""}.
     As respostas padrão abaixo já seguem esse jeito. Trocou a personalidade em
-    <a class=text-link href="/configuracoes">Automações</a>? Elas mudam junto —
+    <a class=text-link href="/configuracoes">Automações</a>? Elas mudam junto ·
     só as que você reescreveu ficam do seu jeito.</p></div>
     <div class="card"><p class="vazio">Cada versão fica separada por uma <b>linha em branco</b>.
     Escreva do jeito que você fala com o cliente. Os campos entre chaves, como
     <code>{{s}}</code> e <code>{{hora}}</code>, são preenchidos sozinhos: <code>{{s}}</code> vira
-    “, João” (ou nada, se o bot ainda não sabe o nome) — use colado, ex.: <code>Fechado{{s}}!</code></p></div>
+    “, João” (ou nada, se o bot ainda não sabe o nome) · use colado, ex.: <code>Fechado{{s}}!</code></p></div>
     <div class="card resp-busca">
       <input type=search id=resp-busca placeholder="Buscar situação ou palavra (ex.: preço, cancelar, desculpa)"
         aria-label="Buscar respostas" autocomplete=off>
@@ -4509,7 +4509,7 @@ def ver_clube(ok: str | None = None, erro: str | None = None):
     membros = db.listar_clube_membros()
     cfg = autonomia.clube()
     pl_html = "".join(
-        f"<li><b>{e(p['nome'])}</b> — {_brl(p['valor_mensal'])}/mês "
+        f"<li><b>{e(p['nome'])}</b> · {_brl(p['valor_mensal'])}/mês "
         f"(dia {int(p['dia_cobranca'])}) "
         f"<small>{e(p.get('beneficios') or '')}</small></li>"
         for p in planos
@@ -4705,7 +4705,7 @@ def ver_sem_chat(ok: str | None = None, erro: str | None = None):
     forms_rm = ""
     for i, item in enumerate(itens):
         fid = f"rm{i}"
-        nome = e(item.get("nome") or "—")
+        nome = e(item.get("nome") or "·")
         tel = e(item["telefone"])
         forms_rm += (
             f'<form id="{fid}" method=post action=/sem-chat/remover style="display:none">'
@@ -4719,7 +4719,7 @@ def ver_sem_chat(ok: str | None = None, erro: str | None = None):
         f"{forms_rm}<table><tr><th>Telefone</th><th>Quem</th><th></th></tr>{linhas}</table>"
         if itens else
         '<p class="vazio">Nenhum número ainda. Adicione amigos, família ou quem você '
-        "quer atender na mão — o bot fica quieto.</p>"
+        "quer atender na mão · o bot fica quieto.</p>"
     )
     corpo = f"""<div class=card>
     <h2>Sem chat (particular)</h2>
@@ -4960,7 +4960,7 @@ def remover_profissional(nome: str = Form(...), user: dict[str, Any] = Depends(a
         return RedirectResponse("/profissionais?erro=" + quote(
             f"{nome} ainda tem {len(presos)} horário(s) marcado(s) (o próximo em "
             f"{presos[0]['inicio'][8:10]}/{presos[0]['inicio'][5:7]}). Remarque ou cancele "
-            "antes de remover — ou marque as folgas dele."), status_code=303)
+            "antes de remover · ou marque as folgas dele."), status_code=303)
     try:
         if not db.remover_barbeiro(nome):
             return RedirectResponse(
@@ -5009,7 +5009,7 @@ def senha_acesso_barbeiro(
 
 @app.get("/servicos", dependencies=[Depends(autenticar_dono)])
 def ver_servicos(ok: str | None = None, erro: str | None = None):
-    """Serviços: preço + tempo (min) — a agenda usa essa duração."""
+    """Serviços: preço + tempo (min) · a agenda usa essa duração."""
     tabela = list(db.listar_servicos().items())
     msg = ""
     if ok == "1":
@@ -5018,7 +5018,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
             'tempos de serviço.</p>'
         )
     elif ok == "add":
-        msg = '<p class="ok">Serviço adicionado — duração já vale na agenda.</p>'
+        msg = '<p class="ok">Serviço adicionado · duração já vale na agenda.</p>'
     elif ok == "rm":
         msg = '<p class="ok">Serviço removido da tabela.</p>'
     if erro:
@@ -5065,7 +5065,7 @@ def ver_servicos(ok: str | None = None, erro: str | None = None):
     <section class="page-head">
       <span class="eyebrow">CASA</span>
       <h1>Serviços</h1>
-      <p>Preço e <b>tempo de cada serviço</b> — a agenda só oferece horário em que
+      <p>Preço e <b>tempo de cada serviço</b> · a agenda só oferece horário em que
       essa duração cabe. Estoque de produtos fica em outra tela.</p>
     </section>
     <div class=card>
@@ -5220,7 +5220,7 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
     <section class="page-head">
       <span class="eyebrow">ITENS DA CASA</span>
       <h1>Estoque</h1>
-      <p>Produtos e insumos da barbearia — pomada, lâmina, shampoo, etc.</p>
+      <p>Produtos e insumos da barbearia · pomada, lâmina, shampoo, etc.</p>
     </section>
     <div class=card>
     <h2>Itens em estoque</h2>
@@ -5313,7 +5313,7 @@ def ver_avaliacoes():
             f"{sum(b['media'] * b['total'] for b in r['por_barbeiro']) / max(1, total_av):.1f}"
         )
     else:
-        media_geral = "—"
+        media_geral = "·"
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">QUALIDADE</span>
@@ -5362,7 +5362,7 @@ def _hora_evento(ts: float) -> str:
 
 
 def _card_historico_wa() -> str:
-    """Quando e por que o WhatsApp caiu — para o dono não precisar adivinhar (nem apertar botão)."""
+    """Quando e por que o WhatsApp caiu · para o dono não precisar adivinhar (nem apertar botão)."""
     try:
         itens = db.ultimos_wa_eventos(6)
     except Exception:  # noqa: BLE001
@@ -5422,7 +5422,7 @@ def ver_whatsapp(ok: str | None = None):
     tecnico = (
         f'<details class="detalhes-tec"><summary>Detalhes técnicos</summary>'
         f'<p>Instância: <code>{e(instance)}</code> · estado: '
-        f'<code>{e(st.get("estado") or "—")}</code></p>'
+        f'<code>{e(st.get("estado") or "·")}</code></p>'
         + (f'<p>{e(st["erro"])}</p>' if st.get("erro") else "")
         + "</details>"
     )
@@ -5598,7 +5598,7 @@ def ver_despesas():
     no_mes = sum(1 for r in rows if str(r["data"]).startswith(mes))
     linhas = "".join(
         f"<tr><td>{e(r['data'])}</td><td>{e(r['descricao'])}</td>"
-        f"<td>{e(r['categoria'] or '—')}</td><td>{_brl(r['valor'])}</td>"
+        f"<td>{e(r['categoria'] or '·')}</td><td>{_brl(r['valor'])}</td>"
         f"<td><form method=post action=/despesas/apagar "
         f"onsubmit=\"return confirm('Apagar esta despesa?')\">"
         f"<input type=hidden name=id value={r['id']}>"
@@ -5696,7 +5696,7 @@ def ver_faturamento(periodo: str = "mes"):
     if f["faltas"] or f["cancelados"]:
         partes = []
         if f["faltas"]:
-            partes.append(f'{f["faltas"]} falta(s) — {_brl(f["perdido_faltas"])} que não entraram')
+            partes.append(f'{f["faltas"]} falta(s) · {_brl(f["perdido_faltas"])} que não entraram')
         if f["cancelados"]:
             partes.append(f'{f["cancelados"]} cancelamento(s)')
         perdas = (
@@ -5770,7 +5770,7 @@ def _segredo_calendario() -> str | None:
 
 
 def _token_calendario_salao(salao_id: int) -> str | None:
-    """Token por salão (HMAC do id com CALENDARIO_TOKEN) — evita IDOR no feed ICS."""
+    """Token por salão (HMAC do id com CALENDARIO_TOKEN) · evita IDOR no feed ICS."""
     segredo = _segredo_calendario()
     if not segredo:
         return None
@@ -5842,7 +5842,7 @@ def _eventos_agenda(dias: int = 60, barbeiro: str | None = None) -> list[dict]:
             "inicio": ini.strftime("%Y%m%dT%H%M%S"),
             "fim": fim_ev.strftime("%Y%m%dT%H%M%S"),
             "titulo": f"{r['servico']} · {r['barbeiro']}",
-            "descricao": f"Cliente: {r['nome_cliente'] or '—'}\\nTelefone: {r['telefone']}",
+            "descricao": f"Cliente: {r['nome_cliente'] or '·'}\\nTelefone: {r['telefone']}",
         })
     return eventos
 
@@ -5872,7 +5872,7 @@ def _ler_state_google(state: str | None) -> int | None:
 def _fmt_quando_google(inicio: str, fim: str, *, dia_inteiro: bool) -> str:
     """Texto curto para lista de eventos (America/Bahia)."""
     if not inicio:
-        return "—"
+        return "·"
     try:
         if dia_inteiro or "T" not in inicio:
             d = datetime.strptime(inicio[:10], "%Y-%m-%d")
@@ -5889,14 +5889,14 @@ def _fmt_quando_google(inicio: str, fim: str, *, dia_inteiro: bool) -> str:
             pass
         base = ini.strftime("%d/%m/%Y · %H:%M")
         if fim_dt:
-            base += "–" + fim_dt.strftime("%H:%M")
+            base += "·" + fim_dt.strftime("%H:%M")
         return base
     except ValueError:
         return inicio[:16]
 
 
 def _bloco_semana_google(eventos: list[dict]) -> str:
-    """Agenda local (7 dias) a partir da API — funciona no celular sem iframe."""
+    """Agenda local (7 dias) a partir da API · funciona no celular sem iframe."""
     from zoneinfo import ZoneInfo
 
     tz = ZoneInfo(config.FUSO_HORARIO)
@@ -5965,7 +5965,7 @@ def _bloco_registro_salao(itens: list[dict]) -> str:
             ini = datetime.strptime(it["inicio"], "%Y-%m-%d %H:%M")
             quando = ini.strftime("%d/%m/%Y · %H:%M")
         except (TypeError, ValueError):
-            quando = str(it.get("inicio") or "—")
+            quando = str(it.get("inicio") or "·")
         cliente = (it.get("nome_cliente") or it.get("telefone") or "Cliente").strip()
         fone = f' · {e(it["telefone"])}' if it.get("telefone") else ""
         preco = ""
@@ -5978,8 +5978,8 @@ def _bloco_registro_salao(itens: list[dict]) -> str:
             "<li>"
             f'<div class="topo"><span class="quando">{e(quando)}</span>'
             f'<span class="reg-selo {e(it["classe"])}">{e(it["rotulo"])}</span></div>'
-            f'<span class="titulo">{e(it.get("servico") or "Serviço")} — {e(cliente)}</span>'
-            f'<span class="meta">{e(it.get("barbeiro") or "—")}{fone}{preco}</span>'
+            f'<span class="titulo">{e(it.get("servico") or "Serviço")} · {e(cliente)}</span>'
+            f'<span class="meta">{e(it.get("barbeiro") or "·")}{fone}{preco}</span>'
             "</li>"
         )
     return '<ul class="reg-lista">' + "".join(lis) + "</ul>"
@@ -5987,7 +5987,7 @@ def _bloco_registro_salao(itens: list[dict]) -> str:
 
 @app.get("/registro", dependencies=[Depends(autenticar_dono)])
 def ver_registro():
-    """Atendidos, faltas e cancelamentos — o histórico do salão."""
+    """Atendidos, faltas e cancelamentos · o histórico do salão."""
     itens = agenda.historico_recente(45, limite=100)
     atendidos = sum(1 for i in itens if i["classe"] == "atendido")
     faltas = sum(1 for i in itens if i["classe"] == "falta")
@@ -6066,7 +6066,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
     </details>
     """
 
-    # ——— Já conectado: calendário em destaque ———
+    # ··· Já conectado: calendário em destaque ···
     if st["configurado"] and st["conectado"]:
         embed = gcal.url_embed_calendario(st.get("email") or "")
         eventos = gcal.listar_eventos(14)
@@ -6077,7 +6077,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             bloco_frame = f"""
             <div class="card">
               <h2>Agenda Google (7 dias)</h2>
-              <p class="vazio">Lida direto da sua conta — no celular o quadro do Google
+              <p class="vazio">Lida direto da sua conta · no celular o quadro do Google
               (iframe) costuma falhar por cookies; esta visão local fica no lugar.</p>
               {semana}
               <div class="gcal-acoes">
@@ -6110,7 +6110,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
             bloco_frame = f"""
             <div class="card">
               <h2>Agenda Google (7 dias)</h2>
-              <p class="aviso">Sem e-mail da conta para o quadro embutido — mostrando a
+              <p class="aviso">Sem e-mail da conta para o quadro embutido · mostrando a
               leitura pela API.</p>
               {semana}
             </div>
@@ -6147,7 +6147,7 @@ def ver_integracoes(ok: str | None = None, erro: str | None = None, detalhe: str
         <section class="page-head">
           <span class="eyebrow">GOOGLE AGENDA</span>
           <h1>Calendário</h1>
-          <p>Conta <b>{e(st["email"] or "Google")}</b> — o app espelha os horários aqui.</p>
+          <p>Conta <b>{e(st["email"] or "Google")}</b> · o app espelha os horários aqui.</p>
         </section>
         {msg}
         <div class="card">
@@ -6321,9 +6321,9 @@ def google_sincronizar():
 def baixar_ics(user: dict[str, Any] = Depends(autenticar)):
     # Barbeiro só baixa a própria agenda (sem telefone/cliente dos colegas).
     fixo = _barbeiro_fixo(user)
-    nome_cal = f"{db.nome_salao()} — agenda"
+    nome_cal = f"{db.nome_salao()} · agenda"
     if fixo:
-        nome_cal = f"{db.nome_salao()} — {fixo}"
+        nome_cal = f"{db.nome_salao()} · {fixo}"
     ics = _montar_ics(_eventos_agenda(barbeiro=fixo), nome_cal)
     return PlainTextResponse(
         ics,
@@ -6405,7 +6405,7 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
     for c in campanhas_lista:
         url = f"{base}/c/{c['token']}"
         ativa = bool(c["ativa"])
-        janela_txt = (f' · abre {e(c["hora_ini"])}–{e(c["hora_fim"])}'
+        janela_txt = (f' · abre {e(c["hora_ini"])}·{e(c["hora_fim"])}'
                       if (c.get("hora_ini") and c.get("hora_fim")) else "")
         cont_c = contagens.get(int(c["id"]), {})
         opcoes_pub = "".join(
@@ -6579,7 +6579,7 @@ def pagina_campanha(token: str, servico: str = ""):
         {dias_html}
         {('<p class=vazio style="text-align:center">Prefere falar com a gente? '
           f'<a class="text-link" href="https://wa.me/{numero}">Chamar no WhatsApp</a></p>') if numero else ""}"""
-        return pagina(f"{sal['nome']} — horários", corpo, logado=False, publico=True, salao_publico=sal["nome"])
+        return pagina(f"{sal['nome']} · horários", corpo, logado=False, publico=True, salao_publico=sal["nome"])
     finally:
         tenancy.limpar_salao(tok)
 
@@ -6691,7 +6691,7 @@ def marcar_publico_form(token: str, servico: str = "", data: str = "", hora: str
           </form>
           <small class=vazio>Usamos seu número só para confirmar e lembrar deste horário.</small>
         </div>{voltar}"""
-        return pagina(f"{sal['nome']} — confirmar", corpo, logado=False, publico=True,
+        return pagina(f"{sal['nome']} · confirmar", corpo, logado=False, publico=True,
                       salao_publico=sal["nome"])
     finally:
         tenancy.limpar_salao(tok)
@@ -6753,7 +6753,7 @@ def marcar_publico(request: Request, token: str, servico: str = Form(""), data: 
           · R$ {r["preco"]:.2f}</p>
           <p class=vazio>{extra}</p>
           <p><a class="text-link" href="/c/{e(token)}">Ver outros horários</a></p></div>"""
-        return pagina(f"{sal['nome']} — {titulo}", corpo, logado=False, publico=True, salao_publico=sal["nome"])
+        return pagina(f"{sal['nome']} · {titulo}", corpo, logado=False, publico=True, salao_publico=sal["nome"])
     finally:
         tenancy.limpar_salao(tok)
 
@@ -6768,7 +6768,7 @@ def feed_ics(salao_id: int, token: str):
         raise HTTPException(404, "Calendário não encontrado")
     tok = tenancy.definir_salao(salao_id)
     try:
-        ics = _montar_ics(_eventos_agenda(), f"{salao['nome']} — agenda")
+        ics = _montar_ics(_eventos_agenda(), f"{salao['nome']} · agenda")
     finally:
         tenancy.limpar_salao(tok)
     return PlainTextResponse(ics, media_type="text/calendar; charset=utf-8")
@@ -6797,7 +6797,7 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
         resumo = contas.resumo_salao(sid)
         inst = contas.instance_evolution(sid)
         gem = contas.mascarar_chave(contas.gemini_api_key(sid)) or (
-            "usa a do servidor (.env)" if sid == 1 else "ainda sem chave — o dono cola no Perfil"
+            "usa a do servidor (.env)" if sid == 1 else "ainda sem chave · o dono cola no Perfil"
         )
         status_txt = '<span class="ok">ativo</span>' if s["ativo"] else '<span class="vazio">inativo</span>'
         donos_ativos = [d for d in contas.listar_donos_do_salao(sid) if d["ativo"]]
@@ -6859,7 +6859,7 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
     capacidade = (
         f'<div class="card {"alert-panel" if n_ativos >= limite else ""}">'
         f'<p><b>{n_ativos} de {limite}</b> salões ativos nesta VPS. Cada salão é um WhatsApp '
-        f'conectado na Evolution (~50–80 MB de memória cada). Para passar de {limite}, aumente '
+        f'conectado na Evolution (~50·80 MB de memória cada). Para passar de {limite}, aumente '
         f'<code>LIMITE_SALOES</code> no .env e o <code>mem_limit</code> da Evolution no '
         f'docker-compose (confira com <code>docker stats</code>).</p></div>'
     )
@@ -6996,7 +6996,7 @@ def admin_usuarios(ok: str | None = None, erro: str | None = None,
                 f"onclick=\"return confirm('Desativar ' + {_js(u['username'])} + '?')\">Desativar</button>"
             )
         status_txt = '<span class="ok">ativo</span>' if u["ativo"] else '<span class="vazio">inativo</span>'
-        salao_txt = f"#{u['salao_id']} {u['salao_nome']}" if u["salao_id"] else "—"
+        salao_txt = f"#{u['salao_id']} {u['salao_nome']}" if u["salao_id"] else "·"
         linhas += (
             f"<tr><td>{e(u['username'])}</td><td>{e(u['papel'])}</td>"
             f"<td>{e(salao_txt)}</td><td>{status_txt}</td><td>{acao}</td></tr>"

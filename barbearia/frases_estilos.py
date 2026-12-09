@@ -1,9 +1,9 @@
 """Respostas prontas por personalidade (Automações → Personalidade).
 
 "parceiro" é o padrão de frases.PADRAO. Aqui ficam as versões das outras:
-  profissional — educado, claro, sem gíria
-  vip          — acolhedor e refinado (o que não tiver aqui usa o profissional)
-  descontraido — amigo, humor leve, emoji (o que não tiver aqui usa o parceiro)
+  profissional, educado, claro, sem gíria
+  vip         , acolhedor e refinado (o que não tiver aqui usa o profissional)
+  descontraido, amigo, humor leve, emoji (o que não tiver aqui usa o parceiro)
 """
 
 PROFISSIONAL: dict[str, list[str]] = {

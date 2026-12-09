@@ -79,7 +79,7 @@ def _vocabulario_por_estilo(pers: str, form: str) -> str:
 
 def _estilo_escrita() -> tuple[str, str, str, str, str]:
     """(tom, regra_tamanho, regra_emoji, vocabulario, rotulo_pers)."""
-    tom = "simpático, firme, leve — resolve sem enrolação"
+    tom = "simpático, firme, leve, resolve sem enrolação"
     tam = "1–2 frases por balão (curto). Sem textão, sem menu 1) 2) 3), sem markdown."
     emoji = "No máximo 1 emoji por mensagem, e nem sempre."
     pers = "parceiro"

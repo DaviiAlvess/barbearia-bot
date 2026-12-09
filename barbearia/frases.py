@@ -1,11 +1,11 @@
-"""Banco de respostas humanizadas — usado quando a IA não responde (cota, queda, sem chave).
+"""Banco de respostas humanizadas, usado quando a IA não responde (cota, queda, sem chave).
 
 Cada situação tem várias versões. O bot sorteia uma, sem repetir a última que o mesmo
 cliente recebeu naquela situação. O dono pode reescrever as versões no painel
 (Respostas prontas); o que ele salvar vale só para o salão dele.
 
 Campos entre chaves são preenchidos na hora. Os mais comuns:
-  {s}        ", Nome" (ou nada, se não souber o nome) — use colado: "Fechado{s}!"
+  {s}        ", Nome" (ou nada, se não souber o nome), use colado: "Fechado{s}!"
   {nome}     primeiro nome do cliente (ou vazio)
   {periodo}  Bom dia / Boa tarde / Boa noite
   {salao}    nome do salão          {ia}  nome do atendente virtual
@@ -72,7 +72,7 @@ _def("fora_escopo", "Conversa", "Assunto fora da barbearia",
      "Cliente puxou papo que não é da barbearia (futebol, política, saúde…).", BASE,
      "Isso foge do que eu resolvo por aqui{s} 😅 Meu papo é a barbearia: horários, serviços e preços. "
      "Quer marcar alguma coisa?",
-     "Esse assunto eu deixo pra outra hora{s}. Aqui eu cuido da agenda e dos serviços da barbearia — "
+     "Esse assunto eu deixo pra outra hora{s}. Aqui eu cuido da agenda e dos serviços da barbearia, "
      "posso ver um horário pra você?",
      "Aqui eu cuido só da barbearia{s}: marcar horário, serviços e dúvidas do salão. Em que posso ajudar?")
 _def("desvio_regras", "Conversa", "Pediu pra mudar as regras",
