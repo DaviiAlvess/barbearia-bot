@@ -380,10 +380,19 @@ def preparar_turno(
             falta.append("nome")
         if not servico:
             falta.append("serviço")
+        # cada profissional tem agenda própria: com 2+, pergunte com quem ANTES dos horários
+        barbeiro_pref = (cliente.get("barbeiro_preferido") or "").strip()
+        try:
+            from barbearia import db as _db
+            _n_barb = len(_db.listar_barbeiros())
+        except Exception:  # noqa: BLE001
+            _n_barb = 0
+        if _n_barb >= 2 and not barbeiro and not barbeiro_pref:
+            falta.append("profissional (pergunte com qual, cada um tem agenda própria)")
         if not quando:
             falta.append("dia")
         if not hora:
-            falta.append("horário (depois de ver_horarios_livres)")
+            falta.append("horário (depois de ver_horarios_livres do profissional)")
         if falta:
             linhas.append("Próximo passo do fluxo: " + " → ".join(falta) + ".")
         else:

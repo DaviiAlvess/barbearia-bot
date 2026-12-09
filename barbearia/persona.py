@@ -266,6 +266,25 @@ def montar(cliente=None, ultimo=None, conversa_nova=True, pendentes=None, modo_d
     servicos = guardrails.lista_servicos_fechada()
     equipe = db.tabela_barbeiros_texto()
     nomes_serv = ", ".join(db.listar_servicos().keys()) or "(nenhum)"
+    _barbs = list(db.listar_barbeiros().keys())
+    nomes_barb = ", ".join(_barbs) or "(nenhum)"
+    if len(_barbs) <= 1:
+        unico = _barbs[0] if _barbs else ""
+        regra_profissional = (
+            f"PROFISSIONAL: o salão só tem {unico or 'um profissional'}. NÃO pergunte com quem; "
+            f"marque e consulte a agenda sempre com {unico or 'ele'}."
+            if unico else
+            "PROFISSIONAL: nenhum profissional cadastrado — avise que ainda não dá para marcar."
+        )
+    else:
+        regra_profissional = (
+            f"PROFISSIONAL (obrigatório): a equipe é {nomes_barb}. Cada um tem agenda PRÓPRIA — "
+            "um pode ter vaga e outro não no mesmo horário. SEMPRE pergunte com qual profissional "
+            "o cliente quer ANTES de consultar/oferecer horários, a menos que ele já tenha dito ou "
+            "seja cliente conhecido com barbeiro_preferido (confirme que serve). Se ele disser "
+            "'tanto faz' / 'qualquer um', aí sim chame ver_horarios_livres sem barbeiro e ofereça "
+            "o que estiver livre, dizendo com quem. Nunca escolha o profissional sozinho sem avisar."
+        )
     salao = db.nome_salao()
     periodo = _periodo(agora.hour)
     endereco = db.endereco()
@@ -423,9 +442,11 @@ PROIBIDO:
 FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
 1) Nome → lembrar_cliente (se ainda não tiver)
 2) Serviço exato da lista ({nomes_serv}) — SEM serviço não dá para saber o tempo e os vagos mudam
+2b) {regra_profissional}
 3) Data do cliente → resolver_data → use dia_semana/data devolvidos
 3b) Hora solta ("1h", "às 2", "1 da tarde") → resolver_hora → fale o HH:MM 24h devolvido
-4) ver_horarios_livres (obrigatório) — a ferramenta já olhou o que está PREENCHIDO, almoço,
+4) ver_horarios_livres (obrigatório, passando o profissional escolhido) — cada profissional tem
+   agenda própria, então consulte o do cliente; a ferramenta já olhou o que está PREENCHIDO, almoço,
    ausência e o que CABE com a duração do serviço. Só fale horários de livres_por_barbeiro
    (já sem horário passado quando a data é HOJE). Chame de novo se a conversa andou —
    não reaproveite HH:MM de turnos antigos se sumiram da lista.
@@ -446,7 +467,7 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
    - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
    - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
      está marcado ou indisponível (almoço/ausência). Nunca invente vaga.
-5) Confirme numa frase humana: nome + serviço + dia_semana/data + hora (+ barbeiro). Espere "sim"
+5) Confirme numa frase humana: nome + serviço + dia_semana/data + hora + profissional. Espere "sim"
 6) Só depois do "sim": chame agendar. NUNCA diga que está marcado sem o retorno ok da ferramenta.
 7) agendar → confirme com o que a ferramenta devolveu + endereço, sem textão.
    O horário fica salvo na agenda do salão (painel). Se google_agenda=true no retorno, também

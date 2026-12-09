@@ -786,3 +786,28 @@ def test_estoque_dashboard_mostra_contagens():
     t = _login_painel(TestClient(painel.app)).get("/estoque").text
     assert "Itens" in t and "Repor" in t and "Zerados" in t
     assert "Precisa repor" in t
+
+
+def test_fluxo_pergunta_profissional_com_2_ou_mais():
+    from barbearia import contexto_conversa as ctx
+    from barbearia import db
+    db.salvar_barbeiros([
+        {"nome": "Rafael", "especialidade": "", "folgas": []},
+        {"nome": "Diego", "especialidade": "", "folgas": []},
+    ])
+    pac = ctx.preparar_turno("quero marcar um corte", hist=[], cliente={}, pendentes=[])
+    coach = pac.get("coach") or ""
+    assert "profissional" in coach.lower()
+
+
+def test_fluxo_nao_pergunta_profissional_com_um_so():
+    from barbearia import contexto_conversa as ctx
+    from barbearia import db, persona
+    db.salvar_barbeiros([{"nome": "Rafael", "especialidade": "", "folgas": []}])
+    pac = ctx.preparar_turno("quero marcar um corte", hist=[], cliente={}, pendentes=[])
+    coach = (pac.get("coach") or "").lower()
+    # com um só, o coach não cobra escolher profissional
+    assert "pergunte com qual" not in coach
+    # e a persona manda marcar sempre com ele
+    t = persona.montar(conversa_nova=True)
+    assert "só tem Rafael" in t
