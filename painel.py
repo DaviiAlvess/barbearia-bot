@@ -182,6 +182,7 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
   color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand-mark.salao{border-radius:50%;background:#fff;border:1px solid var(--line)}
 .brand-mark.salao img{object-fit:cover}
+.brand-mark.inicial{font:700 20px Georgia,serif;color:var(--navy);background:var(--navy-soft)}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
   border:1px solid var(--line);overflow:hidden;flex-shrink:0}
@@ -334,7 +335,12 @@ details.ajuste-fino summary{cursor:pointer;font-weight:650;color:var(--navy-mid)
 .resp-grupo summary::-webkit-details-marker{display:none}
 .resp-grupo summary::before{content:"▸";color:var(--muted)}
 .resp-grupo[open] summary::before{content:"▾"}
-.resp-item{padding:16px 0;border-top:1px solid var(--line);margin-top:12px}
+.resp-item{padding:10px 0;border-top:1px solid var(--line);margin-top:8px}
+.resp-item>summary{cursor:pointer;list-style:none}
+.resp-item>summary::-webkit-details-marker{display:none}
+.resp-item>summary::before{content:"▸ ";color:var(--muted)}
+.resp-item[open]>summary::before{content:"▾ "}
+.resp-busca input{margin:0 0 6px}
 .resp-topo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .resp-topo h3{font-size:16px;margin:0}
 .resp-item textarea{font-size:14px;line-height:1.45;margin:0}
@@ -414,6 +420,12 @@ td small{color:var(--muted)}
   white-space:nowrap}
 .equipe-folgas-dias input{width:auto;min-width:0;margin:0}
 .equipe-card .equipe-acoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.equipe-card{grid-template-columns:1fr 1fr;gap:8px 10px;padding:12px}
+.equipe-card .equipe-folgas{grid-column:1 / 2}
+.equipe-card .equipe-acoes{grid-column:2 / 3;align-self:end}
+.equipe-folgas-dias{gap:4px 8px;font-size:13px}
+@media(max-width:560px){.equipe-card .equipe-folgas,
+.equipe-card .equipe-acoes{grid-column:1 / -1}.equipe-card .equipe-acoes{justify-content:flex-start}}
 .agenda-dia{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .agenda-dia > li{display:grid;gap:10px;padding:12px;border:1px solid var(--line);
   border-radius:12px;background:#f8fafc;min-width:0}
@@ -473,11 +485,13 @@ border-radius:12px;margin:10px 0;border:2px solid}
 .resgate-on{background:#e3f4e6;border-color:#2e8b47;color:#1f6b33}
 .resgate-off{background:#fdecea;border-color:#c0392b;color:#8a2a1f}
 a.resgate-chip{border-width:1px}
+a.modo-simples{background:#fff7e0;border-color:#c9a227;color:#7a5b00}
 .resgate-info{display:flex;flex-direction:column;gap:2px}
 .resgate-estado{font-weight:800;font-size:1.05rem}
 .resgate-botao{min-height:48px;min-width:110px;font-weight:700}
 a.resgate-chip{display:block;padding:7px 12px;border-radius:999px;margin:0 0 10px;font-weight:650;font-size:13px;
 text-decoration:none;border:2px solid}
+.presenca-lote{margin:0 0 10px}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
 .presenca-lista li,.sinal-lista li{display:flex;gap:10px;justify-content:space-between;align-items:center;
@@ -549,9 +563,7 @@ text-decoration:none;border:2px solid}
   .hora-dia .dia-nome{grid-column:1 / -1}
   .hora-dia .chk-fechado{grid-column:1 / -1}
 }
-.sticky-save{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:5;
-  display:flex;justify-content:flex-end;gap:10px;padding:10px 0 4px;
-  background:linear-gradient(180deg,transparent,#eef1f5 35%)}
+.sticky-save{display:flex;justify-content:flex-end;gap:10px;padding:6px 0 4px}
 .sticky-save button{min-width:min(100%,220px)}
 .vazio{color:var(--muted);font-size:14px}.ok{color:var(--ok);font-weight:700}
 .aviso{color:var(--warn)}.erro{color:var(--danger);font-weight:600}
@@ -1199,6 +1211,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <button type="button" id="install-btn" hidden>Instalar Agendbarber</button>
 </div>"""
     logo_url = None
+    inicial_salao = ""
     sub = config.NOME_APP
     if admin:
         salao = "Administração"
@@ -1212,6 +1225,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
             sub = f"{nome_b} · {config.NOME_APP}"
         else:
             chip = (salao or "D")[:1].upper()
+        inicial_salao = (salao or "S")[:1].upper()
     else:
         salao = "Painel do salão"
         chip = "·"
@@ -1220,6 +1234,8 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
         f'<span class="brand-mark salao"><img src="{e(logo_url)}" width="44" height="44" '
         f'alt="Logo {e(salao)}"></span>'
         if logo_url else
+        f'<span class="brand-mark salao inicial" aria-hidden="true">{e(inicial_salao)}</span>'
+        if inicial_salao else
         '<span class="brand-mark" aria-hidden="true">'
         '<img src="/static/logo-agendbarber.png" width="40" height="40" alt=""></span>'
     )
@@ -1623,11 +1639,20 @@ def _card_presenca(user: dict[str, Any], d) -> str:
             f'{_b("faltou", "Faltou", "btn-leve")}{_b("nao_atendido", "Não atendido", "btn-leve")}</div>'
             "</li>"
         )
+    em_lote = ""
+    if len(itens) >= 2:
+        em_lote = (
+            '<form method=post action=/agenda/presenca-lote class=presenca-lote '
+            f'onsubmit="return confirm(\'Marcar os {len(itens)} como atendidos?\')">'
+            f'<input type=hidden name=data value="{d.isoformat()}">'
+            f'<button class="btn-leve" type=submit>Marcar todos os {len(itens)} como atendeu</button></form>'
+        )
     return f"""
     <div class="card presenca-card">
       <h3>Como foi o atendimento?</h3>
       <p class=vazio>Confirme o que aconteceu — assim o faturamento e as faltas ficam certos.
       Quando o cliente avalia pelo WhatsApp, eu marco “Atendeu” sozinho.</p>
+      {em_lote}
       <ul class="presenca-lista">{"".join(linhas)}</ul>
     </div>"""
 
@@ -1950,7 +1975,9 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         </div>"""
     corpo = _card_presenca(user, d) + corpo
     if user.get("papel") == "dono":
-        corpo = _aviso_whatsapp_fora() + _faixa_resgate_agenda() + _card_pendencias() + corpo
+        corpo = _aviso_whatsapp_fora() + _faixa_resgate_agenda() + _faixa_modo_simples() + _card_pendencias() + corpo
+    else:
+        corpo = _aviso_whatsapp_fora(dono=False) + corpo
     return pagina("Agenda", corpo)
 
 
@@ -2237,6 +2264,18 @@ def agenda_presenca(
     return RedirectResponse(destino, status_code=303)
 
 
+@app.post("/agenda/presenca-lote")
+def agenda_presenca_lote(data: str = Form(""), user: dict[str, Any] = Depends(autenticar)):
+    """Marca 'atendeu' em todos os pendentes que o usuário pode ver (barbeiro: só os dele)."""
+    origem = "barbeiro" if user.get("papel") == "barbeiro" else "dono"
+    for i in agenda.pendentes_de_presenca(barbeiro=_barbeiro_fixo(user)):
+        try:
+            agenda.marcar_presenca(int(i["id"]), "veio", origem=origem)
+        except agenda.ErroAgenda:
+            continue
+    return RedirectResponse(f"/?data={quote(data)}" if data else "/", status_code=303)
+
+
 @app.get("/sinalizadas", dependencies=[Depends(autenticar_dono)])
 def ver_sinalizadas():
     itens = db.listar_sinalizacoes()
@@ -2301,6 +2340,17 @@ def _interruptor_resgate(destino: str = "/resgate") -> str:
         f'<small>{e(explica)}</small></div>'
         f'<button type=submit class=resgate-botao>{acao}</button></form>'
     )
+
+
+def _faixa_modo_simples() -> str:
+    """Selo na Agenda quando o salão não tem chave Gemini (bot responde só com respostas prontas)."""
+    try:
+        if contas.gemini_api_key(int(tenancy.salao_id())):
+            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return ('<a class="resgate-chip modo-simples" href="/salao">Modo simples: sem chave Gemini o bot usa só '
+            'respostas prontas · colar chave</a>')
 
 
 def _faixa_resgate_agenda() -> str:
@@ -4089,6 +4139,7 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
             if exemplo and not pers:
                 exemplo = frases.ajustar_ao_estilo(exemplo, estilo_cfg)
             texto_area = "\n\n".join(versoes)
+            busca = e((meta["titulo"] + " " + meta["quando"] + " " + " ".join(versoes)).lower())
             restaurar = (
                 f'<button type=submit form="rest-{chave}" class="btn-leve" '
                 f"onclick=\"return confirm('Voltar ao texto padrão?')\">Voltar ao padrão</button>"
@@ -4097,9 +4148,9 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
                 if pers else ""
             )
             cards += f"""
-            <article class="resp-item" id="{chave}">
-              <div class="resp-topo"><h3>{e(meta['titulo'])}</h3>
-                {'<span class="selo selo-clube">Sua versão</span>' if pers else ''}</div>
+            <details class="resp-item" id="{chave}" data-busca="{busca}">
+              <summary class="resp-topo"><h3>{e(meta['titulo'])}</h3>
+                {'<span class="selo selo-clube">Sua versão</span>' if pers else ''}</summary>
               <p class="vazio">{e(meta['quando'])} · {len(versoes)} versão(ões) — o bot sorteia
                 uma e não repete a última pro mesmo cliente.</p>
               <form method=post action=/respostas/salvar class=stack-form>
@@ -4110,7 +4161,7 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
                 <div class="resp-exemplo"><small>Como o cliente vê (exemplo)</small>{e(exemplo)}</div>
                 <div class="resp-acoes"><button type=submit>Salvar</button>{restaurar}</div>
               </form>
-            </article>"""
+            </details>"""
         abre = " open" if aberto == grupo or (erro and aberto == grupo) else ""
         selo = f' <span class="selo selo-clube">{n_pers} sua(s)</span>' if n_pers else ""
         grupos_html += (
@@ -4135,7 +4186,33 @@ def ver_respostas(ok: str | None = None, erro: str | None = None, aberto: str | 
     Escreva do jeito que você fala com o cliente. Os campos entre chaves, como
     <code>{{s}}</code> e <code>{{hora}}</code>, são preenchidos sozinhos: <code>{{s}}</code> vira
     “, João” (ou nada, se o bot ainda não sabe o nome) — use colado, ex.: <code>Fechado{{s}}!</code></p></div>
-    {grupos_html}"""
+    <div class="card resp-busca">
+      <input type=search id=resp-busca placeholder="Buscar situação ou palavra (ex.: preço, cancelar, desculpa)"
+        aria-label="Buscar respostas" autocomplete=off>
+      <small class=vazio id=resp-contador></small>
+    </div>
+    {grupos_html}
+    <script>
+    (function(){{
+      var q=document.getElementById('resp-busca'), c=document.getElementById('resp-contador');
+      var itens=[].slice.call(document.querySelectorAll('.resp-item'));
+      var grupos=[].slice.call(document.querySelectorAll('.resp-grupo'));
+      function filtrar(){{
+        var t=(q.value||'').trim().toLowerCase(), n=0;
+        itens.forEach(function(i){{
+          var ok=!t||(i.getAttribute('data-busca')||'').indexOf(t)>=0;
+          i.hidden=!ok; if(ok) n++;
+        }});
+        grupos.forEach(function(g){{
+          var tem=g.querySelector('.resp-item:not([hidden])'); g.hidden=!tem;
+          if(t&&tem) g.open=true;
+        }});
+        c.textContent=t?(n+' situação(ões) encontrada(s)'):(itens.length+' situações no total');
+      }}
+      q.addEventListener('input',filtrar); filtrar();
+      if(location.hash){{ var a=document.querySelector(location.hash); if(a&&a.tagName==='DETAILS') a.open=true; }}
+    }})();
+    </script>"""
     return pagina("Respostas prontas", corpo)
 
 
@@ -4530,7 +4607,7 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
             f'<div class="equipe-folgas"><span>Folgas</span>'
             f'<div class="equipe-folgas-dias">{checks}</div></div>'
             f'<div class="equipe-acoes"><button class=perigo type=submit form="{fid}" '
-            f"onclick=\"return confirm('Remover ' + {_js(n)} + ' da equipe?')\">Remover</button></div>"
+            f"onclick=\"return confirm('Remover ' + {_js(n)} + ' da equipe?')\">Remover {e(n)}</button></div>"
             f"</article>"
         )
 
@@ -4595,15 +4672,15 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
     {msg}
     {tabela}
     </div>
-    <div class=card>
-    <h3>Adicionar profissional</h3>
+    <details class="card colapso">
+    <summary>Adicionar profissional</summary>
     <form method=post action=/profissionais/adicionar class=form-row>
       <div><label>Nome</label><input name=nome maxlength=60 required placeholder="Ex.: Rafael"></div>
       <div><label>Especialidade</label><input name=especialidade maxlength=80
        placeholder="Ex.: degradê e navalhado"></div>
       <button type=submit>Adicionar</button>
     </form>
-    </div>
+    </details>
     {bloco_acesso}"""
     return pagina("Profissionais", corpo)
 
@@ -5102,7 +5179,7 @@ def _card_historico_wa() -> str:
     )
 
 
-def _aviso_whatsapp_fora() -> str:
+def _aviso_whatsapp_fora(dono: bool = True) -> str:
     """Faixa na Agenda se o WhatsApp está fora há mais de 5 minutos."""
     try:
         if tenancy.salao_id(obrigatorio=False) is None:
@@ -5112,6 +5189,12 @@ def _aviso_whatsapp_fora() -> str:
         return ""
     if not desde or time.time() - desde < 300:
         return ""
+    if not dono:
+        return (
+            '<div class="card" style="border-left:4px solid #c0392b"><h3>WhatsApp fora do ar</h3>'
+            '<p>As mensagens dos clientes ficam guardadas e o bot responde quando a conexão voltar. '
+            'Avise o dono do salão se demorar.</p></div>'
+        )
     return (
         '<div class="card" style="border-left:4px solid #c0392b"><h3>WhatsApp fora do ar</h3>'
         f'<p>Desde {e(_hora_evento(desde))}. O bot tenta religar sozinho; as mensagens ficam na fila '

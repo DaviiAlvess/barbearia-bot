@@ -319,3 +319,47 @@ def test_caixa_de_entrada_ignora_reentrega():
     assert len(db.recebidas_pendentes(86400)) >= 1
     db.marcar_recebidas([a], "respondida")
     assert all(m["id"] != a for m in db.recebidas_pendentes(86400))
+
+
+def test_marcar_todos_como_atendeu_em_lote(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    monkeypatch.setattr(agenda, "pendentes_de_presenca",
+                        lambda barbeiro=None: [
+                            {"id": n, "inicio": "2026-11-18 10:00", "nome_cliente": "X", "servico": "Corte",
+                             "barbeiro": "Rafael"} for n in (1, 2)])
+    marcados = []
+    monkeypatch.setattr(agenda, "marcar_presenca",
+                        lambda i, r, origem="manual": marcados.append((i, r, origem)))
+    c = _login_painel(TestClient(painel.app))
+    r = _post(c, "/agenda/presenca-lote", {"data": "2026-11-19"})
+    assert r.status_code in (200, 303)
+    assert marcados == [(1, "veio", "dono"), (2, "veio", "dono")]
+
+
+def test_selo_modo_simples_e_aviso_de_queda_para_barbeiro(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    from barbearia import contas
+    monkeypatch.setattr(contas, "gemini_api_key", lambda sid: "")
+    c = _login_painel(TestClient(painel.app))
+    assert "Modo simples" in c.get("/").text
+    monkeypatch.setattr(contas, "gemini_api_key", lambda sid: "chave")
+    assert "Modo simples" not in c.get("/").text
+    monkeypatch.setattr(db, "wa_fora_desde", lambda: 1.0)
+    assert "WhatsApp fora do ar" in painel._aviso_whatsapp_fora(dono=False)
+    assert "Ver conexão" not in painel._aviso_whatsapp_fora(dono=False)
+
+
+def test_respostas_prontas_tem_busca_e_contador():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    t = c.get("/respostas").text
+    assert 'id=resp-busca' in t and 'class="resp-item"' in t and "data-busca=" in t
