@@ -235,7 +235,7 @@ def test_rajada_de_mensagens_vira_uma_resposta(monkeypatch):
     import bot_whatsapp
     recebidos = []
     monkeypatch.setattr(bot_whatsapp, "AGRUPAR_SEG", 0.3)
-    monkeypatch.setattr(bot_whatsapp, "processar", lambda n, t, s, i: recebidos.append(t))
+    monkeypatch.setattr(bot_whatsapp, "processar", lambda n, t, s, i, **k: recebidos.append(t))
     ts = [threading.Thread(target=bot_whatsapp.agrupar_e_processar, args=(TEL, m, 1, "x"))
           for m in ("oi", "quero marcar", "sábado 15h")]
     for t in ts:

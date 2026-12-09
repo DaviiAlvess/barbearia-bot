@@ -163,24 +163,56 @@ def _atendente_programadas(salao_id: int, instance: str) -> Atendente:
     return _atendente(salao_id, instance)
 
 
-def agrupar_e_processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
+ATRASO_AVISAR_MIN = 10        # a partir daqui o bot pede desculpa pela demora
+ATRASO_DESCARTAR_HORAS = 24   # mais velha que isso: não responde sozinho, vai para "Conversas paradas"
+
+
+def _ts_mensagem(data: dict) -> float | None:
+    """Hora em que o cliente mandou (a Evolution entrega o que chegou durante uma queda)."""
+    bruto = data.get("messageTimestamp")
+    if isinstance(bruto, dict):
+        bruto = bruto.get("low") or bruto.get("_serialized")
+    try:
+        v = float(bruto)
+    except (TypeError, ValueError):
+        return None
+    if v > 1e12:  # milissegundos
+        v /= 1000.0
+    return v if v > 1e9 else None
+
+
+def agrupar_e_processar(numero: str, texto: str, salao_id: int, instance: str,
+                        rid: int | None = None, ts: float | None = None) -> None:
     """Primeira mensagem da rajada espera AGRUPAR_SEG; as seguintes só entram no balde."""
     chave = (int(salao_id), numero)
     with _trava_rajadas:
         if chave in _rajadas:
-            _rajadas[chave].append(texto)
+            _rajadas[chave].append((texto, rid, ts))
             return
-        _rajadas[chave] = [texto]
+        _rajadas[chave] = [(texto, rid, ts)]
     if AGRUPAR_SEG > 0:
         time.sleep(AGRUPAR_SEG)
     with _trava_rajadas:
-        textos = _rajadas.pop(chave, [texto])
-    processar(numero, "\n".join(t for t in textos if t), salao_id, instance)
+        itens = _rajadas.pop(chave, [(texto, rid, ts)])
+    ids = [i[1] for i in itens if i[1]]
+    antigas = [i[2] for i in itens if i[2]]
+    processar(numero, "\n".join(i[0] for i in itens if i[0]), salao_id, instance,
+              ids=ids, ts_primeira=min(antigas) if antigas else None)
 
 
-def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
+def processar(numero: str, texto: str, salao_id: int, instance: str,
+              ids: list[int] | None = None, ts_primeira: float | None = None) -> None:
     token = tenancy.definir_salao(salao_id)
     try:
+        atraso_min = 0
+        if ts_primeira:
+            atraso = time.time() - ts_primeira
+            if atraso > ATRASO_DESCARTAR_HORAS * 3600:
+                # Passou de um dia: responder agora seria estranho. Fica em "Conversas paradas" para o dono chamar.
+                db.marcar_recebidas(ids or [], "antiga")
+                log.info("Mensagem de %s com %.0f h — não respondo sozinho", numero, atraso / 3600)
+                return
+            atraso_min = int(atraso // 60) if atraso >= ATRASO_AVISAR_MIN * 60 else 0
         log.info("Processando %s (salão %s / %s)…", numero, salao_id, instance)
         # Vincula a conversa ao aparelho do QR atual — se trocar o chip,
         # follow-up/fila do número antigo não saem pelo novo.
@@ -194,10 +226,13 @@ def processar(numero: str, texto: str, salao_id: int, instance: str) -> None:
         bot = _atendente(salao_id, instance)
         digitando = partial(evo.digitando, delay_ms=350, instance=instance)
         try:
-            baloes = bot.responder(numero, texto)
+            baloes = bot.responder(numero, texto, atraso_min=atraso_min)
         except Exception:  # noqa: BLE001
             log.exception("Falha na resposta para %s — fallback humano", numero)
             baloes = [random.choice(humanizar.SEM_IA)]
+        # Decidido o que responder: a caixa de entrada pode dar a mensagem como atendida
+        # (se o envio falhar, a fila de reenvio guarda; se o bot cair antes disso, ela volta no boot).
+        db.marcar_recebidas(ids or [], "respondida")
         if not baloes:
             log.warning("Sem resposta para %s (pausado, sem-chat, limite ou vazio)", numero)
             return
@@ -431,11 +466,30 @@ def tratar_mensagem(payload: dict) -> None:
             if texto.startswith("#"):
                 _pool.submit(processar, numero, texto, salao_id, instance)
             else:
-                _pool.submit(agrupar_e_processar, numero, texto, salao_id, instance)
+                ts_msg = _ts_mensagem(data)
+                rid = db.registrar_recebida(numero, texto, str(mid or ""), ts_msg)
+                if rid == 0:
+                    return  # a Evolution reentregou algo que já recebemos
+                _pool.submit(agrupar_e_processar, numero, texto, salao_id, instance, rid, ts_msg)
         finally:
             tenancy.limpar_salao(token)
     except Exception:  # noqa: BLE001
         log.exception("Falha no webhook")
+
+
+def _reprocessar_pendentes(salao_id: int, instance: str) -> int:
+    """No boot: responde o que o cliente mandou e ficou sem resposta (reinício, deploy, queda)."""
+    db.expirar_recebidas_antigas(ATRASO_DESCARTAR_HORAS * 3600)
+    por_cliente: dict[str, list[dict]] = {}
+    for m in db.recebidas_pendentes(ATRASO_DESCARTAR_HORAS * 3600):
+        por_cliente.setdefault(m["telefone"], []).append(m)
+    for telefone, msgs in por_cliente.items():
+        texto = "\n".join(m["texto"] for m in msgs)
+        ids = [int(m["id"]) for m in msgs]
+        ts = min(float(m["ts_msg"]) for m in msgs)
+        log.info("Boot: reprocessando %s mensagem(ns) sem resposta de %s (salão %s)", len(msgs), telefone, salao_id)
+        _pool.submit(processar, telefone, texto, salao_id, instance, ids, ts)
+    return len(por_cliente)
 
 
 @asynccontextmanager
@@ -481,6 +535,7 @@ async def lifespan(_app: FastAPI):
             instance = contas.instance_evolution(sid)
             token = tenancy.definir_salao(sid)
             try:
+                _reprocessar_pendentes(sid, instance)
                 n = _atendente_programadas(sid, instance).enviar_programadas()
                 if n:
                     log.info("Boot: %s retomada(s) no salão %s", n, sid)

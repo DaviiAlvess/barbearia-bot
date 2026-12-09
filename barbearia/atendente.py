@@ -39,7 +39,8 @@ HORARIO_SILENCIO = (21, 8)      # não manda lembrete/avaliação entre 21h e 8h
 FOLLOWUP_SEM_RESPOSTA_SEG = 90
 # Papo aberto (bot perguntou e o cliente sumiu): retoma em ~12 min
 FOLLOWUP_ABERTO_SEG = 12 * 60
-FOLLOWUP_MAX_HORAS = 18         # depois disso, deixa quieto (próximo "oi" reabre)
+FOLLOWUP_MAX_HORAS = 18
+FOLLOWUP_MAX_POR_CICLO = 3         # depois disso, deixa quieto (próximo "oi" reabre)
 # Compatível com testes/docs antigos
 FOLLOWUP_MIN_HORAS = FOLLOWUP_ABERTO_SEG / 3600
 
@@ -304,8 +305,31 @@ class Atendente:
         if not _eh_dono(telefone):
             db.guardar_aviso(telefone, texto)
 
-    def responder(self, telefone: str, texto: str) -> list[str]:
-        """Recebe a mensagem do cliente e devolve a lista de balões de resposta."""
+    def responder(self, telefone: str, texto: str, atraso_min: int = 0) -> list[str]:
+        """Recebe a mensagem do cliente e devolve a lista de balões de resposta.
+
+        `atraso_min` > 0: a mensagem chegou tarde (queda/reinício). O bot pede desculpa uma vez, no
+        estilo do salão, e é avisado para conferir a agenda real antes de falar de horário.
+        """
+        if atraso_min and atraso_min >= 10 and not _eh_dono(telefone):
+            texto_ctx = (
+                f"[Contexto: esta mensagem do cliente chegou há {atraso_min} min porque a conexão oscilou. "
+                "O pedido de desculpa pela demora já é enviado à parte — NÃO repita. Confira a agenda real "
+                "(ver_horarios_livres) e nunca ofereça horário que já passou.]\n"
+            )
+            baloes = self._responder(telefone, texto_ctx + (texto or ""))
+            if baloes:
+                try:
+                    from barbearia import frases
+                    desculpa = frases.f("demora_desculpa", telefone=telefone, s="", minutos=atraso_min)
+                except Exception:  # noqa: BLE001
+                    desculpa = ""
+                if desculpa:
+                    baloes = [desculpa, *baloes]
+            return baloes
+        return self._responder(telefone, texto)
+
+    def _responder(self, telefone: str, texto: str) -> list[str]:
         texto = (texto or "").strip()[:MAX_CARACTERES]
         if not texto:
             return []
@@ -813,6 +837,12 @@ class Atendente:
         """Retoma conversas paradas: sem resposta do bot (urgente) ou papo aberto (mais cedo)."""
         agora = time.time()
         saida = []
+        # WhatsApp fora do ar: não cutuca ninguém (a mensagem iria para a fila e sairia em bloco na volta).
+        try:
+            if db.wa_fora_desde():
+                return saida
+        except Exception:  # noqa: BLE001
+            pass
         # Janela larga; o filtro fino usa FOLLOWUP_SEM_RESPOSTA / FOLLOWUP_ABERTO
         # Só retoma no mesmo aparelho do QR. Se trocou o número, não manda
         # follow-up “do outro chip” pelos clientes antigos.
@@ -891,6 +921,8 @@ class Atendente:
                 texto = frases.f("retomada_aberta", telefone=telefone, **base)
             db.marcar_followup(telefone, agora)
             saida.append((telefone, texto))
+            if len(saida) >= FOLLOWUP_MAX_POR_CICLO:
+                break  # o resto sai no próximo ciclo; evita rajada de mensagens de uma vez
         return saida
 
     def enviar_programadas(self) -> int:
@@ -970,3 +1002,60 @@ class Atendente:
             f"Oi{saud}! Seu horário com o {lembrete['barbeiro']} é hoje às "
             f"{lembrete['hora']}. Te espero!\n📍 {db.endereco()}"
         )
+
+
+def _ultima_fala(hist: list, papel: str) -> str:
+    for h in reversed(hist):
+        if h.get("role") != papel:
+            continue
+        for p in reversed(h.get("parts") or []):
+            t = (p.get("text") or "").strip()
+            if t and not t.startswith("[Contexto"):
+                return t
+    return ""
+
+
+def listar_conversas_paradas(max_horas: int = FOLLOWUP_MAX_HORAS) -> list[dict]:
+    """Conversas que ficaram no meio (cliente sem resposta ou atendimento aberto) para o painel mostrar.
+
+    Não envia nada e não marca nada: é só a lista para o dono ver e, se quiser, chamar na hora.
+    """
+    agora = time.time()
+    saida: list[dict] = []
+    for row in db.conversas_esquecidas(agora, min_silencio=300, max_idade=max_horas * 3600):
+        telefone = row["telefone"]
+        if db.eh_sem_bot(telefone) or _eh_dono(telefone):
+            continue
+        try:
+            hist = json.loads(row["historico"]) if isinstance(row["historico"], str) else row["historico"]
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        hist = hist or []
+        aguardando = _cliente_aguardando_resposta(hist)
+        aberto = _parece_atendimento_aberto(hist)
+        if not aguardando and not aberto:
+            continue
+        if agenda.agendamentos_futuros(telefone):
+            continue
+        cliente = db.obter_cliente(telefone) or {}
+        saida.append({
+            "telefone": telefone,
+            "nome": (cliente.get("nome") or "").strip(),
+            "silencio_min": int((agora - float(row["atualizado_em"] or 0)) // 60),
+            "motivo": "Cliente esperando resposta" if aguardando else "Atendimento ficou no meio",
+            "cliente_disse": _ultima_fala(hist, "user")[:140],
+            "bot_disse": _ultima_fala(hist, "model")[:140],
+        })
+    saida.sort(key=lambda x: x["silencio_min"])
+    return saida
+
+
+def texto_retomada(telefone: str) -> str:
+    """Mensagem de retomada no estilo do salão (sem IA), para o botão "Chamar agora"."""
+    from barbearia import frases
+    cliente = db.obter_cliente(telefone) or {}
+    partes = (cliente.get("nome") or "").split()
+    nome = partes[0] if partes else ""
+    base = {"s": f", {nome}" if nome else "", "nome": nome, "periodo": frases.periodo(agenda.agora().hour),
+            "salao": db.nome_salao(), "ia": persona._nome_assistente()}
+    return frases.f("retomada_sem_resposta", telefone=telefone, **base)

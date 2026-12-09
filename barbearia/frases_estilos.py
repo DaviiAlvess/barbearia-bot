@@ -33,6 +33,10 @@ PROFISSIONAL: dict[str, list[str]] = {
         "Certo{s}, já avisei a equipe. Em instantes alguém responde por aqui.",
         "Entendido{s}. Encaminhei para a equipe; logo retornamos.",
     ],
+    "demora_desculpa": [
+        "Peço desculpas pela demora{s}. Houve uma oscilação de conexão e só agora recebi sua mensagem.",
+        "Desculpe a demora{s}, tivemos uma instabilidade de conexão. Já estou à disposição.",
+    ],
     "fora_escopo": [
         "Esse assunto foge ao que posso tratar por aqui{s}. Posso ajudar com horários, serviços e valores da barbearia.",
         "Desculpe{s}, por aqui atendo apenas assuntos da barbearia. Gostaria de verificar um horário?",
@@ -290,6 +294,10 @@ DESCONTRAIDO: dict[str, list[str]] = {
     ],
     "remarcado": [
         "Trocado{s}! 🔁 Agora é {servico_min} {dia} às {hora} com o {barbeiro}.",
+    ],
+    "demora_desculpa": [
+        "Eita{s}, desculpa a demora! A conexão deu uma bambeada e só agora vi tua mensagem 😅",
+        "Foi mal a demora{s}! Deu uma oscilação aqui, mas já tô na área.",
     ],
     "fora_escopo": [
         "Haha{s}, nisso eu não entro não 😅 Aqui é papo de barbearia: horário, serviço e preço. Bora marcar?",

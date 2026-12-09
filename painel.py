@@ -452,6 +452,15 @@ td small{color:var(--muted)}
 .selo-atraso{background:#f8e8e8;color:var(--danger)}
 .selo-falta{background:#eee;color:var(--muted)}
 .selo-ok{background:#e3f4e6;color:#1f6b33}
+.resgate{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;
+border-radius:12px;margin:10px 0;border:2px solid}
+.resgate-on{background:#e3f4e6;border-color:#2e8b47;color:#1f6b33}
+.resgate-off{background:#fdecea;border-color:#c0392b;color:#8a2a1f}
+.resgate-info{display:flex;flex-direction:column;gap:2px}
+.resgate-estado{font-weight:800;font-size:1.05rem}
+.resgate-botao{min-height:48px;min-width:110px;font-weight:700}
+a.resgate-chip{display:block;padding:10px 14px;border-radius:10px;margin:8px 0;font-weight:700;
+text-decoration:none;border:2px solid}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
 .presenca-lista li,.sinal-lista li{display:flex;gap:10px;justify-content:space-between;align-items:center;
@@ -1113,6 +1122,12 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav(
                 "/sinalizadas",
                 "Alertas do bot" + (f" ({_n_sinal})" if (_n_sinal := _sinalizacoes_novas()) else ""),
+                caminho,
+            ),
+            _link_nav(
+                "/resgate",
+                "Resgate de clientes" + (f" ({_n_par})" if (_n_par := len(_paradas_lista())) else "")
+                + (" · ligado" if _resgate_ligado() else " · desligado"),
                 caminho,
             ),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
@@ -1921,7 +1936,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         </div>"""
     corpo = _card_presenca(user, d) + corpo
     if user.get("papel") == "dono":
-        corpo = _aviso_whatsapp_fora() + _card_pendencias() + corpo
+        corpo = _aviso_whatsapp_fora() + _faixa_resgate_agenda() + _card_pendencias() + corpo
     return pagina("Agenda", corpo)
 
 
@@ -2233,6 +2248,106 @@ def ver_sinalizadas():
       da barbearia, preço ou horário que não existe. Nenhum cliente recebeu a resposta errada.</p>
       {botao}{miolo}
     </div>""")
+
+
+def _resgate_ligado() -> bool:
+    try:
+        return autonomia.followup_automatico()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _paradas_lista() -> list[dict]:
+    try:
+        if tenancy.salao_id(obrigatorio=False) is None:
+            return []
+        from barbearia import atendente
+        return atendente.listar_conversas_paradas()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("painel").exception("Falha ao listar conversas paradas")
+        return []
+
+
+def _interruptor_resgate(destino: str = "/resgate") -> str:
+    """Interruptor grande, com o estado escrito por extenso (LIGADO / DESLIGADO)."""
+    ligado = _resgate_ligado()
+    novo = "off" if ligado else "automatico"
+    estado = "LIGADO" if ligado else "DESLIGADO"
+    classe = "resgate-on" if ligado else "resgate-off"
+    explica = (
+        "O bot chama sozinho quem parou de responder no meio do atendimento."
+        if ligado else
+        "O bot NÃO chama ninguém sozinho. Quem parar de responder fica esperando você."
+    )
+    acao = "Desligar" if ligado else "Ligar"
+    return (
+        f'<form method=post action=/resgate/resgate class="resgate {classe}">'
+        f'<input type=hidden name=modo value="{novo}"><input type=hidden name=voltar value="{e(destino)}">'
+        f'<div class=resgate-info><span class=resgate-estado>Resgate automático: {estado}</span>'
+        f'<small>{e(explica)}</small></div>'
+        f'<button type=submit class=resgate-botao>{acao}</button></form>'
+    )
+
+
+def _faixa_resgate_agenda() -> str:
+    """Aparece na Agenda do dono: estado do resgate sempre visível; avisa quando está desligado e há paradas."""
+    paradas = _paradas_lista()
+    n = len(paradas)
+    if _resgate_ligado():
+        extra = f" · {n} conversa(s) parada(s) agora" if n else ""
+        return (f'<a class="resgate-chip resgate-on" href="/resgate">Resgate automático LIGADO'
+                f'{e(extra)}</a>')
+    aviso = (f" — {n} cliente(s) parou(aram) no meio do atendimento" if n else "")
+    return (f'<a class="resgate-chip resgate-off" href="/resgate">Resgate automático DESLIGADO'
+            f'{e(aviso)}. Tocar para ligar</a>')
+
+
+@app.get("/resgate", dependencies=[Depends(autenticar_dono)])
+def ver_conversas_paradas(ok: str = ""):
+    paradas = _paradas_lista()
+    if paradas:
+        linhas = ""
+        for c in paradas:
+            quem = c["nome"] or _tel_bonito(c["telefone"])
+            linhas += (
+                f'<li><div><b>{e(quem)}</b><small> {e(_tel_bonito(c["telefone"]))} · parado há '
+                f'{c["silencio_min"]} min · {e(c["motivo"])}</small>'
+                f'<div class="trecho">Cliente: {e(c["cliente_disse"] or "—")}</div>'
+                f'<div class="trecho">Bot: {e(c["bot_disse"] or "—")}</div></div>'
+                f'<form method=post action=/resgate/chamar>'
+                f'<input type=hidden name=telefone value="{e(c["telefone"])}">'
+                f'<button class="btn-leve" type=submit>Chamar agora</button></form></li>'
+            )
+        miolo = f"<ul class=sinal-lista>{linhas}</ul>"
+    else:
+        miolo = "<p class=vazio>Nenhuma conversa parada agora. Tudo respondido.</p>"
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
+    return pagina("Conversas paradas", f"""
+    <div class=card>
+      <h3>Conversas paradas</h3>
+      {msg}{_interruptor_resgate()}
+      <p class=vazio>Clientes que começaram a conversar e sumiram, ou que mandaram mensagem e ficaram sem
+      resposta (por exemplo numa queda do WhatsApp). Com o resgate ligado o bot chama sozinho, no máximo 3 por
+      vez e nunca durante uma queda de conexão. Quem já tem horário marcado não é cobrado.</p>
+      {miolo}
+    </div>""")
+
+
+@app.post("/resgate/resgate", dependencies=[Depends(autenticar_dono)])
+def conversas_paradas_resgate(modo: str = Form("off"), voltar: str = Form("/resgate")):
+    autonomia.salvar_followup({"modo": "automatico" if modo == "automatico" else "off"})
+    destino = voltar if voltar in ("/resgate", "/") else "/resgate"
+    return RedirectResponse(destino, status_code=303)
+
+
+@app.post("/resgate/chamar", dependencies=[Depends(autenticar_dono)])
+def conversas_paradas_chamar(telefone: str = Form(...)):
+    from barbearia import atendente
+    if telefone not in {c["telefone"] for c in _paradas_lista()}:
+        return RedirectResponse("/resgate?ok=" + quote("Essa conversa já não está parada."), status_code=303)
+    _enviar_whats_cliente(telefone, atendente.texto_retomada(telefone))
+    db.marcar_followup(telefone, time.time())
+    return RedirectResponse("/resgate?ok=" + quote("Mensagem enviada."), status_code=303)
 
 
 @app.post("/sinalizadas/vistas", dependencies=[Depends(autenticar_dono)])

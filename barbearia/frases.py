@@ -81,6 +81,12 @@ _def("desvio_regras", "Conversa", "Pediu pra mudar as regras",
      "Posso ver um horário pra você?",
      "Não tenho como alterar isso{s}. Se quiser falar de valores diferentes, chamo alguém da equipe. "
      "Quer marcar um horário?")
+_def("demora_desculpa", "Conversa", "Pedido de desculpa pela demora",
+     "Mensagem do cliente chegou tarde (queda de conexão ou reinício) e só agora foi respondida.",
+     BASE + " minutos",
+     "Desculpa a demora{s}, minha conexão oscilou e só agora vi sua mensagem.",
+     "Opa{s}, perdão pela demora! Deu uma oscilação aqui e sua mensagem só chegou agora.",
+     "Desculpa{s}, demorei pra responder por uma instabilidade de conexão.")
 _def("humano", "Conversa", "Chamar a equipe", "Cliente pediu pra falar com uma pessoa.", BASE,
      "Beleza{s}, vou avisar a equipe. Já já alguém te responde por aqui.",
      "Certo{s}! Já chamei o pessoal, daqui a pouco alguém fala com você.",

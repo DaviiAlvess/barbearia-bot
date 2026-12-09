@@ -107,6 +107,27 @@ CREATE INDEX IF NOT EXISTS idx_ag_salao_telefone ON agendamentos (salao_id, tele
 
 {_DDL_CONVERSAS};
 
+CREATE TABLE IF NOT EXISTS rascunhos (
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    dados TEXT NOT NULL DEFAULT '{{}}',
+    expira REAL NOT NULL,
+    PRIMARY KEY (salao_id, telefone)
+);
+
+CREATE TABLE IF NOT EXISTS mensagens_recebidas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    wa_id TEXT NOT NULL DEFAULT '',
+    ts_msg REAL NOT NULL,           -- hora em que o cliente mandou
+    estado TEXT NOT NULL DEFAULT 'pendente',  -- pendente | respondida | antiga | falhou
+    criado_em REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recebidas ON mensagens_recebidas (salao_id, estado, ts_msg);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_recebidas_wa ON mensagens_recebidas (salao_id, wa_id) WHERE wa_id != '';
+
 CREATE TABLE IF NOT EXISTS wa_eventos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     salao_id INTEGER NOT NULL,
@@ -1998,3 +2019,99 @@ def wa_fora_desde() -> float | None:
             "SELECT ts FROM wa_eventos WHERE salao_id = ? AND id > ? ORDER BY id LIMIT 1", (_sid(), base),
         ).fetchone()
     return float(primeiro["ts"]) if primeiro else float(ult["ts"])
+
+
+# ---------- rascunho de agendamento (sobrevive a reinício/deploy) ----------
+def salvar_rascunho(telefone: str, dados: dict, expira: float) -> None:
+    import json as _j
+    try:
+        with conexao() as con:
+            con.execute(
+                "INSERT INTO rascunhos (salao_id, telefone, dados, expira) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(salao_id, telefone) DO UPDATE SET dados = excluded.dados, expira = excluded.expira",
+                (_sid(), telefone, _j.dumps(dados, ensure_ascii=False, default=str), float(expira)),
+            )
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("Falha ao salvar rascunho", exc_info=True)
+
+
+def obter_rascunho(telefone: str) -> dict:
+    import json as _j
+    import time as _t
+    try:
+        with conexao() as con:
+            r = con.execute(
+                "SELECT dados, expira FROM rascunhos WHERE salao_id = ? AND telefone = ?",
+                (_sid(), telefone),
+            ).fetchone()
+        if not r or float(r["expira"]) <= _t.time():
+            return {}
+        d = _j.loads(r["dados"])
+        d["expira"] = float(r["expira"])
+        return d
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def apagar_rascunho(telefone: str) -> None:
+    try:
+        with conexao() as con:
+            con.execute("DELETE FROM rascunhos WHERE salao_id = ? AND telefone = ?", (_sid(), telefone))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---------- caixa de entrada: nada que o cliente mandou se perde num reinício ----------
+def registrar_recebida(telefone: str, texto: str, wa_id: str = "", ts_msg: float | None = None) -> int | None:
+    """Grava a mensagem ANTES de processar. Devolve o id; 0 se já existia (reentrega); None se deu erro."""
+    import time as _t
+    agora = _t.time()
+    try:
+        with conexao() as con:
+            cur = con.execute(
+                "INSERT OR IGNORE INTO mensagens_recebidas (salao_id, telefone, texto, wa_id, ts_msg, criado_em) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (_sid(), telefone, texto, wa_id or "", float(ts_msg or agora), agora),
+            )
+            return int(cur.lastrowid) if cur.rowcount else 0  # 0 = já existia (reentrega)
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("Falha ao registrar mensagem recebida", exc_info=True)
+        return None
+
+
+def marcar_recebidas(ids: list[int], estado: str) -> None:
+    ids = [int(i) for i in ids if i]
+    if not ids:
+        return
+    with conexao() as con:
+        con.execute(
+            f"UPDATE mensagens_recebidas SET estado = ? WHERE salao_id = ? AND id IN ({','.join('?' * len(ids))})",
+            (estado, _sid(), *ids),
+        )
+
+
+def recebidas_pendentes(max_idade_seg: float = 24 * 3600) -> list[dict]:
+    """Mensagens que o cliente mandou e ficaram sem resposta (bot fora do ar, erro…), da mais antiga."""
+    import time as _t
+    with conexao() as con:
+        rows = con.execute(
+            "SELECT * FROM mensagens_recebidas WHERE salao_id = ? AND estado = 'pendente' AND ts_msg >= ? "
+            "ORDER BY ts_msg",
+            (_sid(), _t.time() - float(max_idade_seg)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def expirar_recebidas_antigas(max_idade_seg: float = 24 * 3600) -> int:
+    import time as _t
+    with conexao() as con:
+        cur = con.execute(
+            "UPDATE mensagens_recebidas SET estado = 'antiga' WHERE salao_id = ? AND estado = 'pendente' "
+            "AND ts_msg < ?",
+            (_sid(), _t.time() - float(max_idade_seg)),
+        )
+        con.execute(
+            "DELETE FROM mensagens_recebidas WHERE salao_id = ? AND estado != 'pendente' AND criado_em < ?",
+            (_sid(), _t.time() - 14 * 24 * 3600),
+        )
+        return cur.rowcount or 0

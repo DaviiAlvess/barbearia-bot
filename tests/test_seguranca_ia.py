@@ -276,3 +276,46 @@ def test_quero_cancelar_nao_conta_como_confirmacao():
     assert not ferramentas.e_confirmacao("não, deixa")
     assert ferramentas.e_confirmacao("sim")
     assert ferramentas.e_confirmacao("pode cancelar")
+
+
+def test_resgate_visivel_e_liga_pelo_painel():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia
+    c = _login_painel(TestClient(painel.app))
+    assert "Resgate automático DESLIGADO" in c.get("/").text
+    r = _post(c, "/resgate/resgate", {"modo": "automatico", "voltar": "/"})
+    assert r.status_code in (200, 303)
+    assert autonomia.followup_automatico()
+    assert "Resgate automático LIGADO" in c.get("/").text
+    pagina = c.get("/resgate").text
+    assert "Resgate automático: LIGADO" in pagina and "Desligar" in pagina
+    _post(c, "/resgate/resgate", {"modo": "off"})
+    assert not autonomia.followup_automatico()
+
+
+def test_followup_nao_dispara_com_whatsapp_fora(monkeypatch):
+    from barbearia import atendente, db
+    monkeypatch.setattr(db, "wa_fora_desde", lambda: 1.0)
+    at = atendente.Atendente(None)
+    assert at._followups_esquecidos() == []
+
+
+def test_mensagem_antiga_pede_desculpa(monkeypatch):
+    from barbearia import atendente
+    at = atendente.Atendente(None)
+    monkeypatch.setattr(at, "_responder", lambda tel, txt: ["Claro! Qual horário?"])
+    baloes = at.responder("5575999990001", "quero marcar", atraso_min=30)
+    assert len(baloes) == 2 and baloes[1] == "Claro! Qual horário?"
+    assert at.responder("5575999990001", "oi", atraso_min=0) == ["Claro! Qual horário?"]
+
+
+def test_caixa_de_entrada_ignora_reentrega():
+    from barbearia import db
+    a = db.registrar_recebida("5575999990002", "oi", "MSG1", None)
+    assert a and db.registrar_recebida("5575999990002", "oi", "MSG1", None) == 0
+    assert len(db.recebidas_pendentes(86400)) >= 1
+    db.marcar_recebidas([a], "respondida")
+    assert all(m["id"] != a for m in db.recebidas_pendentes(86400))

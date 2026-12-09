@@ -50,29 +50,39 @@ def _chave(telefone: str | None) -> tuple[str, str]:
 
 
 def rascunho(telefone: str | None) -> dict[str, Any]:
+    """Cache em memória + banco: um deploy/reinício não faz o cliente recomeçar o agendamento."""
     with _trava_rasc:
         r = _rascunhos.get(_chave(telefone))
         if r and r.get("expira", 0) > time.time():
             return dict(r)
         _rascunhos.pop(_chave(telefone), None)
+    if telefone:
+        salvo = db.obter_rascunho(str(telefone))
+        if salvo:
+            with _trava_rasc:
+                _rascunhos[_chave(telefone)] = dict(salvo)
+            return dict(salvo)
     return {}
 
 
 def _guardar_rascunho(telefone: str | None, **campos: Any) -> None:
     if not telefone:
         return
+    existente = rascunho(telefone)  # cache ou banco (depois de um reinício só o banco tem)
     with _trava_rasc:
-        atual = _rascunhos.get(_chave(telefone)) or {}
-        if atual.get("expira", 0) <= time.time():
-            atual = {}
+        atual = existente
         atual.update({k: v for k, v in campos.items()})
         atual["expira"] = time.time() + RASCUNHO_TTL_SEG
         _rascunhos[_chave(telefone)] = atual
+        copia = dict(atual)
+    db.salvar_rascunho(str(telefone), {k: v for k, v in copia.items() if k != "expira"}, copia["expira"])
 
 
 def limpar_rascunho(telefone: str | None) -> None:
     with _trava_rasc:
         _rascunhos.pop(_chave(telefone), None)
+    if telefone:
+        db.apagar_rascunho(str(telefone))
 
 
 def _curto(texto: str) -> str:
