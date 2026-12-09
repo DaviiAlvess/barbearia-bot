@@ -152,7 +152,7 @@ _GRADE_TTL = 15.0  # link compartilhado em massa (feriado): evita refazer a grad
 
 def grade(campanha: dict, servico: str) -> list[dict]:
     """Por dia: {data, dia_semana, fechado, barbeiros: {nome: [HH:MM…]}} só com horários reais."""
-    chave = (db._sid(), int(campanha.get("id") or 0), servico)
+    chave = (campanha.get("token") or "", servico)  # token é único e nunca reutilizado
     agora_ = time.time()
     em_cache = _GRADE_CACHE.get(chave)
     if em_cache and agora_ - em_cache[0] < _GRADE_TTL:
