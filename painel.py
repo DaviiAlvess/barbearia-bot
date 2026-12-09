@@ -170,7 +170,7 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
   position:sticky;top:0;z-index:40;margin-inline:-12px;padding:8px 12px;border-radius:0 0 14px 14px;
   background:rgba(238,241,245,.97)}
 .top-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;text-decoration:none;color:inherit}
 .brand-mark{display:inline-grid;place-items:center;width:44px;height:44px;
   border-radius:12px;background:transparent;overflow:hidden;flex-shrink:0}
 .brand-mark img{width:100%;height:100%;object-fit:contain;display:block}
@@ -1372,11 +1372,11 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     return HTMLResponse(f"""{head}<body class="{body_cls}">
 <div class="shell">
   <header class="topline">
-    <div class="brand">
+    <a class="brand" href="{'/admin' if admin else '/'}" aria-label="Voltar ao início">
       {marca}
       <div class="brand-txt"><div class="brand-name">{e(salao)}</div>
         <div class="brand-sub">{e(sub)}</div></div>
-    </div>
+    </a>
     <div class="top-actions">
       {chip_html}
       {nav_barra}

@@ -481,3 +481,45 @@ def test_campanha_alem_de_60_dias_nao_marca():
     assert camp.dias_da_pagina(c) == []
     cli = TestClient(painel.app)
     assert "Sem datas" in cli.get(f"/c/{c['token']}?servico=Corte").text
+
+
+def test_paridade_salao_novo_abre_todas_as_telas(monkeypatch):
+    """Garante que um salão novo (não o 1) tem todas as telas do dono funcionando."""
+    from fastapi.testclient import TestClient
+    from test_bot import _csrf
+
+    import painel
+    from barbearia import contas, tenancy
+    # cria salão 2 + dono, com o mínimo para as telas renderem cheias
+    sid2 = contas.criar_salao("salao2", "Salão Dois", "Rua B, 20", "5575933334444")
+    assert sid2 != 1
+    contas.criar_dono("dono2", "s3nha2", sid2)
+    tok = tenancy.definir_salao(sid2)
+    try:
+        db.salvar_servicos({"Corte": (35.0, 30)})
+        db.salvar_barbeiros([{"nome": "Rafa", "especialidade": "degradê", "folgas": []}])
+        db.salvar_almoco_salao(modo="fixo", fixo={"inicio": "12:00", "fim": "13:00"})
+        from barbearia import autonomia
+        autonomia.salvar_campanhas(True)
+        db.criar_campanha("natal", "Natal", "", "2026-11-20", "2026-11-30")
+    finally:
+        tenancy.limpar_salao(tok)
+
+    c = TestClient(painel.app)
+    c.get("/login")
+    r = c.post("/login", data={"username": "dono2", "senha": "s3nha2", "next": "/",
+                               "csrf_token": _csrf(c)}, follow_redirects=False)
+    assert r.status_code == 303
+    c.get("/")  # CSRF fresco
+
+    telas = ["/", "/sinalizadas", "/resgate", "/bloqueios", "/salao", "/configuracoes",
+             "/respostas", "/clientes-sumidos", "/sem-chat", "/profissionais", "/servicos",
+             "/estoque", "/avaliacoes", "/whatsapp", "/despesas", "/faturamento",
+             "/registro", "/integracoes", "/campanhas"]
+    for t in telas:
+        resp = c.get(t)
+        assert resp.status_code == 200, f"{t} quebrou para salão novo: {resp.status_code}"
+        assert "Salão Dois" in resp.text or "Agendbarber" in resp.text, f"{t} sem cabeçalho"
+
+    # a marca leva ao início
+    assert 'class="brand" href="/"' in c.get("/servicos").text
