@@ -363,3 +363,82 @@ def test_respostas_prontas_tem_busca_e_contador():
     c = _login_painel(TestClient(painel.app))
     t = c.get("/respostas").text
     assert 'id=resp-busca' in t and 'class="resp-item"' in t and "data-busca=" in t
+
+
+# ---------- link público de campanha: o cliente marca sozinho ----------
+def _slot_livre():
+    r = agenda.horarios_livres("2026-11-21", "Corte")
+    nome, horas = next((n, h) for n, h in r["livres_por_barbeiro"].items() if h)
+    return nome, horas[0]
+
+
+def test_campanha_desligada_nao_expoe_link():
+    from fastapi.testclient import TestClient
+
+    import painel
+    c = db.criar_campanha("natal", "Natal", "", "2026-11-20", "2026-11-30")
+    cli = TestClient(painel.app)
+    assert "indisponível" in cli.get(f"/c/{c['token']}").text.lower()
+    url = f"/c/{c['token']}/marcar?servico=Corte&data=2026-11-21&hora=10:00&barbeiro=Rafael"
+    assert "indisponível" in cli.get(url).text.lower()
+
+
+def test_cliente_marca_sozinho_pelo_link(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import autonomia
+    autonomia.salvar_campanhas(True)
+    c = db.criar_campanha("natal", "Natal", "", "2026-11-20", "2026-11-30")
+    enviados = []
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: enviados.append((t, x)))
+    painel._MARCACAO_PUBLICA.clear()
+    barb, hora = _slot_livre()
+    from test_bot import _post
+    cli = TestClient(painel.app)
+    pg = cli.get(f"/c/{c['token']}").text  # grava o cookie CSRF
+    assert "/marcar?" in pg
+    qs = f"servico=Corte&data=2026-11-21&hora={hora}&barbeiro={barb}"
+    assert "Confirmar horário" in cli.get(f"/c/{c['token']}/marcar?{qs}").text
+    r = _post(cli, f"/c/{c['token']}/marcar", data={
+        "servico": "Corte", "data": "2026-11-21", "hora": hora, "barbeiro": barb,
+        "nome": "Marcos Silva", "telefone": "(75) 98888-7777", "site": ""})
+    assert r.status_code == 200 and "Horário confirmado" in r.text
+    assert agenda.agendamentos_futuros("5575988887777")
+    assert enviados and "confirmado" in enviados[0][1]
+    # o mesmo horário não vale mais para o próximo
+    r2 = _post(cli, f"/c/{c['token']}/marcar", data={
+        "servico": "Corte", "data": "2026-11-21", "hora": hora, "barbeiro": barb,
+        "nome": "Outro", "telefone": "75977776666", "site": ""})
+    assert "ocupado" in r2.text or "livre" in r2.text
+
+
+def test_marcacao_publica_robo_limite_e_telefone(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import autonomia
+    autonomia.salvar_campanhas(True)
+    c = db.criar_campanha("natal", "Natal", "", "2026-11-20", "2026-11-30")
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: None)
+    painel._MARCACAO_PUBLICA.clear()
+    barb, hora = _slot_livre()
+    from test_bot import _post
+    cli = TestClient(painel.app)
+    cli.get(f"/c/{c['token']}")
+    base = {"servico": "Corte", "data": "2026-11-21", "hora": hora, "barbeiro": barb}
+    # robô (campo escondido preenchido): não grava
+    _post(cli, f"/c/{c['token']}/marcar", data={**base, "nome": "Bot", "telefone": "75988887777", "site": "x"})
+    assert not agenda.agendamentos_futuros("5575988887777")
+    # telefone incompleto
+    r = _post(cli, f"/c/{c['token']}/marcar", data={**base, "nome": "Ana", "telefone": "123", "site": ""})
+    assert "WhatsApp incompleto" in r.text
+    # limite por IP
+    painel._MARCACAO_PUBLICA.clear()
+    for _ in range(painel._MARCACAO_MAX_IP_HORA):
+        assert painel._limite_marcacao("1.2.3.4")
+    assert not painel._limite_marcacao("1.2.3.4")
+    # data fora do período do link
+    r = _post(cli, f"/c/{c['token']}/marcar", data={**base, "data": "2026-12-20", "nome": "Ana",
+                                                  "telefone": "75988887777", "site": ""})
+    assert "período" in r.text or "não faz parte" in r.text

@@ -20,10 +20,10 @@ import secrets
 import sqlite3
 import time
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -491,6 +491,15 @@ a.modo-simples{background:#fff7e0;border-color:#c9a227;color:#7a5b00}
 .resgate-botao{min-height:48px;min-width:110px;font-weight:700}
 a.resgate-chip{display:block;padding:7px 12px;border-radius:999px;margin:0 0 10px;font-weight:650;font-size:13px;
 text-decoration:none;border:2px solid}
+.camp-abas{display:flex;gap:6px;overflow-x:auto;padding:4px 0 12px;scrollbar-width:none}
+.camp-abas a{flex:0 0 auto;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--white);
+font-size:13px;font-weight:650}
+.camp-abas a.ativo{background:var(--navy);color:#fff;border-color:var(--navy)}
+.slot-prof{margin:8px 0}.slots{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+a.slot,span.slot{padding:8px 12px;border-radius:10px;border:1px solid var(--navy);color:var(--navy);
+font-weight:700;font-size:14px;background:var(--white)}
+a.slot:hover{background:var(--navy);color:#fff}
+.dia-fechado{padding:12px 18px}
 .presenca-lote{margin:0 0 10px}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
@@ -1158,6 +1167,10 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
                 + (" · ligado" if _resgate_ligado() else " · desligado"),
                 caminho,
             ),
+            _link_nav(
+                "/campanhas", "Campanhas" + (" · ligado" if _campanhas_ligado() else " · desligado"), caminho,
+            ),
+            _link_nav("/campanhas", "Campanhas" + (" · ligado" if _campanhas_ligado() else " · desligado"), caminho),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
@@ -1191,7 +1204,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
 
 
 def pagina(titulo: str, corpo: str, *, refresh: int | None = None, logado: bool = True,
-           admin: bool = False, publico: bool = False) -> HTMLResponse:
+           admin: bool = False, publico: bool = False, salao_publico: str | None = None) -> HTMLResponse:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     caminho = _caminho_req.get()
     user = _usuario_req.get()
@@ -1213,7 +1226,13 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     logo_url = None
     inicial_salao = ""
     sub = config.NOME_APP
-    if admin:
+    if salao_publico:
+        salao = salao_publico
+        sub = "Agenda online"
+        chip = (salao or "S")[:1].upper()
+        logo_url = db.url_logo_salao()
+        inicial_salao = chip
+    elif admin:
         salao = "Administração"
         chip = "A"
     elif logado and not publico and tenancy.salao_id(obrigatorio=False) is not None:
@@ -2321,24 +2340,27 @@ def _paradas_lista() -> list[dict]:
         return []
 
 
-def _interruptor_resgate(destino: str = "/resgate") -> str:
+def _interruptor(titulo: str, ligado: bool, *, explica_on: str, explica_off: str, acao: str,
+                 voltar: str, campo: str = "modo", on: str = "automatico", off: str = "off") -> str:
     """Interruptor grande, com o estado escrito por extenso (LIGADO / DESLIGADO)."""
-    ligado = _resgate_ligado()
-    novo = "off" if ligado else "automatico"
+    novo = off if ligado else on
     estado = "LIGADO" if ligado else "DESLIGADO"
     classe = "resgate-on" if ligado else "resgate-off"
-    explica = (
-        "O bot chama sozinho quem parou de responder no meio do atendimento."
-        if ligado else
-        "O bot NÃO chama ninguém sozinho. Quem parar de responder fica esperando você."
-    )
-    acao = "Desligar" if ligado else "Ligar"
     return (
-        f'<form method=post action=/resgate/resgate class="resgate {classe}">'
-        f'<input type=hidden name=modo value="{novo}"><input type=hidden name=voltar value="{e(destino)}">'
-        f'<div class=resgate-info><span class=resgate-estado>Resgate automático: {estado}</span>'
-        f'<small>{e(explica)}</small></div>'
-        f'<button type=submit class=resgate-botao>{acao}</button></form>'
+        f'<form method=post action="{acao}" class="resgate {classe}">'
+        f'<input type=hidden name="{campo}" value="{novo}"><input type=hidden name=voltar value="{e(voltar)}">'
+        f'<div class=resgate-info><span class=resgate-estado>{e(titulo)}: {estado}</span>'
+        f'<small>{e(explica_on if ligado else explica_off)}</small></div>'
+        f'<button type=submit class=resgate-botao>{"Desligar" if ligado else "Ligar"}</button></form>'
+    )
+
+
+def _interruptor_resgate(destino: str = "/resgate") -> str:
+    return _interruptor(
+        "Resgate automático", _resgate_ligado(),
+        explica_on="O bot chama sozinho quem parou de responder no meio do atendimento.",
+        explica_off="O bot NÃO chama ninguém sozinho. Quem parar de responder fica esperando você.",
+        acao="/resgate/resgate", voltar=destino,
     )
 
 
@@ -6126,6 +6148,401 @@ def baixar_ics(user: dict[str, Any] = Depends(autenticar)):
         media_type="text/calendar; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="agenda-barbearia.ics"'},
     )
+
+
+
+# ---------- campanhas: lista de Natal, Ano Novo, feriado… ----------
+def _base_publica(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    return f"{proto}://{host}" if host else ""
+
+
+def _campanhas_ligado() -> bool:
+    try:
+        return autonomia.campanhas().get("ativo", False) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@app.get("/campanhas", dependencies=[Depends(autenticar_dono)])
+def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
+    from barbearia import campanhas as camp
+    ligado = _campanhas_ligado()
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else (f'<p class="erro">{e(erro)}</p>' if erro else "")
+    chave = _interruptor(
+        "Campanhas", ligado,
+        explica_on="Você pode criar links de horários e enviar para os clientes.",
+        explica_off="Nada é enviado e nenhum link funciona enquanto estiver desligado.",
+        acao="/campanhas/ligar", voltar="/campanhas", campo="ativo", on="1", off="0",
+    )
+    topo = f"""<section class="page-head"><span class="eyebrow">AUTONOMIA</span><h1>Campanhas</h1>
+      <p>Natal, Ano Novo, feriado ou qualquer aviso: você gera um link com os horários livres de cada
+      profissional. O cliente escolhe o horário e marca sozinho, sem precisar conversar com o bot, e
+      você pode mandar o link para quem quiser. Os horários são sempre os reais da agenda.</p></section>{msg}
+    <div class=card>{chave}</div>"""
+    if not ligado:
+        return pagina("Campanhas", topo)
+    base = _base_publica(request)
+    hoje = agenda.agora().date()
+    opcoes_tipo = "".join(f'<option value="{k}">{e(v["rotulo"])}</option>' for k, v in camp.PRESETS.items())
+    padroes = "".join(
+        f'<li><b>{e(v["rotulo"])}:</b> {e(v["mensagem"])}</li>' for v in camp.PRESETS.values()
+    )
+    criar = f"""
+    <details class="card colapso" {"open" if not db.listar_campanhas() else ""}>
+      <summary>Nova campanha</summary>
+      <form method=post action=/campanhas/criar class=stack-form>
+        <div class=form-row>
+          <div><label>Tipo</label><select name=tipo>{opcoes_tipo}</select></div>
+          <div><label>Nome (só você vê)</label><input name=titulo maxlength=60 placeholder="Ex.: Natal 2026"></div>
+        </div>
+        <div class=form-row>
+          <div><label>Horários a partir de</label><input type=date name=data_ini value="{hoje.isoformat()}" required></div>
+          <div><label>até</label>
+            <input type=date name=data_fim value="{(hoje + timedelta(days=13)).isoformat()}" required></div>
+        </div>
+        <label>Mensagem (deixe em branco para usar o texto padrão do tipo)</label>
+        <textarea name=mensagem maxlength=600 placeholder="Oi {{nome}}! … {{link}}"></textarea>
+        <p class=vazio>Use <code>{{nome}}</code>, <code>{{salao}}</code> e <code>{{link}}</code>.</p>
+        <details class="ajuste-fino"><summary>Ver textos padrão</summary><ul>{padroes}</ul></details>
+        <button type=submit>Gerar link</button>
+      </form>
+    </details>"""
+    cards = ""
+    for c in db.listar_campanhas(10):
+        url = f"{base}/c/{c['token']}"
+        ativa = bool(c["ativa"])
+        opcoes_pub = "".join(
+            f'<option value="{k}">{e(v)} ({len(camp.publico_alvo(k, c["id"]))} a enviar)</option>'
+            for k, v in camp.PUBLICOS.items()
+        )
+        enviar = (
+            f'<form method=post action=/campanhas/enviar class=stack-form '
+            f'onsubmit="return confirm(\'Enviar esta campanha para os clientes escolhidos?\')">'
+            f'<input type=hidden name=id value="{c["id"]}">'
+            f'<label>Enviar para</label><select name=publico>{opcoes_pub}</select>'
+            f'<button type=submit>Enviar agora (espaçado)</button></form>'
+            f'<p class=vazio>As mensagens saem aos poucos, uma a cada ~15 s, no máximo {camp.MAX_POR_ENVIO} '
+            f'por clique. Quem já recebeu esta campanha não recebe de novo.</p>'
+            if ativa else '<p class=vazio>Reative o link para poder enviar.</p>'
+        )
+        cards += f"""
+        <div class=card>
+          <h3>{e(c["titulo"])}
+            <span class="selo {"selo-ok" if ativa else ""}">{"Link ativo" if ativa else "Pausada"}</span></h3>
+          <small class=vazio>{e(c["data_ini"])} a {e(c["data_fim"])} · {int(c["total_enviados"])} enviado(s)</small>
+          <input readonly value="{e(url)}" onclick="this.select()" aria-label="Link da campanha">
+          <div class=resp-acoes>
+            <button type=button class="btn-leve" data-url="{e(url)}"
+              onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.url);
+                this.textContent='Copiado!'">Copiar link</button>
+            <a class="text-link" href="/c/{e(c["token"])}" target=_blank rel=noopener>Ver como o cliente vê</a>
+          </div>
+          {enviar}
+          <div class=resp-acoes>
+            <form method=post action=/campanhas/pausar style="display:inline">
+              <input type=hidden name=id value="{c["id"]}"><input type=hidden name=ativa value="{0 if ativa else 1}">
+              <button class="btn-leve" type=submit>{"Pausar link" if ativa else "Reativar link"}</button></form>
+            <form method=post action=/campanhas/apagar style="display:inline"
+              onsubmit="return confirm('Apagar esta campanha e o link?')">
+              <input type=hidden name=id value="{c["id"]}"><button class=perigo type=submit>Apagar</button></form>
+          </div>
+        </div>"""
+    return pagina("Campanhas", topo + criar + (cards or '<p class=vazio>Nenhuma campanha ainda.</p>'))
+
+
+@app.post("/campanhas/ligar", dependencies=[Depends(autenticar_dono)])
+def campanhas_ligar(ativo: str = Form("0")):
+    autonomia.salvar_campanhas(ativo == "1")
+    return RedirectResponse("/campanhas", status_code=303)
+
+
+@app.post("/campanhas/criar", dependencies=[Depends(autenticar_dono)])
+def campanhas_criar(tipo: str = Form("outro"), titulo: str = Form(""), data_ini: str = Form(...),
+                    data_fim: str = Form(...), mensagem: str = Form("")):
+    from datetime import date as _date
+
+    from barbearia import campanhas as camp
+    if not _campanhas_ligado():
+        return RedirectResponse("/campanhas", status_code=303)
+    try:
+        ini, fim = _date.fromisoformat(data_ini), _date.fromisoformat(data_fim)
+    except ValueError:
+        return RedirectResponse("/campanhas?erro=" + quote("Datas inválidas."), status_code=303)
+    if fim < ini:
+        return RedirectResponse("/campanhas?erro=" + quote("A data final vem antes da inicial."), status_code=303)
+    tipo = tipo if tipo in camp.PRESETS else "outro"
+    titulo = (titulo or "").strip()[:60] or camp.PRESETS[tipo]["titulo"]
+    texto = (mensagem or "").strip()[:600] or camp.texto_padrao(tipo)
+    db.criar_campanha(tipo, titulo, texto, ini.isoformat(), fim.isoformat())
+    return RedirectResponse("/campanhas?ok=" + quote("Link gerado."), status_code=303)
+
+
+@app.post("/campanhas/pausar", dependencies=[Depends(autenticar_dono)])
+def campanhas_pausar(id: int = Form(...), ativa: str = Form("0")):
+    db.definir_campanha_ativa(id, ativa == "1")
+    return RedirectResponse("/campanhas", status_code=303)
+
+
+@app.post("/campanhas/apagar", dependencies=[Depends(autenticar_dono)])
+def campanhas_apagar(id: int = Form(...)):
+    db.apagar_campanha(id)
+    return RedirectResponse("/campanhas?ok=" + quote("Campanha apagada."), status_code=303)
+
+
+@app.post("/campanhas/enviar", dependencies=[Depends(autenticar_dono)])
+def campanhas_enviar(request: Request, id: int = Form(...), publico: str = Form("todos")):
+    from barbearia import campanhas as camp
+    c = db.obter_campanha(id)
+    if not c or not _campanhas_ligado() or not c["ativa"]:
+        return RedirectResponse("/campanhas?erro=" + quote("Campanha indisponível."), status_code=303)
+    if db.wa_fora_desde():
+        return RedirectResponse(
+            "/campanhas?erro=" + quote("O WhatsApp está fora do ar. Espere reconectar para enviar."), status_code=303)
+    if publico not in camp.PUBLICOS:
+        publico = "todos"
+    sid = int(tenancy.salao_id())
+    r = camp.enviar(c, publico, f"{_base_publica(request)}/c/{c['token']}",
+                    instance=contas.instance_evolution(sid), salao_id=sid)
+    texto = f"{r['enfileirados']} mensagem(ns) na fila de envio."
+    if r["restantes"]:
+        texto += f" Faltam {r['restantes']}: clique de novo mais tarde para mandar o resto."
+    return RedirectResponse("/campanhas?ok=" + quote(texto), status_code=303)
+
+
+@app.get("/c/{token}")
+def pagina_campanha(token: str, servico: str = ""):
+    """Página pública do link: horários livres reais por profissional; cada um abre o WhatsApp do salão."""
+    from barbearia import campanhas as camp
+    c = db.campanha_por_token(token)
+    sal = contas.obter_salao(int(c["salao_id"])) if c else None
+    if not c or not c["ativa"] or not sal or not sal.get("ativo"):
+        return pagina("Link indisponível", '<div class=card><h3>Link indisponível</h3>'
+                      '<p class=vazio>Este link não está mais ativo. Fale com o salão pelo WhatsApp.</p></div>',
+                      logado=False, publico=True)
+    tok = tenancy.definir_salao(int(c["salao_id"]))
+    try:
+        if not camp.ligado():
+            return pagina("Link indisponível", '<div class=card><h3>Link indisponível</h3>'
+                          '<p class=vazio>Este link não está mais ativo.</p></div>', logado=False, publico=True)
+        servs = list(agenda.servicos().keys())
+        if not servs:
+            return pagina("Link indisponível", '<div class=card><p class=vazio>Sem serviços cadastrados.</p></div>',
+                          logado=False, publico=True)
+        servico = servico if servico in servs else servs[0]
+        numero = "".join(ch for ch in (db.wa_conectado_salvo() or "") if ch.isdigit())
+        preco, mins = agenda.servicos()[servico]
+        abas = "".join(
+            f'<a class="{"ativo" if sv == servico else ""}" href="/c/{e(token)}?servico={quote(sv)}">{e(sv)}</a>'
+            for sv in servs
+        )
+        dias_html = ""
+        primeiro_aberto = True
+        for g in camp.grade(c, servico):
+            rotulo = f'{g["dia_semana"]}, {g["data"].strftime("%d/%m")}'
+            if g["fechado"] or not g["barbeiros"]:
+                motivo = "Fechado" if g["fechado"] else "Sem horário livre"
+                dias_html += (f'<div class="card dia-fechado"><b>{e(rotulo)}</b> '
+                              f'<span class=vazio>· {motivo}</span></div>')
+                continue
+            linhas = ""
+            total = 0
+            for nome, horas in g["barbeiros"].items():
+                chips = ""
+                for h in horas:
+                    qs = urlencode({"servico": servico, "data": g["data"].isoformat(), "hora": h,
+                                    "barbeiro": nome})
+                    chips += f'<a class="slot" href="/c/{e(token)}/marcar?{qs}">{h}</a>'
+                total += len(horas)
+                linhas += f'<div class="slot-prof"><b>{e(nome)}</b><div class="slots">{chips}</div></div>'
+            aberto = " open" if primeiro_aberto else ""
+            primeiro_aberto = False
+            dias_html += (f'<details class="card colapso"{aberto}><summary>{e(rotulo)} '
+                          f'<small class=vazio>{total} horários</small></summary>{linhas}</details>')
+        if not dias_html:
+            dias_html = '<div class=card><p class=vazio>Sem datas disponíveis neste período.</p></div>'
+        aviso = "Toque no horário que você quer e confirme com seu nome e WhatsApp. É rápido."
+        corpo = f"""
+        <section class="page-head"><span class="eyebrow">{e(c["titulo"]).upper()}</span>
+          <h1>Horários livres</h1>
+          <p>{e(servico)} · {int(mins)} min · R$ {preco:.2f}. {aviso}</p></section>
+        <nav class="camp-abas" aria-label="Serviço">{abas}</nav>
+        {dias_html}
+        {('<p class=vazio style="text-align:center">Prefere falar com a gente? '
+          f'<a class="text-link" href="https://wa.me/{numero}">Chamar no WhatsApp</a></p>') if numero else ""}"""
+        return pagina(f"{sal['nome']} — horários", corpo, logado=False, publico=True, salao_publico=sal["nome"])
+    finally:
+        tenancy.limpar_salao(tok)
+
+
+_MARCACAO_PUBLICA: dict[str, list[float]] = {}
+_MARCACAO_MAX_IP_HORA = 6
+_MARCACAO_MAX_FUTUROS = 2   # por WhatsApp; evita uma pessoa segurar a agenda toda
+
+
+def _ip_cliente(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "?")
+
+
+def _limite_marcacao(ip: str) -> bool:
+    """True se pode tentar; mantém só a última hora de tentativas por IP (memória do processo)."""
+    agora_ = time.time()
+    lista = [t for t in _MARCACAO_PUBLICA.get(ip, []) if agora_ - t < 3600]
+    if len(lista) >= _MARCACAO_MAX_IP_HORA:
+        _MARCACAO_PUBLICA[ip] = lista
+        return False
+    lista.append(agora_)
+    _MARCACAO_PUBLICA[ip] = lista
+    if len(_MARCACAO_PUBLICA) > 5000:  # não cresce sem limite
+        for k in list(_MARCACAO_PUBLICA)[:2500]:
+            _MARCACAO_PUBLICA.pop(k, None)
+    return True
+
+
+def _campanha_publica_ativa(token: str):
+    """(campanha, salão) se o link está valendo; senão (None, None). Já posiciona o salão no contexto."""
+    from barbearia import campanhas as camp
+    c = db.campanha_por_token(token)
+    sal = contas.obter_salao(int(c["salao_id"])) if c else None
+    if not c or not c["ativa"] or not sal or not sal.get("ativo"):
+        return None, None, None
+    tok = tenancy.definir_salao(int(c["salao_id"]))
+    if not camp.ligado():
+        tenancy.limpar_salao(tok)
+        return None, None, None
+    return c, sal, tok
+
+
+def _pagina_link_indisponivel():
+    return pagina("Link indisponível", '<div class=card><h3>Link indisponível</h3>'
+                  '<p class=vazio>Este link não está mais ativo. Fale com o salão pelo WhatsApp.</p></div>',
+                  logado=False, publico=True)
+
+
+def _slot_publico_valido(c: dict, data: str, hora: str, servico: str, barbeiro: str) -> str:
+    """'' se o horário existe agora para o barbeiro, dentro do período da campanha; senão o motivo."""
+    from barbearia import campanhas as camp
+    try:
+        d = date.fromisoformat(data)
+    except ValueError:
+        return "Data inválida."
+    if d not in camp.dias_da_pagina(c):
+        return "Essa data não faz parte deste link."
+    try:
+        livres = agenda.horarios_livres(d.isoformat(), servico).get("livres_por_barbeiro") or {}
+    except agenda.ErroAgenda as exc:
+        return str(exc)
+    if hora not in (livres.get(barbeiro) or []):
+        return "Esse horário acabou de ser ocupado. Escolha outro abaixo."
+    return ""
+
+
+@app.get("/c/{token}/marcar")
+def marcar_publico_form(token: str, servico: str = "", data: str = "", hora: str = "", barbeiro: str = "",
+                        erro: str = ""):
+    c, sal, tok = _campanha_publica_ativa(token)
+    if not c:
+        return _pagina_link_indisponivel()
+    try:
+        motivo = _slot_publico_valido(c, data, hora, servico, barbeiro)
+        voltar = f'<p><a class="text-link" href="/c/{e(token)}?servico={quote(servico)}">← Ver outros horários</a></p>'
+        if motivo:
+            return pagina("Horário indisponível", f'<div class=card><h3>Horário indisponível</h3>'
+                          f'<p class=vazio>{e(motivo)}</p>{voltar}</div>', logado=False, publico=True,
+                          salao_publico=sal["nome"])
+        preco, mins = agenda.servicos()[servico]
+        dia = f'{agenda.DIAS_SEMANA[date.fromisoformat(data).weekday()]}, {date.fromisoformat(data).strftime("%d/%m")}'
+        aviso = f'<p class=erro>{e(erro)}</p>' if erro else ""
+        manual = "" if autonomia.confirmacao_automatica() else (
+            '<p class=vazio>Este salão confirma cada horário manualmente: você recebe a resposta no WhatsApp.</p>')
+        corpo = f"""
+        <section class="page-head"><span class="eyebrow">{e(c["titulo"]).upper()}</span>
+          <h1>Confirmar horário</h1></section>
+        <div class=card>
+          <h3>{e(servico)} com {e(barbeiro)}</h3>
+          <p>{e(dia)} às <b>{e(hora)}</b> · {int(mins)} min · R$ {preco:.2f}</p>
+          {aviso}{manual}
+          <form method=post action="/c/{e(token)}/marcar" class=stack-form>
+            <input type=hidden name=servico value="{e(servico)}">
+            <input type=hidden name=data value="{e(data)}">
+            <input type=hidden name=hora value="{e(hora)}">
+            <input type=hidden name=barbeiro value="{e(barbeiro)}">
+            <div style="position:absolute;left:-9999px" aria-hidden=true>
+              <label>Deixe em branco<input name=site tabindex=-1 autocomplete=off></label></div>
+            <label for=pn>Seu nome</label>
+            <input id=pn name=nome required minlength=2 maxlength=60 autocomplete=name>
+            <label for=pt>Seu WhatsApp (com DDD)</label>
+            <input id=pt name=telefone required inputmode=tel maxlength=20 autocomplete=tel
+              placeholder="(75) 99999-0000">
+            <button type=submit class=largo>Confirmar meu horário</button>
+          </form>
+          <small class=vazio>Usamos seu número só para confirmar e lembrar deste horário.</small>
+        </div>{voltar}"""
+        return pagina(f"{sal['nome']} — confirmar", corpo, logado=False, publico=True,
+                      salao_publico=sal["nome"])
+    finally:
+        tenancy.limpar_salao(tok)
+
+
+@app.post("/c/{token}/marcar")
+def marcar_publico(request: Request, token: str, servico: str = Form(""), data: str = Form(""),
+                   hora: str = Form(""), barbeiro: str = Form(""), nome: str = Form(""),
+                   telefone: str = Form(""), site: str = Form("")):
+    c, sal, tok = _campanha_publica_ativa(token)
+    if not c:
+        return _pagina_link_indisponivel()
+    try:
+        base_qs = urlencode({"servico": servico, "data": data, "hora": hora, "barbeiro": barbeiro})
+
+        def volta(msg: str):
+            return RedirectResponse(f"/c/{token}/marcar?{base_qs}&erro={quote(msg)}", status_code=303)
+
+        if site.strip():  # robô preencheu o campo escondido: finge sucesso, não grava nada
+            return RedirectResponse(f"/c/{token}", status_code=303)
+        if not _limite_marcacao(_ip_cliente(request)):
+            return volta("Muitas tentativas seguidas. Tente de novo mais tarde ou chame o salão no WhatsApp.")
+        nome = " ".join((nome or "").split())[:60]
+        if len(nome) < 2 or not any(ch.isalpha() for ch in nome):
+            return volta("Digite seu nome.")
+        tel = db.normalizar_telefone_br(telefone) if db.normalizar_telefone(telefone) else ""
+        if not tel or len(tel) < 12:
+            return volta("WhatsApp incompleto: use DDD + número.")
+        if len(agenda.agendamentos_futuros(tel)) >= _MARCACAO_MAX_FUTUROS:
+            return volta("Você já tem horários marcados. Para marcar mais, chame o salão no WhatsApp.")
+        motivo = _slot_publico_valido(c, data, hora, servico, barbeiro)
+        if motivo:
+            return volta(motivo)
+        try:
+            r = agenda.agendar(tel, nome, data, hora, servico, barbeiro)
+        except agenda.ErroAgenda as exc:
+            return volta(str(exc).split(" Consulte ver_horarios_livres")[0])
+        db.salvar_cliente(tel, nome=nome)
+        pendente = bool(r.get("aguarda_aprovacao"))
+        dia = f'{r["dia_semana"]}, {date.fromisoformat(r["data"]).strftime("%d/%m")}'
+        try:
+            if pendente:
+                txt = (f"Oi, {nome.split(' ')[0]}! Recebemos seu pedido: {servico} com {r['barbeiro']} em {dia} "
+                       f"às {r['hora']}. Assim que o salão confirmar, avisamos por aqui.")
+            else:
+                txt = (f"Oi, {nome.split(' ')[0]}! Seu horário está confirmado: {servico} com {r['barbeiro']} "
+                       f"em {dia} às {r['hora']} na {db.nome_salao()}. Se precisar remarcar ou cancelar, é só responder.")
+            _enviar_whats_cliente(tel, txt)
+        except Exception:  # noqa: BLE001
+            logging.getLogger("painel").exception("Falha ao confirmar marcação pública por WhatsApp")
+        titulo = "Pedido recebido!" if pendente else "Horário confirmado!"
+        extra = ("O salão vai confirmar e avisar você no WhatsApp." if pendente
+                 else "Mandamos a confirmação no seu WhatsApp.")
+        corpo = f"""
+        <div class=card><h3>{titulo}</h3>
+          <p><b>{e(servico)}</b> com {e(r["barbeiro"])}<br>{e(dia)} às <b>{e(r["hora"])}</b>
+          · R$ {r["preco"]:.2f}</p>
+          <p class=vazio>{extra}</p>
+          <p><a class="text-link" href="/c/{e(token)}">Ver outros horários</a></p></div>"""
+        return pagina(f"{sal['nome']} — {titulo}", corpo, logado=False, publico=True, salao_publico=sal["nome"])
+    finally:
+        tenancy.limpar_salao(tok)
 
 
 @app.get("/calendario/{salao_id}/{token}.ics")

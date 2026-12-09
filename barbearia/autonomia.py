@@ -110,6 +110,10 @@ _FOLLOWUP = {
     "modo": "off",  # off | automatico — cobrir conversa parada; padrão OFF
 }
 
+_CAMPANHAS = {
+    "ativo": False,  # desligado por padrão: o dono liga em /campanhas
+}
+
 _RETENCAO = {
     "modo": "manual",  # automatico | manual | off
     "estilo": "ia",
@@ -306,6 +310,16 @@ def salvar_followup(dados: dict[str, Any]) -> dict[str, Any]:
     if atual.get("modo") not in ("off", "automatico"):
         atual["modo"] = "off"
     _save("autonomia_followup", atual)
+    return atual
+
+
+def campanhas() -> dict[str, Any]:
+    return _load("autonomia_campanhas", _CAMPANHAS)
+
+
+def salvar_campanhas(ativo: bool) -> dict[str, Any]:
+    atual = {"ativo": bool(ativo)}
+    _save("autonomia_campanhas", atual)
     return atual
 
 

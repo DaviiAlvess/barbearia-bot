@@ -115,6 +115,30 @@ CREATE TABLE IF NOT EXISTS rascunhos (
     PRIMARY KEY (salao_id, telefone)
 );
 
+CREATE TABLE IF NOT EXISTS campanhas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    tipo TEXT NOT NULL DEFAULT 'outro',
+    titulo TEXT NOT NULL,
+    mensagem TEXT NOT NULL DEFAULT '',
+    data_ini TEXT NOT NULL,
+    data_fim TEXT NOT NULL,
+    ativa INTEGER NOT NULL DEFAULT 1,
+    enviada_em TEXT,
+    total_enviados INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_campanhas_salao ON campanhas (salao_id, id);
+
+CREATE TABLE IF NOT EXISTS campanha_envios (
+    campanha_id INTEGER NOT NULL,
+    salao_id INTEGER NOT NULL,
+    telefone TEXT NOT NULL,
+    enviado_em REAL NOT NULL,
+    PRIMARY KEY (campanha_id, telefone)
+);
+
 CREATE TABLE IF NOT EXISTS mensagens_recebidas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     salao_id INTEGER NOT NULL,
@@ -2115,3 +2139,77 @@ def expirar_recebidas_antigas(max_idade_seg: float = 24 * 3600) -> int:
             (_sid(), _t.time() - 14 * 24 * 3600),
         )
         return cur.rowcount or 0
+
+
+# ---------- campanhas (lista de ano novo, natal, feriado…) ----------
+def criar_campanha(tipo: str, titulo: str, mensagem: str, data_ini: str, data_fim: str) -> dict[str, Any]:
+    import secrets
+    token = secrets.token_urlsafe(9)
+    with conexao() as con:
+        cur = con.execute(
+            "INSERT INTO campanhas (salao_id, token, tipo, titulo, mensagem, data_ini, data_fim) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (_sid(), token, tipo, titulo, mensagem, data_ini, data_fim),
+        )
+        cid = int(cur.lastrowid)
+    return obter_campanha(cid) or {}
+
+
+def obter_campanha(cid: int) -> dict[str, Any] | None:
+    with conexao() as con:
+        row = con.execute("SELECT * FROM campanhas WHERE salao_id = ? AND id = ?", (_sid(), int(cid))).fetchone()
+    return dict(row) if row else None
+
+
+def campanha_por_token(token: str) -> dict[str, Any] | None:
+    """Busca pública pelo token do link (sem filtro de salão — o token é o segredo)."""
+    t = (token or "").strip()
+    if not t or len(t) > 64:
+        return None
+    with conexao() as con:
+        row = con.execute("SELECT * FROM campanhas WHERE token = ?", (t,)).fetchone()
+    return dict(row) if row else None
+
+
+def listar_campanhas(limite: int = 20) -> list[dict[str, Any]]:
+    with conexao() as con:
+        rows = con.execute(
+            "SELECT * FROM campanhas WHERE salao_id = ? ORDER BY id DESC LIMIT ?", (_sid(), int(limite)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def definir_campanha_ativa(cid: int, ativa: bool) -> None:
+    with conexao() as con:
+        con.execute("UPDATE campanhas SET ativa = ? WHERE salao_id = ? AND id = ?",
+                    (1 if ativa else 0, _sid(), int(cid)))
+
+
+def apagar_campanha(cid: int) -> None:
+    with conexao() as con:
+        con.execute("DELETE FROM campanhas WHERE salao_id = ? AND id = ?", (_sid(), int(cid)))
+        con.execute("DELETE FROM campanha_envios WHERE salao_id = ? AND campanha_id = ?", (_sid(), int(cid)))
+
+
+def telefones_ja_enviados(cid: int) -> set[str]:
+    with conexao() as con:
+        rows = con.execute(
+            "SELECT telefone FROM campanha_envios WHERE salao_id = ? AND campanha_id = ?", (_sid(), int(cid)),
+        ).fetchall()
+    return {r["telefone"] for r in rows}
+
+
+def registrar_envio_campanha(cid: int, telefone: str) -> bool:
+    """True se foi o primeiro envio desta campanha para o número (evita mandar duas vezes)."""
+    import time as _t
+    with conexao() as con:
+        cur = con.execute(
+            "INSERT OR IGNORE INTO campanha_envios (campanha_id, salao_id, telefone, enviado_em) VALUES (?, ?, ?, ?)",
+            (int(cid), _sid(), telefone, _t.time()),
+        )
+        if cur.rowcount:
+            con.execute(
+                "UPDATE campanhas SET total_enviados = total_enviados + 1, enviada_em = CURRENT_TIMESTAMP "
+                "WHERE salao_id = ? AND id = ?", (_sid(), int(cid)),
+            )
+    return bool(cur.rowcount)
