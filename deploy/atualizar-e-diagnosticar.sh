@@ -21,6 +21,19 @@ echo "== 2/5 Versão atual (para voltar se precisar)"
 VERSAO_ANTIGA="$(git rev-parse --abbrev-ref HEAD) $(git rev-parse --short HEAD)"
 echo "   $VERSAO_ANTIGA"
 
+echo "== 2b/5 Diagnóstico das quedas (ANTES de recriar a Evolution, senão o histórico some)"
+echo "--- Evolution: motivos de queda"
+docker compose logs --since 72h evolution 2>/dev/null \
+  | grep -iE 'close|logged|conflict|440|401|405|428|515|stream errored' | tail -60
+echo "--- Container da Evolution: memória e reinícios (OOMKilled=true = faltou memória)"
+docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}} Memoria={{.HostConfig.Memory}}' \
+  $(docker compose ps -q) 2>/dev/null
+docker stats --no-stream 2>/dev/null
+echo "--- Bot: o que ele fez com a conexão"
+docker compose logs --since 24h bot 2>/dev/null \
+  | grep -iE 'reiniciando só a conexão|CONNECTION_UPDATE|aguardando pareamento|Evolution não respondeu' | tail -40
+
+
 echo "== 3/5 Baixando a versão nova ($BRANCH)"
 git fetch origin "$BRANCH" || exit 1
 git checkout "$BRANCH" || exit 1
@@ -37,17 +50,8 @@ sleep 10
 docker compose ps
 
 echo
-echo "== 5/5 Diagnóstico das quedas do WhatsApp (últimas 72h)"
-echo "--- Evolution: motivos de queda"
-docker compose logs --since 72h evolution 2>/dev/null \
-  | grep -iE 'close|logged|conflict|440|401|405|428|515|stream errored' | tail -60
-echo "--- Container da Evolution: memória e reinícios (OOMKilled=true = faltou memória)"
-docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}} Memoria={{.HostConfig.Memory}}' \
-  $(docker compose ps -q) 2>/dev/null
-docker stats --no-stream 2>/dev/null
-echo "--- Bot: o que ele fez com a conexão"
-docker compose logs --since 24h bot 2>/dev/null \
-  | grep -iE 'reiniciando só a conexão|CONNECTION_UPDATE|aguardando pareamento|Evolution não respondeu' | tail -40
+echo "== 5/5 Conferência final"
+docker compose ps
 
 echo
 echo "Pronto. Se algo der errado, volte com:"
