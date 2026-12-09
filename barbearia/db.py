@@ -1805,6 +1805,24 @@ def apagar_estoque(item_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def ajustar_estoque(item_id: int, delta: float) -> float:
+    """Soma delta à quantidade (pode ser negativo). Não deixa abaixo de zero. Devolve a nova qtd."""
+    sid = _sid()
+    with conexao() as con:
+        row = con.execute(
+            "SELECT quantidade FROM estoque WHERE salao_id = ? AND id = ?", (sid, item_id),
+        ).fetchone()
+        if not row:
+            raise ValueError("Item de estoque não encontrado.")
+        nova = round(max(0.0, float(row["quantidade"] or 0) + float(delta)), 2)
+        con.execute(
+            "UPDATE estoque SET quantidade = ?, atualizado_em = CURRENT_TIMESTAMP "
+            "WHERE salao_id = ? AND id = ?",
+            (nova, sid, item_id),
+        )
+    return nova
+
+
 def estoque_baixo() -> list[dict[str, Any]]:
     """Itens com quantidade <= mínimo (mínimo > 0)."""
     return [

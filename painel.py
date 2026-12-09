@@ -516,6 +516,10 @@ font-weight:700;font-size:14px;background:var(--white)}
 a.slot:hover{background:var(--navy);color:#fff}
 .dia-fechado{padding:12px 18px}
 .atend-dias{display:grid;gap:8px;margin:8px 0 12px}
+.qtd-rapida{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.qtd-rapida form{display:inline-flex;gap:4px;margin:0}
+.qtd-rapida button{padding:8px 12px;font-size:14px}
+.qtd-rapida .repor-form input{width:5.5rem;margin:0;padding:8px 10px}
 .presenca-lote{margin:0 0 10px}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
@@ -5283,7 +5287,20 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
             f'<td data-label="Item"><input name="nome" form="est-{i["id"]}" value="{e(i["nome"])}" '
             f'required maxlength=80>{selo}</td>'
             f'<td data-label="Qtd"><input name="quantidade" form="est-{i["id"]}" type="number" step="0.01" min="0" '
-            f'value="{float(i["quantidade"]):g}" required></td>'
+            f'value="{float(i["quantidade"]):g}" required>'
+            f'<div class="qtd-rapida">'
+            f'<form method=post action=/estoque/ajustar><input type=hidden name=id value="{i["id"]}">'
+            f'<input type=hidden name=delta value="-1"><button type=submit class="btn-leve" '
+            f'aria-label="Tirar 1 de {e(i["nome"])}">−1</button></form>'
+            f'<form method=post action=/estoque/ajustar><input type=hidden name=id value="{i["id"]}">'
+            f'<input type=hidden name=delta value="1"><button type=submit class="btn-leve" '
+            f'aria-label="Somar 1 em {e(i["nome"])}">+1</button></form>'
+            f'<form method=post action=/estoque/ajustar class="repor-form">'
+            f'<input type=hidden name=id value="{i["id"]}">'
+            f'<input name=delta type=number step="0.01" inputmode=decimal placeholder="repor" '
+            f'aria-label="Quanto chegou de {e(i["nome"])}">'
+            f'<button type=submit class="btn-leve">Repor</button></form>'
+            f'</div></td>'
             f'<td data-label="Unidade"><input name="unidade" form="est-{i["id"]}" value="{e(i["unidade"] or "un")}" '
             f'maxlength=20></td>'
             f'<td data-label="Mínimo"><input name="minimo" form="est-{i["id"]}" type="number" step="0.01" min="0" '
@@ -5374,6 +5391,21 @@ def adicionar_estoque_painel(
     except ValueError as exc:
         return RedirectResponse("/estoque?erro=" + quote(str(exc)), status_code=303)
     return RedirectResponse("/estoque?ok=add", status_code=303)
+
+
+@app.post("/estoque/ajustar", dependencies=[Depends(autenticar_dono)])
+def ajustar_estoque_painel(id: int = Form(...), delta: str = Form("0")):
+    try:
+        d = float(str(delta).replace(",", "."))
+    except (TypeError, ValueError):
+        return RedirectResponse("/estoque?erro=" + quote("Valor inválido."), status_code=303)
+    if d == 0:
+        return RedirectResponse("/estoque", status_code=303)
+    try:
+        db.ajustar_estoque(id, d)
+    except ValueError as exc:
+        return RedirectResponse("/estoque?erro=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/estoque?ok=1", status_code=303)
 
 
 @app.post("/estoque/salvar", dependencies=[Depends(autenticar_dono)])

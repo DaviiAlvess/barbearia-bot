@@ -811,3 +811,24 @@ def test_fluxo_nao_pergunta_profissional_com_um_so():
     # e a persona manda marcar sempre com ele
     t = persona.montar(conversa_nova=True)
     assert "só tem Rafael" in t
+
+
+def test_estoque_ajuste_rapido_mais_menos_e_repor(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    iid = db.adicionar_estoque("Pomada", 3, "un", 5, "")
+    c = _login_painel(TestClient(painel.app))
+    # os botões aparecem
+    assert "/estoque/ajustar" in c.get("/estoque").text and "Repor" in c.get("/estoque").text
+    # -1
+    _post(c, "/estoque/ajustar", {"id": str(iid), "delta": "-1"})
+    assert float(db.obter_estoque_item(iid)["quantidade"] if hasattr(db, "obter_estoque_item")
+                else [x for x in db.listar_estoque() if x["id"] == iid][0]["quantidade"]) == 2
+    # repor 10
+    _post(c, "/estoque/ajustar", {"id": str(iid), "delta": "10"})
+    assert [x for x in db.listar_estoque() if x["id"] == iid][0]["quantidade"] == 12
+    # não deixa negativo
+    _post(c, "/estoque/ajustar", {"id": str(iid), "delta": "-999"})
+    assert [x for x in db.listar_estoque() if x["id"] == iid][0]["quantidade"] == 0
