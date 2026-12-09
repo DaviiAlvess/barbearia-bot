@@ -152,6 +152,29 @@ def _base_fatos(hist: list[dict], pendentes: list[dict], inicio_turno: int = 0) 
     return "\n".join(partes)
 
 
+def _horas_reais(hist: list[dict], pendentes: list[dict], inicio_turno: int = 0) -> set[str]:
+    """Horários que o bot PODE citar: só os que vieram das ferramentas (agenda real),
+    dos agendamentos do cliente e do expediente. Hora que só o cliente falou NÃO entra —
+    assim o bot nunca confirma/oferece um horário inventado ou que não checou na agenda."""
+    from barbearia import guardrails
+    textos: list[str] = []
+    for h in hist:
+        for p in h.get("parts") or []:
+            fr = p.get("functionResponse")
+            if fr:  # retorno de ferramenta = agenda real (livres, ocupados, marcação, etc.)
+                textos.append(json.dumps(fr.get("response") or {}, ensure_ascii=False, default=str))
+    for p in pendentes:
+        if p.get("hora"):
+            textos.append(str(p["hora"]))
+    hoje = agenda.agora().date()
+    for i in range(0, 8):
+        faixa = agenda.expediente(hoje + timedelta(days=i))
+        if faixa:
+            textos.append(f"{faixa[0]:%H:%M} {faixa[1]:%H:%M}")
+    base = "\n".join(textos)
+    return {f"{int(h):02d}:{mi}" for h, mi in guardrails._RX_HORA.findall(base)}
+
+
 _FERRAMENTAS_MARCAM = {"agendar", "remarcar_agendamento", "agendar_para_cliente"}
 
 
@@ -524,7 +547,9 @@ class Atendente:
             # Preço/horário que não existe (nem na tabela, nem nas ferramentas, nem na conversa):
             # pede correção uma vez; se insistir, responde com os dados reais (modo reserva).
             if not modo_dono:
-                motivo_fato = guardrails.conferir_fatos(resposta, _base_fatos(hist, pendentes, inicio_turno))
+                _horas_ok = _horas_reais(hist, pendentes, inicio_turno)
+                motivo_fato = guardrails.conferir_fatos(
+                    resposta, _base_fatos(hist, pendentes, inicio_turno), horas_ok=_horas_ok)
                 if motivo_fato:
                     log.warning("Resposta com fato inventado (%s) %s: %r", motivo_fato, telefone, resposta)
                     db.registrar_sinalizacao(telefone, f"IA inventou: {motivo_fato}", resposta)
@@ -537,7 +562,9 @@ class Atendente:
                         resposta = self._rodar_ia(instrucoes, hist, telefone, modo_dono=modo_dono)
                     except ErroIA:
                         resposta = ""
-                    if not resposta or guardrails.conferir_fatos(resposta, _base_fatos(hist, pendentes, inicio_turno)):
+                    if not resposta or guardrails.conferir_fatos(
+                        resposta, _base_fatos(hist, pendentes, inicio_turno),
+                        horas_ok=_horas_reais(hist, pendentes, inicio_turno)):
                         so_cliente = hist[: inicio_turno + 1]
                         baloes = respostas_prontas.baloes_fallback(
                             texto, pacote=pacote, cliente=cliente, pendentes=pendentes, telefone=telefone,

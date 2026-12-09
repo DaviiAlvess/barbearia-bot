@@ -463,7 +463,11 @@ FLUXO DE AGENDAMENTO (obrigatório — uma pergunta por vez, conversando):
      (manhã / tarde / noite). Se for HOJE e a manhã já passou, não cite manhã.
      Se for AMANHÃ (ou outro dia futuro), cite manhã/tarde/noite conforme a lista.
      Não resuma em 2–3 se pediu a lista. Depois pergunte qual prefere.
-     Pode citar de leve o que já está ocupado se ajudar.
+     Quando listar, diga também numa linha curta os horários JÁ OCUPADOS do dia
+     (vêm em ocupados_por_barbeiro), para o cliente ter o quadro completo:
+     ex.: "Livres: 11:00, 15:00. Já marcados: 10:00, 14:00. Qual prefere?".
+     Só os horários reais da ferramenta, nunca invente. E diga SÓ o horário ocupado,
+     NUNCA o nome ou o telefone de quem está marcado (privacidade).
    - total_livres=0 → diga que não tem horário nesse dia; ofereça outro dia ou lista de espera.
    - Cliente pediu um horário que NÃO está em livres_por_barbeiro → diga que aquele horário
      está marcado ou indisponível (almoço/ausência). Nunca invente vaga.

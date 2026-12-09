@@ -228,11 +228,14 @@ def _precos_validos(base: str) -> set[float]:
     return ok
 
 
-def conferir_fatos(texto: str, base: str) -> str | None:
+def conferir_fatos(texto: str, base: str, horas_ok: set[str] | None = None) -> str | None:
     """Motivo (texto curto) se a resposta traz preço/horário que não existe; None se está ok.
 
     `base` = tudo que é real neste turno: retorno das ferramentas, agenda do cliente,
     mensagens da conversa e horários de funcionamento.
+    `horas_ok` = quando dado, é A ÚNICA fonte de horários válidos (vinda das ferramentas +
+    agenda do cliente + expediente). Serve para o bot NUNCA inventar horário: uma hora que
+    só apareceu na fala do cliente (e não na agenda real) não passa.
     """
     if not (texto or "").strip():
         return None
@@ -245,9 +248,10 @@ def conferir_fatos(texto: str, base: str) -> str | None:
             ok_p = _precos_validos(base)
         if v not in ok_p and v != 0:
             return f"preço R$ {m.group(1)} não existe na tabela"
-    horas_base = {f"{int(h):02d}:{mi}" for h, mi in _RX_HORA.findall(base)}
+    if horas_ok is None:
+        horas_ok = {f"{int(h):02d}:{mi}" for h, mi in _RX_HORA.findall(base)}
     for m in _RX_HORA.finditer(texto):
         hh = f"{int(m.group(1)):02d}:{m.group(2)}"
-        if hh not in horas_base:
+        if hh not in horas_ok:
             return f"horário {hh} não veio da agenda"
     return None

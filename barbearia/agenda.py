@@ -716,12 +716,16 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
             "'todos' → liste TODOS os de livres_por_barbeiro, só nos períodos que "
             "tiverem vaga (manhã/tarde/noite). Hoje de tarde = sem manhã; "
             "amanhã = manhã/tarde/noite conforme a lista. Pergunte qual quer. "
+            "Ao listar, diga também numa linha curta os que JÁ ESTÃO OCUPADOS "
+            "(use ocupados_por_barbeiro), para o cliente ver o quadro completo "
+            "(ex.: 'livres: 11:00, 15:00; já marcados: 10:00, 14:00'). "
+            "PRIVACIDADE: cite só o HORÁRIO ocupado, NUNCA o nome ou telefone de quem está marcado. "
             "Horário fora da lista = marcado/indisponível — nunca invente vaga."
         )
         como_falar = (
             "Tem alguns vagos: no fluxo normal cite 2–3 e pergunte; "
-            "se pediu quais/lista/disponíveis, liste todos os que ainda estão "
-            "livres (hoje sem período passado; amanhã manhã/tarde/noite)."
+            "se pediu quais/lista/disponíveis, liste os livres E diga numa linha "
+            "os já ocupados (hoje sem período passado; amanhã manhã/tarde/noite)."
         )
     return {
         "data": d.isoformat(),

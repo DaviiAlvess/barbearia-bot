@@ -832,3 +832,35 @@ def test_estoque_ajuste_rapido_mais_menos_e_repor(monkeypatch):
     # não deixa negativo
     _post(c, "/estoque/ajustar", {"id": str(iid), "delta": "-999"})
     assert [x for x in db.listar_estoque() if x["id"] == iid][0]["quantidade"] == 0
+
+
+def test_horarios_lista_livres_e_ocupados_e_privacidade():
+    from barbearia import agenda, atendente, guardrails
+    # ocupa 10:00 e deixa o resto livre
+    agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    # a ferramenta instrui a citar livres e ocupados, sem nome/telefone
+    assert "OCUPADOS" in r["mensagem"] and "NUNCA o nome" in r["mensagem"]
+    # citar um horário ocupado (10:00) não é barrado pelo verificador de fatos
+    base = atendente._base_fatos(
+        [{"role": "user", "parts": [{"functionResponse": {"name": "ver_horarios_livres",
+          "response": r}}]}], [], inicio_turno=0)
+    assert guardrails.conferir_fatos("Livres: 11:00. Já marcado: 10:00.", base) is None
+
+
+def test_ia_nunca_inventa_horario_nem_o_que_cliente_propos():
+    from barbearia import atendente, guardrails
+    # histórico: cliente propôs 16:00 (texto), ferramenta devolveu só 11:00 e 15:00 como livres
+    hist = [
+        {"role": "user", "parts": [{"text": "tem às 16:00?"}]},
+        {"role": "user", "parts": [{"functionResponse": {"name": "ver_horarios_livres",
+            "response": {"livres_por_barbeiro": {"Rafael": ["11:00", "15:00"]},
+                         "ocupados_por_barbeiro": {"Rafael": []}}}}]},
+    ]
+    horas_ok = atendente._horas_reais(hist, [], inicio_turno=len(hist))
+    assert "11:00" in horas_ok and "15:00" in horas_ok and "16:00" not in horas_ok
+    base = atendente._base_fatos(hist, [], inicio_turno=len(hist))
+    # confirmar 16:00 (que só o cliente falou) é barrado
+    assert guardrails.conferir_fatos("Fechado, 16:00!", base, horas_ok=horas_ok) is not None
+    # oferecer 15:00 (veio da ferramenta) passa
+    assert guardrails.conferir_fatos("Tenho 15:00, serve?", base, horas_ok=horas_ok) is None
