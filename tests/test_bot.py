@@ -2730,3 +2730,128 @@ def test_remarcar_mesmo_horario_nao_conflita_consigo():
     assert r["ok"] is True
     novo = agenda.obter_agendamento(r["novo"]["id"])
     assert novo["inicio"].endswith("10:00")
+
+
+def test_garantir_webhook_nao_regrava_em_storm(monkeypatch):
+    """Flap do celular: webhook ok + throttle → não chama /webhook/set em loop."""
+    from barbearia import evolution as evo
+
+    evo._webhook_ok_em.clear()
+    sets = {"n": 0}
+
+    monkeypatch.setattr(evo, "url_webhook", lambda: "http://bot:8000/webhook?apikey=x")
+    monkeypatch.setattr(evo, "webhook_ativo", lambda instance=None: True)
+
+    def set_boom(instance=None):
+        sets["n"] += 1
+        raise AssertionError("não deveria regravar")
+
+    monkeypatch.setattr(evo, "configurar_webhook", set_boom)
+    assert evo.garantir_webhook("barbearia") is True
+    assert evo.garantir_webhook("barbearia") is True
+    assert sets["n"] == 0
+
+
+def test_connection_update_connecting_nao_forca_ciclo(monkeypatch):
+    """Dono falando com outra pessoa: connecting não chama connect/ciclo_salao."""
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    chamados = {"ciclo": 0, "set": 0, "drena": 0, "garantir": 0}
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "connecting")
+    monkeypatch.setattr(
+        evo, "garantir_webhook",
+        lambda instance=None, **k: chamados.__setitem__("garantir", chamados["garantir"] + 1) or True,
+    )
+    monkeypatch.setattr(
+        evo, "configurar_webhook",
+        lambda instance=None: chamados.__setitem__("set", chamados["set"] + 1),
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "ciclo_salao",
+        lambda salao: chamados.__setitem__("ciclo", chamados["ciclo"] + 1) or {},
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "drenar_fila",
+        lambda sid, instance: chamados.__setitem__("drena", chamados["drena"] + 1) or 0,
+    )
+
+    bot_whatsapp.tratar_mensagem({
+        "event": "connection.update",
+        "instance": "barbearia",
+        "data": {"state": "connecting"},
+    })
+    assert chamados["garantir"] == 1
+    assert chamados["ciclo"] == 0 and chamados["drena"] == 0 and chamados["set"] == 0
+
+
+def test_fromme_particular_nao_pausa_cliente(monkeypatch):
+    """fromMe no chat particular não pausa outro cliente nem entra no pool."""
+    import bot_whatsapp
+    from barbearia import autonomia
+
+    particular = "557591075838"
+    cliente = TEL
+    db.adicionar_sem_bot(particular, "amor")
+    autonomia.salvar_ia({"pausa_ao_responder_min": 30})
+    db.pausar_bot(cliente, 0)
+
+    visto = []
+
+    class _Pool:
+        def submit(self, fn, *a, **k):
+            visto.append(a)
+
+    bot_whatsapp._pool = _Pool()
+    bot_whatsapp._vistos.clear()
+
+    bot_whatsapp.tratar_mensagem({
+        "event": "messages.upsert",
+        "instance": "barbearia",
+        "data": {
+            "key": {
+                "remoteJid": f"{particular}@s.whatsapp.net",
+                "fromMe": True,
+                "id": "FROME-PART-1",
+            },
+            "message": {"conversation": "oi amor"},
+            "messageType": "conversation",
+        },
+    })
+    assert visto == []
+    _, _, humano = db.carregar_conversa(cliente)
+    assert float(humano or 0) == 0.0
+    db.remover_sem_bot(particular)
+
+
+def test_connection_update_open_drena_fila(monkeypatch):
+    """Quando volta open, drena a fila sem passar por ciclo_salao/connect."""
+    import bot_whatsapp
+    from barbearia import evolution as evo
+
+    chamados = {"drena": 0, "ciclo": 0}
+
+    monkeypatch.setattr(evo, "estado_conexao", lambda instance=None: "open")
+    monkeypatch.setattr(evo, "garantir_webhook", lambda instance=None, **k: True)
+    monkeypatch.setattr(evo, "limpar_connecting", lambda instance=None: None)
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "sincronizar_wa_conectado",
+        lambda instance, salao_id=None: {"trocou": False, "descartados": 0, "wa": "5575999990000"},
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "drenar_fila",
+        lambda sid, instance: chamados.__setitem__("drena", chamados["drena"] + 1) or 2,
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "ciclo_salao",
+        lambda salao: chamados.__setitem__("ciclo", chamados["ciclo"] + 1) or {},
+    )
+    monkeypatch.setattr(db, "contar_fila_envio", lambda salao_id=None: 0)
+
+    bot_whatsapp.tratar_mensagem({
+        "event": "CONNECTION_UPDATE",
+        "instance": "barbearia",
+        "data": {"state": "open"},
+    })
+    assert chamados["drena"] == 1 and chamados["ciclo"] == 0

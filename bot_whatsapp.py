@@ -310,11 +310,29 @@ def tratar_mensagem(payload: dict) -> None:
             return
         salao_id = contas.salao_da_instance(instance)
 
-        # Sessão oscilou: religa e tenta destravar a fila na hora
+        # Sessão oscilou. Dono falando no celular gera muitos flaps: NÃO chamar
+        # connect/reiniciar_qr nem webhook/set em loop — isso derruba a sessão e
+        # o bot para de responder clientes enquanto o dono conversa com outra pessoa.
         if ev in ("CONNECTION_UPDATE", "CONNECTIONUPDATE", "CONNECTION_UPDATE"):
             if not salao_id:
                 return
-            log.warning("CONNECTION_UPDATE salão %s instance=%s", salao_id, instance)
+            data_ev = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            st_payload = str(
+                (data_ev or {}).get("state")
+                or (data_ev or {}).get("status")
+                or payload.get("state")
+                or "",
+            ).lower()
+            try:
+                st = st_payload if st_payload in {
+                    "open", "close", "closed", "connecting", "refused",
+                } else evo.estado_conexao(instance)
+            except Exception:  # noqa: BLE001
+                st = st_payload or "unknown"
+            log.warning(
+                "CONNECTION_UPDATE salão %s instance=%s estado=%s",
+                salao_id, instance, st or "?",
+            )
             token = tenancy.definir_salao(int(salao_id))
             try:
                 from barbearia import autonomia
@@ -323,26 +341,35 @@ def tratar_mensagem(payload: dict) -> None:
                 log.exception("garantir_disparos_seguros no CONNECTION_UPDATE salão %s", salao_id)
             finally:
                 tenancy.limpar_salao(token)
+            # Regrava webhook só se sumiu (com throttle). Storm de /set causa 500 na Evolution.
             try:
-                sync = operacao.sincronizar_wa_conectado(instance, salao_id=int(salao_id))
-                if sync.get("trocou"):
-                    log.warning(
-                        "QR/salão %s mudou de número (%s descartada(s))",
-                        salao_id, sync.get("descartados"),
+                evo.garantir_webhook(instance)
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_webhook após CONNECTION_UPDATE %s", instance)
+            if st == "open":
+                evo.limpar_connecting(instance)
+                try:
+                    sync = operacao.sincronizar_wa_conectado(instance, salao_id=int(salao_id))
+                    if sync.get("trocou"):
+                        log.warning(
+                            "QR/salão %s mudou de número (%s descartada(s))",
+                            salao_id, sync.get("descartados"),
+                        )
+                except Exception:  # noqa: BLE001
+                    log.exception("sincronizar_wa_conectado salão %s", salao_id)
+                try:
+                    n = operacao.drenar_fila(int(salao_id), instance)
+                    log.info(
+                        "Pós-conexão salão %s: estado=open enviados=%s pendentes=%s",
+                        salao_id, n, db.contar_fila_envio(int(salao_id)),
                     )
-            except Exception:  # noqa: BLE001
-                log.exception("sincronizar_wa_conectado salão %s", salao_id)
-            # Após flap/pareamento a Evolution às vezes perde o webhook — sem ele
-            # o bot não recebe mensagem nenhuma (mensagem chega na Evolution e para).
-            try:
-                evo.configurar_webhook(instance)
-            except Exception:  # noqa: BLE001
-                log.exception("configurar_webhook após CONNECTION_UPDATE %s", instance)
-            try:
-                info = operacao.ciclo_salao({"id": salao_id})
-                log.info("Pós-conexão salão %s: %s", salao_id, info)
-            except Exception:  # noqa: BLE001
-                log.exception("Falha ao recuperar conexão salão %s", salao_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("Falha ao drenar fila pós-open salão %s", salao_id)
+            else:
+                log.info(
+                    "CONNECTION_UPDATE salão %s ainda %s — sem connect forçado (protege sessão)",
+                    salao_id, st or "?",
+                )
             return
 
         if ev and ev not in ("MESSAGES_UPSERT", "MESSAGESUPSERT"):
@@ -385,7 +412,12 @@ def tratar_mensagem(payload: dict) -> None:
                 if numero and evo.eh_eco_envio(numero, texto):
                     log.debug("fromMe eco ignorado (%s): %s", numero, texto[:60])
                     return
-                # Dono respondeu no chat do cliente → pausa a IA nesse número
+                # Conversa particular (Sem chat): dono falando com amiga/família.
+                # Não pausa ninguém e não entra no pipeline — não pode afetar clientes.
+                if numero and db.eh_sem_bot(numero):
+                    log.debug("fromMe particular ignorado (%s)", numero)
+                    return
+                # Dono respondeu no chat do cliente → pausa a IA SÓ nesse número
                 if numero and not _eh_dono(numero):
                     try:
                         from barbearia import autonomia
