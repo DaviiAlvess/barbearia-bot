@@ -123,7 +123,54 @@ def _nome_instance(slug: str, salao_id: int) -> str:
     return f"salao-{salao_id}-{base}"[:60]
 
 
+def limite_saloes() -> int:
+    """Quantos salões ATIVOS esta VPS aguenta (cada um é uma sessão de WhatsApp na
+    Evolution). Padrão 10 para o limite de 768 MB do container; aumente LIMITE_SALOES
+    junto com o mem_limit da Evolution no docker-compose."""
+    try:
+        return max(1, int(os.getenv("LIMITE_SALOES", "10")))
+    except ValueError:
+        return 10
+
+
+def pendencias(salao_id: int | None = None) -> list[dict[str, Any]]:
+    """O que falta o salão preencher. bloqueia=True: o bot não marca até resolver."""
+    sid = int(salao_id if salao_id is not None else tenancy.salao_id())
+    token = tenancy.definir_salao(sid)
+    try:
+        out: list[dict[str, Any]] = []
+        if not db.listar_servicos():
+            out.append({"item": "servicos", "texto": "Cadastre os serviços e preços",
+                        "link": "/servicos", "bloqueia": True})
+        if not db.listar_barbeiros():
+            out.append({"item": "profissionais", "texto": "Cadastre quem atende",
+                        "link": "/profissionais", "bloqueia": True})
+        if not db.endereco():
+            out.append({"item": "endereco", "texto": "Coloque o endereço do salão",
+                        "link": "/salao", "bloqueia": False})
+        if not db.telefone_dono_cadastrado():
+            out.append({"item": "telefone_dono", "texto": "Informe o WhatsApp do dono (recebe alertas)",
+                        "link": "/salao", "bloqueia": False})
+        if not gemini_api_key(sid):
+            out.append({"item": "gemini", "texto": "Cole a chave Gemini (sem ela o bot "
+                        "atende no modo simples, com respostas prontas)",
+                        "link": "/salao", "bloqueia": False})
+        return out
+    finally:
+        tenancy.limpar_salao(token)
+
+
+def bot_pronto(salao_id: int | None = None) -> bool:
+    return not any(p["bloqueia"] for p in pendencias(salao_id))
+
+
 def criar_salao(slug: str, nome: str, endereco: str = "", telefone_dono: str = "") -> int:
+    ativos = len(listar_saloes(apenas_ativos=True))
+    if ativos >= limite_saloes():
+        raise ValueError(
+            f"Limite de {limite_saloes()} salões ativos nesta VPS. Desative um ou aumente "
+            "LIMITE_SALOES (e a memória da Evolution no docker-compose)."
+        )
     slug = slug.strip().lower()
     nome = nome.strip()
     if not _SLUG_OK.match(slug):

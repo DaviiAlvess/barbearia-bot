@@ -1817,6 +1817,9 @@ def test_banco_de_producao_vira_salao_1(tmp_path, monkeypatch):
     assert db.obter_cliente(TEL) is None and db.carregar_conversa(TEL)[0] == []
     assert not db.eh_sem_bot("75988887777") and db.nome_salao() == "Outro Salão"
     assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
+    assert db.listar_servicos() == {} and db.listar_barbeiros() == {}  # sem dados de exemplo
+    db.salvar_servicos({"Corte": (40.0, 30)})
+    db.salvar_barbeiros([{"nome": "Rafael", "folgas": []}])
     assert not agenda.horarios_livres(QUARTA, "Corte").get("fechado")
     assert autonomia.followup().get("modo") == "off"
     assert autonomia.retencao().get("modo") == "off"
@@ -1837,6 +1840,8 @@ def test_dois_saloes_nao_misturam_dados():
     assert agenda.agenda_do_dia(agenda.ler_data(SABADO)) == []
     assert db.obter_cliente(TEL) is None and db.carregar_conversa(TEL)[0] == []
     assert "Corte VIP" not in db.listar_servicos() and not db.eh_sem_bot("75911110000")
+    db.salvar_servicos({"Corte": (40.0, 30)})
+    db.salvar_barbeiros([{"nome": "Rafael", "folgas": []}])
     agenda.agendar(TEL, "Cliente B", SABADO, "09:00", "Corte", "Rafael")  # mesmo horário, outro salão
     db.salvar_conversa(TEL, [{"role": "user", "parts": [{"text": "salão 2"}]}], 200.0)
     with pytest.raises(agenda.ErroAgenda):  # não cancela agendamento de outro salão pelo id
@@ -1849,7 +1854,7 @@ def test_dois_saloes_nao_misturam_dados():
     assert list(db.listar_servicos()) == ["Corte VIP"]
     assert [c["telefone"] for c in db.conversas_esquecidas(100.0 + 3 * 3600)] == [TEL]
     resumo = contas.resumo_salao(sid2)
-    assert resumo["nome"] == "Outra Barbearia" and resumo["servicos"] == len(config.SERVICOS)
+    assert resumo["nome"] == "Outra Barbearia" and resumo["servicos"] == 1  # só o que o salão cadastrou
 
 
 def test_bot_usa_salao_do_ambiente(monkeypatch):

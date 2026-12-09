@@ -45,8 +45,18 @@ FOLLOWUP_MIN_HORAS = FOLLOWUP_ABERTO_SEG / 3600
 
 Enviar = Callable[[str, str], None]
 
-_travas: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
-_recentes: defaultdict[str, deque] = defaultdict(deque)
+# Chave (salão, telefone): o mesmo cliente falando com duas barbearias não divide trava
+# nem limite de mensagens entre elas.
+_travas: defaultdict[tuple, threading.Lock] = defaultdict(threading.Lock)
+_recentes: defaultdict[tuple, deque] = defaultdict(deque)
+
+
+def _chave(telefone: str) -> tuple:
+    try:
+        from barbearia import tenancy
+        return (tenancy.salao_id(obrigatorio=False), telefone)
+    except Exception:  # noqa: BLE001
+        return (None, telefone)
 
 
 def _cortar_historico(hist: list[dict]) -> list[dict]:
@@ -60,7 +70,7 @@ def _cortar_historico(hist: list[dict]) -> list[dict]:
 
 
 def _excedeu_limite(telefone: str, agora: float) -> bool:
-    fila = _recentes[telefone]
+    fila = _recentes[_chave(telefone)]
     while fila and agora - fila[0] > JANELA_SEGUNDOS:
         fila.popleft()
     fila.append(agora)
@@ -253,8 +263,20 @@ class Atendente:
         if _excedeu_limite(telefone, agora):
             log.warning("Limite de mensagens excedido por %s", telefone)
             return []
+        if not _eh_dono(telefone):
+            try:
+                from barbearia import contas, frases, tenancy
+                sid = tenancy.salao_id(obrigatorio=False)
+                if sid is not None and not contas.bot_pronto(sid):
+                    log.warning("Salão %s sem serviços/profissionais — bot não marca", sid)
+                    return [frases.f(
+                        "em_configuracao", telefone=telefone, s="",
+                        periodo=frases.periodo(agenda.agora().hour), salao=db.nome_salao(),
+                    )]
+            except Exception:  # noqa: BLE001
+                log.debug("Checagem de salão pronto falhou", exc_info=True)
 
-        trava = _travas[telefone]
+        trava = _travas[_chave(telefone)]
         if not trava.acquire(timeout=90):
             log.error("Timeout na trava de %s — outra resposta travou", telefone)
             return [random.choice(humanizar.SEM_IA)]

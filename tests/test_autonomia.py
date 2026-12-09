@@ -882,8 +882,10 @@ def test_novo_salao_tem_mesmas_capacidades_sem_herdar_dados():
         assert autonomia.followup().get("modo") == "off"
         assert autonomia.fila().get("avisar_espera") is False
         assert autonomia.ia().get("modo") == "automatico"
-        assert db.listar_servicos()  # defaults do config
-        assert db.listar_barbeiros()
+        # não herda os exemplos do config.py (barbeiros/preços/endereço fictícios)
+        assert db.listar_servicos() == {} and db.listar_barbeiros() == {}
+        assert {p["item"] for p in contas.pendencias(sid2) if p["bloqueia"]} == {
+            "servicos", "profissionais"}
     finally:
         tenancy.definir_salao(1)
         autonomia.salvar_clube({"ativo": False})

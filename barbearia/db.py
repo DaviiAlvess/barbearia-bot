@@ -328,10 +328,22 @@ def _garantir_salao_id(con: sqlite3.Connection) -> None:
     log.warning("Banco migrado para multi-salão: dados existentes ficaram no salão 1")
 
 
+def _salao_exemplo() -> bool:
+    """Só o salão 1 (instalação original) herda os exemplos do config.py / .env.
+
+    Salão novo começa vazio: senão o bot dele oferecia 'Rafael, Diego, Thiago',
+    os preços e o endereço de exemplo para cliente de verdade."""
+    try:
+        return _sid() == 1
+    except Exception:  # noqa: BLE001
+        return True
+
+
 @contextmanager
 def conexao(imediata: bool = False) -> Iterator[sqlite3.Connection]:
-    con = sqlite3.connect(CAMINHO_BANCO, timeout=10)
+    con = sqlite3.connect(CAMINHO_BANCO, timeout=15)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 15000")
     try:
         if imediata:
             # trava escrita: evita dois clientes pegarem o mesmo horário ao mesmo tempo
@@ -346,6 +358,10 @@ def conexao(imediata: bool = False) -> Iterator[sqlite3.Connection]:
 
 
 def criar_tabelas() -> None:
+    if CAMINHO_BANCO != ":memory:":
+        # WAL: leitura não espera escrita — vários salões mexendo ao mesmo tempo
+        with contextlib.suppress(Exception), sqlite3.connect(CAMINHO_BANCO, timeout=15) as c:
+            c.execute("PRAGMA journal_mode = WAL")
     with conexao() as con:
         # banco antigo: migrar para salao_id antes do CREATE IF NOT EXISTS (que já espera a coluna)
         _garantir_salao_id(con)
@@ -958,7 +974,9 @@ def telefone_dono_cadastrado() -> str:
             return normalizar_telefone_br(salvo)
         except ValueError:
             return normalizar_telefone(salvo)
-    env = os.getenv("TELEFONE_DONO") or ""
+    # .env é do salão 1. Outro salão sem número cadastrado NÃO pode cair no seu
+    # número: alertas iriam pra você e você viraria 'dono' da agenda dele.
+    env = (os.getenv("TELEFONE_DONO") or "") if _salao_exemplo() else ""
     if normalizar_telefone(env):
         try:
             return normalizar_telefone_br(env)
@@ -1064,6 +1082,8 @@ def eh_sem_bot(telefone: str) -> bool:
 
 def _servicos_padrao() -> dict[str, tuple[float, int]]:
     import config
+    if not _salao_exemplo():
+        return {}
     return {str(n): (float(p), int(m)) for n, (p, m) in config.SERVICOS.items()}
 
 
@@ -1178,7 +1198,7 @@ def endereco() -> str:
     salvo = obter_config("endereco")
     if salvo and salvo.strip():
         return salvo.strip()[:200]
-    return (config.ENDERECO or "").strip()
+    return (config.ENDERECO or "").strip() if _salao_exemplo() else ""
 
 
 def endereco_partes() -> dict[str, str]:
@@ -1228,6 +1248,8 @@ def salvar_endereco(texto: str, partes: dict | None = None) -> None:
 def _barbeiros_padrao() -> dict[str, dict[str, Any]]:
     import config
     out: dict[str, dict[str, Any]] = {}
+    if not _salao_exemplo():
+        return out
     for nome, info in config.BARBEIROS.items():
         out[str(nome)] = {
             "folgas": list(info.get("folgas") or []),

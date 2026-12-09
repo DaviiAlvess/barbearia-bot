@@ -288,6 +288,7 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a.fechado .vazio-dia{font-size:.68rem}
 .wa-link{color:var(--navy-mid);text-decoration:underline;text-underline-offset:2px}
 .metric .chip{display:none}
+.pendencias{margin:8px 0 0;padding-left:18px;line-height:1.9}
 .resp-grupo summary{cursor:pointer;font-size:16px;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .resp-grupo summary::-webkit-details-marker{display:none}
 .resp-grupo summary::before{content:"▸";color:var(--muted)}
@@ -1487,6 +1488,25 @@ def sair():
     return resp
 
 
+def _card_pendencias() -> str:
+    """Checklist do salão: o que falta pro bot atender direito (some quando está tudo ok)."""
+    pend = contas.pendencias()
+    if db.nome_salao() in ("Meu Salão", ""):
+        pend.insert(0, {"texto": "Defina o nome do salão", "link": "/salao", "bloqueia": False})
+    if not pend:
+        return ""
+    bloqueia = any(p["bloqueia"] for p in pend)
+    itens = "".join(
+        f'<li><a class="text-link" href="{p["link"]}">{e(p["texto"])}</a>'
+        f'{" <b class=erro>· obrigatório</b>" if p["bloqueia"] else ""}</li>'
+        for p in pend
+    )
+    titulo = ("O bot ainda não marca horário — falta:" if bloqueia
+              else "Quase pronto. Para o bot atender melhor:")
+    return (f'<div class="card {"alert-panel" if bloqueia else ""}"><h3>{titulo}</h3>'
+            f'<ul class="pendencias">{itens}</ul></div>')
+
+
 @app.get("/")
 def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None = None,
                user: dict[str, Any] = Depends(autenticar)):
@@ -1784,11 +1804,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
           <p class=vazio>Se ligado em Automações, ao abrir vaga (cancelamento ou falta) o bot avisa.
           Você também pode chamar pelo WhatsApp.</p>
         </div>"""
-    if user.get("papel") == "dono" and db.nome_salao() in ("Meu Salão", ""):
-        corpo = (
-            '<div class="card"><p class="aviso">Defina o nome do seu salão em '
-            '<a href="/salao"><b>Salão</b></a>.</p></div>' + corpo
-        )
+    if user.get("papel") == "dono":
+        corpo = _card_pendencias() + corpo
     return pagina("Agenda", corpo)
 
 
@@ -5627,6 +5644,16 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
                 f'<button class=perigo type=submit form="{fid}" '
                 f"onclick=\"return confirm('Desativar ' + {_js(resumo['nome'])} + '?')\">Desativar salão</button>"
             )
+        pend = contas.pendencias(sid) if s["ativo"] else []
+        pend_html = ""
+        if pend:
+            pend_html = (
+                '<p class="{}" style="margin:8px 0 0">{}: {}</p>'.format(
+                    "erro" if any(p["bloqueia"] for p in pend) else "aviso",
+                    "Bot parado" if any(p["bloqueia"] for p in pend) else "Falta",
+                    e("; ".join(p["texto"] for p in pend)),
+                )
+            )
         cards += f"""
         <div class=card style="margin-top:12px">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline">
@@ -5640,8 +5667,18 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
           {acessos}
           <p class=vazio style="margin:12px 0 0">WhatsApp: <code>{e(inst)}</code><br>
             Gemini: {e(gem)}</p>
+          {pend_html}
           {f'<p style="margin-top:12px">{desativar}</p>' if desativar else ''}
         </div>"""
+    n_ativos = len(contas.listar_saloes(apenas_ativos=True))
+    limite = contas.limite_saloes()
+    capacidade = (
+        f'<div class="card {"alert-panel" if n_ativos >= limite else ""}">'
+        f'<p><b>{n_ativos} de {limite}</b> salões ativos nesta VPS. Cada salão é um WhatsApp '
+        f'conectado na Evolution (~50–80 MB de memória cada). Para passar de {limite}, aumente '
+        f'<code>LIMITE_SALOES</code> no .env e o <code>mem_limit</code> da Evolution no '
+        f'docker-compose (confira com <code>docker stats</code>).</p></div>'
+    )
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">ADMIN</span>
@@ -5650,6 +5687,7 @@ def admin_saloes(ok: str | None = None, erro: str | None = None,
       Use <b>Trocar usuário / senha</b> no card do salão.</p>
     </section>
     {msg}
+    {capacidade}
     {forms}
     {cards or '<div class=card><p class=vazio>Nenhum salão ainda.</p></div>'}
     <div class=card>

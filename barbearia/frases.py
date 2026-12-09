@@ -64,6 +64,10 @@ _def("movimento", "Conversa", "Muito movimento", "IA sem cota e o cliente ainda 
      "Opa{s}! Quer marcar? Me diz o serviço e o dia que eu te passo os horários livres.",
      "Bora marcar{s}? Me fala o serviço e o dia que eu já vejo o que tem livre.",
      "{periodo}{s}! Me conta o serviço e o dia que eu te mostro os horários.")
+_def("em_configuracao", "Conversa", "Salão ainda configurando",
+     "Salão sem serviços ou sem profissionais cadastrados: o bot não marca.", BASE,
+     "{periodo}{s}! Aqui é da {salao}. Já já alguém da equipe te responde por aqui.",
+     "{periodo}{s}! Recebemos sua mensagem na {salao}. Em instantes alguém te atende.")
 _def("humano", "Conversa", "Chamar a equipe", "Cliente pediu pra falar com uma pessoa.", BASE,
      "Beleza{s}, vou avisar a equipe. Já já alguém te responde por aqui.",
      "Certo{s}! Já chamei o pessoal, daqui a pouco alguém fala com você.",

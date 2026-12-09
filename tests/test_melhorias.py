@@ -724,3 +724,65 @@ def test_resposta_que_o_dono_escreveu_nao_e_alterada():
     _personalidade("vip")
     frases.salvar("agradecimento", ["Valeu{s}, tmj! 🤙"])
     assert frases.f("agradecimento", s=", Ana") == "Valeu, Ana, tmj! 🤙"
+
+
+# ---------------- cada salão é individual ----------------
+def test_salao_novo_nao_usa_numero_do_dono_do_env(monkeypatch):
+    from barbearia import contas, tenancy
+    monkeypatch.setenv("TELEFONE_DONO", "5575999998888")
+    assert db.telefone_dono_cadastrado() == "5575999998888"          # salão 1 usa o .env
+    sid2 = contas.criar_salao("novo-env", "Novo", "Rua 2")
+    tok = tenancy.definir_salao(sid2)
+    try:
+        assert db.telefone_dono_cadastrado() == ""                     # salão 2 não
+        assert db.endereco() == "Rua 2"
+        from barbearia.atendente import _eh_dono
+        assert not _eh_dono("5575999998888")
+    finally:
+        tenancy.limpar_salao(tok)
+
+
+def test_salao_sem_servicos_nao_oferece_horario_ficticio():
+    from barbearia import contas, tenancy
+    sid2 = contas.criar_salao("vazio", "Barbearia Vazia", "Rua 3", "5575911110000")
+    tok = tenancy.definir_salao(sid2)
+    try:
+        ia = FakeIA(["Temos Rafael sábado às 10h!"])
+        r = _fala(Atendente(ia), TEL, "quero marcar corte sábado")
+        assert ia.chamadas == [] and "Rafael" not in r and "equipe" in r
+        db.salvar_servicos({"Degradê": (40.0, 40)})
+        db.salvar_barbeiros([{"nome": "Caio", "folgas": []}])
+        assert contas.bot_pronto(sid2)
+    finally:
+        tenancy.limpar_salao(tok)
+
+
+def test_mesmo_cliente_em_dois_saloes_nao_divide_limite(monkeypatch):
+    from barbearia import atendente, contas, tenancy
+    monkeypatch.setattr(atendente, "LIMITE_MENSAGENS", 2)
+    sid2 = contas.criar_salao("lim2", "Dois", "Rua", "5575911110001")
+    for _ in range(2):
+        atendente._excedeu_limite(TEL, 1000.0)
+    assert atendente._excedeu_limite(TEL, 1000.0)            # estourou no salão 1
+    tok = tenancy.definir_salao(sid2)
+    try:
+        assert not atendente._excedeu_limite(TEL, 1000.0)    # no salão 2 está zerado
+    finally:
+        tenancy.limpar_salao(tok)
+
+
+def test_limite_de_saloes(monkeypatch):
+    from barbearia import contas
+    monkeypatch.setenv("LIMITE_SALOES", "2")
+    contas.criar_salao("s2", "S2")
+    with pytest.raises(ValueError, match="Limite de 2"):
+        contas.criar_salao("s3", "S3")
+
+
+def test_cada_salao_tem_instancia_e_chave_proprias():
+    from barbearia import contas
+    a = contas.criar_salao("inst-a", "A")
+    b = contas.criar_salao("inst-b", "B")
+    assert len({contas.instance_evolution(x) for x in (1, a, b)}) == 3
+    contas.salvar_gemini_api_key(a, "chave-do-salao-a-123")
+    assert contas.gemini_api_key(a) == "chave-do-salao-a-123" and contas.gemini_api_key(b) == ""
