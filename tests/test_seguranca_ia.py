@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_bot import SABADO, TEL, FakeIA, ambiente  # noqa: E402,F401
+from test_bot import AGORA, SABADO, TEL, FakeIA, ambiente  # noqa: E402,F401
 
 from barbearia import agenda, atendente, db, ferramentas, guardrails, respostas_prontas  # noqa: E402
 from barbearia.atendente import Atendente  # noqa: E402
@@ -728,3 +728,61 @@ def test_bloqueios_prefill_data_e_atalho_na_agenda(monkeypatch):
     assert f'value="{SABADO}"' in c.get(f"/bloqueios?data={SABADO}").text
     # exemplo do dentista aparece
     assert "dentista" in c.get("/bloqueios").text.lower()
+
+
+def test_clientes_sumidos_ignora_quem_tem_horario_futuro():
+    from datetime import timedelta
+    # cliente com último corte antigo
+    antigo = (AGORA - timedelta(days=60)).strftime("%Y-%m-%d")
+    db.salvar_cliente("5575911110002", "Some")
+    with db.conexao() as con:
+        con.execute("INSERT INTO agendamentos (salao_id,telefone,nome_cliente,barbeiro,servico,preco,"
+                    "inicio,fim,status) VALUES (1,?,?,?,?,?,?,?,?)",
+                    ("5575911110002", "Some", "Rafael", "Corte", 35.0,
+                     f"{antigo} 10:00", f"{antigo} 10:30", "confirmado"))
+    assert any(c["telefone"] == "5575911110002" for c in agenda.clientes_sumidos(20))
+    # agora marca um horário futuro: sai da lista
+    agenda.agendar("5575911110002", "Some", SABADO, "11:00", "Corte", "Rafael")
+    assert not any(c["telefone"] == "5575911110002" for c in agenda.clientes_sumidos(20))
+
+
+def test_sumidos_dashboard_e_convidar_todos(monkeypatch):
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia
+    antigo = (AGORA - timedelta(days=60)).strftime("%Y-%m-%d")
+    db.salvar_cliente("5575911110003", "Zé")
+    with db.conexao() as con:
+        con.execute("INSERT INTO agendamentos (salao_id,telefone,nome_cliente,barbeiro,servico,preco,"
+                    "inicio,fim,status) VALUES (1,?,?,?,?,?,?,?,?)",
+                    ("5575911110003", "Zé", "Rafael", "Corte", 40.0,
+                     f"{antigo} 10:00", f"{antigo} 10:30", "confirmado"))
+    enviados = []
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: enviados.append(t))
+    monkeypatch.setattr(autonomia, "montar_aviso", lambda **k: "Volta lá!")
+    c = _login_painel(TestClient(painel.app))
+    pg = c.get("/clientes-sumidos").text
+    assert "Sumidos" in pg and "Valor parado" in pg and "Convidar todos" in pg
+    r = _post(c, "/clientes-sumidos/convidar-todos", {}, follow_redirects=False)
+    assert r.status_code == 303 and "5575911110003" in enviados
+    # segundo clique no mesmo dia não reenvia
+    enviados.clear()
+    _post(c, "/clientes-sumidos/convidar-todos", {})
+    assert "5575911110003" not in enviados
+
+
+def test_estoque_dashboard_mostra_contagens():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel
+
+    import painel
+    db.adicionar_estoque("Pomada", 1, "un", 5, "")   # baixo
+    db.adicionar_estoque("Shampoo", 0, "ml", 100, "")  # zerado
+    db.adicionar_estoque("Lâmina", 99, "un", 10, "")   # ok
+    t = _login_painel(TestClient(painel.app)).get("/estoque").text
+    assert "Itens" in t and "Repor" in t and "Zerados" in t
+    assert "Precisa repor" in t

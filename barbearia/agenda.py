@@ -1828,19 +1828,30 @@ def historico_recente(dias: int = 45, *, limite: int = 80) -> list[dict]:
 
 
 def clientes_sumidos(dias: int = 20) -> list[dict]:
-    """Clientes cujo último atendimento confirmado foi há mais de N dias."""
+    """Clientes cujo último atendimento confirmado foi há mais de N dias.
+
+    Quem já tem um horário FUTURO (confirmado ou pendente) não entra: já está voltando.
+    Devolve também o ticket médio do cliente, para estimar o valor parado.
+    """
+    agora_txt = agora().strftime(FMT)
     limite = (agora() - timedelta(days=max(1, int(dias)))).strftime(FMT)
     with db.conexao() as con:
         rows = con.execute(
             """SELECT c.telefone, c.nome, c.faltas,
-                      MAX(a.inicio) AS ultimo
+                      MAX(a.inicio) AS ultimo,
+                      AVG(a.preco) AS ticket
                FROM clientes c
                JOIN agendamentos a ON a.salao_id = c.salao_id AND a.telefone = c.telefone
                WHERE c.salao_id = ? AND a.status = 'confirmado' AND a.inicio < ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM agendamentos f
+                     WHERE f.salao_id = c.salao_id AND f.telefone = c.telefone
+                       AND f.status IN ('confirmado', 'pendente') AND f.inicio >= ?
+                 )
                GROUP BY c.telefone
                HAVING MAX(a.inicio) < ?
                ORDER BY ultimo""",
-            (_sid(), limite, limite),
+            (_sid(), limite, agora_txt, limite),
         ).fetchall()
     return [dict(r) for r in rows]
 

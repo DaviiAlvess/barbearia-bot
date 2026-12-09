@@ -522,6 +522,16 @@ def _marcar_envio(chave: str, item_id: str, marca: str) -> None:
     db.salvar_config(chave, json.dumps(data, ensure_ascii=False))
 
 
+def convite_resgate_log() -> dict[str, str]:
+    """telefone -> data (ISO) do último convite de retenção (automático ou manual)."""
+    return _log_envio("autonomia_retencao_log")
+
+
+def registrar_convite_resgate(telefone: str) -> None:
+    from barbearia import agenda
+    _marcar_envio("autonomia_retencao_log", telefone, agenda.agora().date().isoformat())
+
+
 def convites_retencao_pendentes(
     cliente_ia: Any | None = None,
 ) -> list[tuple[str, str]]:

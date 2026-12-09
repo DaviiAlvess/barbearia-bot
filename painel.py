@@ -397,6 +397,17 @@ button.alm-copiar:hover{background:#e4e8ef}
   .servicos-tabela td:last-child button{padding:11px 12px}
   .servicos-tabela td .vazio{display:none !important}
   .servicos-tabela td input{margin:0}
+  .estoque-tabela table,.estoque-tabela tbody,.estoque-tabela tr,.estoque-tabela td{display:block;width:100%}
+  .estoque-tabela > table{min-width:0}
+  .estoque-tabela tr:first-child{display:none}
+  .estoque-tabela tr{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;
+    display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+  .estoque-tabela tr.estoque-baixo{border-color:#c0392b}
+  .estoque-tabela td{padding:0;border:0}
+  .estoque-tabela td[data-label]::before{content:attr(data-label);display:block;font-size:12px;
+    font-weight:650;color:var(--muted);margin-bottom:4px}
+  .estoque-tabela td:first-child,.estoque-tabela td.est-acoes{grid-column:1 / -1}
+  .estoque-tabela td input{margin:0}
 }
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
 table{width:100%;border-collapse:collapse}
@@ -4457,25 +4468,79 @@ def ver_clientes_sumidos(ok: str | None = None):
     cfg = autonomia.retencao()
     dias = int(cfg.get("dias_sem_corte") or 20)
     lista = agenda.clientes_sumidos(dias)
+    log_convite = autonomia.convite_resgate_log()
+    hoje = agenda.agora().date()
     msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
-    linhas = "".join(
-        "<li>"
-        f'<span class="titulo">{e(c.get("nome") or c["telefone"])}</span> '
-        f'<small>último {e((c.get("ultimo") or "")[:16])}</small> '
-        f'<form method=post action=/clientes-sumidos/convidar style="display:inline;margin-left:8px">'
-        f'<input type=hidden name=telefone value="{e(c["telefone"])}">'
-        f'<button type=submit>Convidar no WhatsApp</button></form></li>'
-        for c in lista
-    ) or '<p class="vazio">Ninguém sumido neste critério.</p>'
+
+    def _dias_desde(iso: str) -> int:
+        try:
+            return (hoje - datetime.strptime(iso[:10], "%Y-%m-%d").date()).days
+        except ValueError:
+            return 0
+
+    # só dá para convidar quem tem WhatsApp de verdade e não é "sem bot"
+    def _contatavel(tel: str) -> bool:
+        return bool(tel) and not db.telefone_ficticio(tel) and not db.eh_sem_bot(tel)
+
+    total = len(lista)
+    contataveis = [c for c in lista if _contatavel(c["telefone"])]
+    a_convidar = [c for c in contataveis if log_convite.get(c["telefone"], "") != hoje.isoformat()]
+    valor_parado = sum(float(c.get("ticket") or 0) for c in lista)
+
+    tiles = f"""
+    <section class="metrics" aria-label="Resumo">
+      <article class="metric hero"><div class="label"><span>Sumidos</span></div>
+        <strong>{total}</strong><p>sem corte há +{dias} dias</p></article>
+      <article class="metric"><div class="label"><span>Dá para chamar</span></div>
+        <strong>{len(a_convidar)}</strong><p>com WhatsApp, ainda não hoje</p></article>
+      <article class="metric"><div class="label"><span>Valor parado</span></div>
+        <strong>{_brl(valor_parado)}</strong><p>ticket médio somado</p></article>
+    </section>"""
+
+    linhas = ""
+    for c in lista:
+        tel = c["telefone"]
+        nome = c.get("nome") or _tel_bonito(tel)
+        d = _dias_desde(c.get("ultimo") or "")
+        convidado_hoje = log_convite.get(tel, "") == hoje.isoformat()
+        if not _contatavel(tel):
+            acao = '<span class="vazio">sem WhatsApp</span>'
+        elif convidado_hoje:
+            acao = '<span class="selo selo-ok">convidado hoje</span>'
+        else:
+            acao = (
+                '<form method=post action=/clientes-sumidos/convidar style="display:inline">'
+                f'<input type=hidden name=telefone value="{e(tel)}">'
+                '<button class="btn-leve" type=submit>Convidar</button></form>'
+            )
+        linhas += (
+            '<li><div>'
+            f'<b>{e(nome)}</b> <small>há {d} dias · {_brl(c.get("ticket") or 0)}</small>'
+            f'<div class="trecho">{e(_tel_bonito(tel))}</div></div>{acao}</li>'
+        )
+    lista_html = (f'<ul class="sinal-lista">{linhas}</ul>'
+                  if lista else '<p class="vazio">Ninguém sumido neste critério. 👏</p>')
+
+    convidar_todos = ""
+    if a_convidar:
+        convidar_todos = (
+            '<form method=post action=/clientes-sumidos/convidar-todos '
+            f'onsubmit="return confirm(\'Convidar {len(a_convidar)} cliente(s) agora?\')">'
+            f'<button type=submit>Convidar todos ({len(a_convidar)})</button></form>'
+            '<p class="vazio">Sai aos poucos pela fila do WhatsApp. Quem já foi convidado hoje não '
+            'recebe de novo.</p>'
+        )
+
     return pagina("Clientes sumidos", f"""
     <section class="page-head">
       <span class="eyebrow">RETENÇÃO</span>
       <h1>Clientes sumidos</h1>
-      <p>Sem corte há mais de {dias} dias. Ajuste em
+      <p>Sem corte há mais de {dias} dias e sem horário marcado. Ajuste o prazo em
       <a class=text-link href="/configuracoes">Automações</a>.</p>
     </section>
     {msg}
-    <div class=card><ul class=gcal-lista>{linhas}</ul></div>
+    {tiles}
+    <div class=card>{convidar_todos}{lista_html}</div>
     """)
 
 
@@ -4489,9 +4554,40 @@ def convidar_cliente_sumido(telefone: str = Form(...)):
         tarefa="Convidar cliente sumido a voltar e marcar horário.",
         nome=(cli.get("nome") or "").split(" ")[0] or "cliente",
     )
-    _enviar_whats_cliente(telefone, txt)
+    if (txt or "").strip():
+        _enviar_whats_cliente(telefone, txt.strip())
+        autonomia.registrar_convite_resgate(telefone)
     return RedirectResponse(
         "/clientes-sumidos?ok=" + quote("Convite enviado."), status_code=303,
+    )
+
+
+@app.post("/clientes-sumidos/convidar-todos", dependencies=[Depends(autenticar_dono)])
+def convidar_todos_sumidos():
+    cfg = autonomia.retencao()
+    dias = int(cfg.get("dias_sem_corte") or 20)
+    log_convite = autonomia.convite_resgate_log()
+    hoje = agenda.agora().date().isoformat()
+    enviados = 0
+    for c in agenda.clientes_sumidos(dias):
+        tel = c["telefone"]
+        if db.telefone_ficticio(tel) or db.eh_sem_bot(tel):
+            continue
+        if log_convite.get(tel, "") == hoje:
+            continue
+        cli = db.obter_cliente(tel) or {}
+        txt = autonomia.montar_aviso(
+            estilo=cfg.get("estilo") or "ia", modelo=cfg.get("modelo") or "",
+            tarefa="Convidar cliente sumido a voltar e marcar horário.",
+            nome=(cli.get("nome") or "").split(" ")[0] or "cliente",
+        )
+        if not (txt or "").strip():
+            continue
+        _enviar_whats_cliente(tel, txt.strip())
+        autonomia.registrar_convite_resgate(tel)
+        enviados += 1
+    return RedirectResponse(
+        "/clientes-sumidos?ok=" + quote(f"{enviados} convite(s) na fila."), status_code=303,
     )
 
 
@@ -5177,21 +5273,25 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
 
     linhas = ""
     for i in itens:
-        aviso = ' class="estoque-baixo"' if i["id"] in baixos else ""
+        baixo = i["id"] in baixos
+        zerado = float(i["quantidade"] or 0) <= 0
+        aviso = ' class="estoque-baixo"' if baixo else ""
+        selo = (' <span class="selo selo-falta">zerado</span>' if zerado
+                else ' <span class="selo selo-atraso">baixo</span>' if baixo else "")
         linhas += (
             f'<tr{aviso}>'
-            f'<td><input name="nome" form="est-{i["id"]}" value="{e(i["nome"])}" '
-            f'required maxlength=80></td>'
-            f'<td><input name="quantidade" form="est-{i["id"]}" type="number" step="0.01" min="0" '
+            f'<td data-label="Item"><input name="nome" form="est-{i["id"]}" value="{e(i["nome"])}" '
+            f'required maxlength=80>{selo}</td>'
+            f'<td data-label="Qtd"><input name="quantidade" form="est-{i["id"]}" type="number" step="0.01" min="0" '
             f'value="{float(i["quantidade"]):g}" required></td>'
-            f'<td><input name="unidade" form="est-{i["id"]}" value="{e(i["unidade"] or "un")}" '
-            f'maxlength=20 style="width:5rem"></td>'
-            f'<td><input name="minimo" form="est-{i["id"]}" type="number" step="0.01" min="0" '
+            f'<td data-label="Unidade"><input name="unidade" form="est-{i["id"]}" value="{e(i["unidade"] or "un")}" '
+            f'maxlength=20></td>'
+            f'<td data-label="Mínimo"><input name="minimo" form="est-{i["id"]}" type="number" step="0.01" min="0" '
             f'value="{float(i["minimo"] or 0):g}"></td>'
-            f'<td><input name="observacao" form="est-{i["id"]}" '
+            f'<td data-label="Obs."><input name="observacao" form="est-{i["id"]}" '
             f'value="{e(i["observacao"] or "")}" maxlength=200 '
             f'placeholder="marca, cor..."></td>'
-            f'<td style="white-space:nowrap">'
+            f'<td class="est-acoes">'
             f'<form id="est-{i["id"]}" method=post action=/estoque/salvar style="display:inline">'
             f'<input type=hidden name=id value="{i["id"]}">'
             f'<button type=submit>Salvar</button></form> '
@@ -5204,17 +5304,30 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
 
     if itens:
         lista = (
-            f'<div class="table-wrap"><table>'
+            f'<div class="table-wrap estoque-tabela"><table>'
             f'<tr><th>Item</th><th>Qtd</th><th>Unidade</th><th>Mínimo</th>'
             f'<th>Obs.</th><th></th></tr>{linhas}</table></div>'
         )
     else:
         lista = '<p class=aviso>Estoque vazio. Cadastre o primeiro produto abaixo.</p>'
 
+    n_total = len(itens)
+    n_baixo = len(baixos)
+    n_zerado = sum(1 for i in itens if float(i["quantidade"] or 0) <= 0)
+    tiles = f"""
+    <section class="metrics" aria-label="Resumo do estoque">
+      <article class="metric hero"><div class="label"><span>Itens</span></div>
+        <strong>{n_total}</strong><p>produtos cadastrados</p></article>
+      <article class="metric"><div class="label"><span>Repor</span></div>
+        <strong>{n_baixo}</strong><p>no mínimo ou abaixo</p></article>
+      <article class="metric"><div class="label"><span>Zerados</span></div>
+        <strong>{n_zerado}</strong><p>sem nenhuma unidade</p></article>
+    </section>"""
+
     alerta = ""
     if baixos:
         nomes = ", ".join(e(i["nome"]) for i in itens if i["id"] in baixos)
-        alerta = f'<p class="erro">Estoque baixo: {nomes}</p>'
+        alerta = f'<p class="erro">Precisa repor: {nomes}</p>'
 
     corpo = f"""
     <section class="page-head">
@@ -5222,13 +5335,14 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
       <h1>Estoque</h1>
       <p>Produtos e insumos da barbearia · pomada, lâmina, shampoo, etc.</p>
     </section>
+    {tiles}
     <div class=card>
     <h2>Itens em estoque</h2>
     {msg}{alerta}
     {lista}
     </div>
-    <div class=card>
-    <h3>Adicionar item</h3>
+    <details class="card colapso">
+    <summary>Adicionar item</summary>
     <form method=post action=/estoque/adicionar class=form-row>
       <div><label>Nome</label>
         <input name=nome maxlength=80 required placeholder="Ex.: Pomada matte"></div>
@@ -5243,7 +5357,7 @@ def ver_estoque(ok: str | None = None, erro: str | None = None):
         <input name=observacao maxlength=200 placeholder="marca, cor..."></div>
       <button type=submit>Adicionar</button>
     </form>
-    </div>"""
+    </details>"""
     return pagina("Estoque", corpo)
 
 
