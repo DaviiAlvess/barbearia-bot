@@ -730,11 +730,12 @@ body.legal-body .card ul{margin:0 0 12px;padding-left:1.2rem}
 .field input{margin:0}
 .field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pass-wrap{position:relative}
-.pass-wrap input{padding-right:84px}
+.pass-wrap input{padding-right:84px;width:100%;box-sizing:border-box}
 .pass-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);
   background:transparent;color:var(--navy-mid);border:0;padding:8px 10px;font-size:12px;
-  font-weight:700;min-height:auto;border-radius:8px}
+  font-weight:700;min-height:auto;border-radius:8px;cursor:pointer}
 .pass-toggle:hover{background:#e4e8ef;color:var(--ink)}
+.form-row .pass-wrap{margin:0}
 .auth-actions{display:grid;gap:10px;margin-top:8px}
 .auth-actions .ghost{background:transparent;color:var(--navy);border:1px solid var(--line)}
 .auth-actions .ghost:hover{background:#e4e8ef}
@@ -5043,12 +5044,16 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
     for n, _info in equipe:
         acc = contas.acesso_barbeiro(sid, n)
         if acc:
+            uid = "senha-" + "".join(c if c.isalnum() else "-" for c in str(acc["username"]))
             acessos.append(
                 f"<tr><td>{e(n)}</td><td><code>{e(acc['username'])}</code></td>"
                 f'<td><form method=post action=/profissionais/acesso/senha class=form-row style="margin:0">'
                 f'<input type=hidden name=username value="{e(acc["username"])}">'
-                f'<input name=senha type=password required minlength=4 placeholder="nova senha" '
-                f'autocomplete=new-password style="margin:0">'
+                f'<div class="pass-wrap" style="min-width:160px;flex:1">'
+                f'<input id="{e(uid)}" name=senha type=password required minlength=4 '
+                f'placeholder="nova senha" autocomplete=new-password style="margin:0">'
+                f'<button type=button class="pass-toggle" data-pass-toggle="{e(uid)}" '
+                f'aria-pressed="false">Mostrar</button></div>'
                 f'<button type=submit>Trocar senha</button></form></td></tr>'
             )
         else:
@@ -5069,8 +5074,14 @@ def ver_profissionais(ok: str | None = None, erro: str | None = None,
       <div><label>Profissional</label><select name=barbeiro_nome required>{opcoes}</select></div>
       <div><label>Usuário</label><input name=username required minlength=3 maxlength=40
        placeholder="rafael" autocapitalize=none spellcheck=false></div>
-      <div><label>Senha</label><input name=senha type=password required minlength=4
-       placeholder="mín. 4" autocomplete=new-password></div>
+      <div><label for=senha-novo-acesso>Senha</label>
+        <div class="pass-wrap">
+          <input id=senha-novo-acesso name=senha type=password required minlength=4
+           placeholder="mín. 4" autocomplete=new-password>
+          <button type=button class="pass-toggle" data-pass-toggle="senha-novo-acesso"
+            aria-pressed="false">Mostrar</button>
+        </div>
+      </div>
       <button type=submit {disabled}>Criar acesso</button>
     </form>"""
         )

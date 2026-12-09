@@ -2073,7 +2073,10 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     dono = TestClient(painel.app)
     _login_painel(dono)
     assert "Marcar horário" in dono.get("/").text
-    assert "Acesso ao painel (barbeiro)" in dono.get("/profissionais").text
+    html_prof = dono.get("/profissionais").text
+    assert "Acesso ao painel (barbeiro)" in html_prof
+    assert 'data-pass-toggle="senha-novo-acesso"' in html_prof
+    assert "Mostrar" in html_prof
 
     r = _post(dono,
         "/profissionais/acesso",
@@ -2083,6 +2086,8 @@ def test_barbeiro_marca_no_painel(monkeypatch):
     assert r.status_code == 303 and "ok=acesso" in r.headers["location"]
     assert contas.autenticar("rafael", "rafa12")["papel"] == "barbeiro"
     assert contas.acesso_barbeiro(1, "Rafael")["username"] == "rafael"
+    html_apos = dono.get("/profissionais").text
+    assert 'data-pass-toggle="senha-rafael"' in html_apos
 
     barb = TestClient(painel.app)
     r = _post(barb,
