@@ -523,3 +523,68 @@ def test_paridade_salao_novo_abre_todas_as_telas(monkeypatch):
 
     # a marca leva ao início
     assert 'class="brand" href="/"' in c.get("/servicos").text
+
+
+def test_barbeiro_acesso_telas_e_bloqueios(monkeypatch):
+    """Barbeiro loga, a home nova renderiza, telas só do dono são barradas (403)."""
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import contas
+    dono = _login_painel(TestClient(painel.app))
+    _post(dono, "/profissionais/acesso",
+          data={"barbeiro_nome": "Rafael", "username": "rafa", "senha": "rafa12"})
+    assert contas.autenticar("rafa", "rafa12")["papel"] == "barbeiro"
+
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    r = _post(barb, "/login", data={"username": "rafa", "senha": "rafa12", "next": "/"},
+              follow_redirects=False)
+    assert r.status_code == 303
+    barb.get("/")
+
+    # telas que o barbeiro pode abrir (home com as faixas novas não pode quebrar)
+    for t in ("/", "/bloqueios"):
+        resp = barb.get(t)
+        assert resp.status_code == 200, f"{t} quebrou para barbeiro"
+    # a marca leva ao início também para o barbeiro
+    assert 'class="brand" href="/"' in barb.get("/").text
+    # o menu do barbeiro não expõe telas do dono
+    nav = barb.get("/").text
+    assert "Campanhas" not in nav and "Automações" not in nav and "Resgate" not in nav
+
+    # telas só do dono: barradas
+    for t in ("/whatsapp", "/campanhas", "/resgate", "/configuracoes", "/servicos", "/faturamento"):
+        assert barb.get(t).status_code == 403, f"{t} deveria ser 403 para barbeiro"
+
+
+def test_barbeiro_marca_presenca_escopada_ao_proprio(monkeypatch):
+    """Presença em lote do barbeiro busca só os horários dele e marca como 'barbeiro'."""
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    dono = _login_painel(TestClient(painel.app))
+    _post(dono, "/profissionais/acesso",
+          data={"barbeiro_nome": "Rafael", "username": "rafa", "senha": "rafa12"})
+
+    pedidos = {}
+    item = {"id": 7, "inicio": "2026-11-18 10:00", "nome_cliente": "Ana", "servico": "Corte",
+            "barbeiro": "Rafael", "preco": 35.0, "fim": "2026-11-18 10:30"}
+    def _fake_pendentes(barbeiro=None):
+        pedidos["barbeiro"] = barbeiro
+        return [item]
+    monkeypatch.setattr(agenda, "pendentes_de_presenca", _fake_pendentes)
+    marcados = []
+    monkeypatch.setattr(agenda, "marcar_presenca",
+                        lambda i, r, origem="manual": marcados.append((i, r, origem)))
+
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    _post(barb, "/login", data={"username": "rafa", "senha": "rafa12", "next": "/"})
+    barb.get("/")
+    _post(barb, "/agenda/presenca-lote", data={"data": "2026-11-18"})
+    # buscou escopado ao próprio nome e marcou como barbeiro
+    assert pedidos["barbeiro"] == "Rafael"
+    assert marcados == [(7, "veio", "barbeiro")]
