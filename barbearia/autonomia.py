@@ -70,6 +70,11 @@ _IA = {
     "usar_emoji": True,
     "tamanho_resposta": "curta",  # curta | media | completa
     "nome_assistente": "",  # opcional: como a IA se apresenta
+    # Personalidade criada pelo salão (vale com "Personalizado")
+    "apresentacao": "",  # como cumprimenta no primeiro oi; aceita {nome} {periodo} {salao} {ia}
+    "palavras_usar": "",  # expressões da casa, separadas por vírgula
+    "palavras_evitar": "",  # nunca dizer, separadas por vírgula
+    "exemplos_frases": "",  # uma frase por linha, do jeito que o dono fala
     "instrucoes_extras": "",
     "confirmacao": "automatica",  # automatica | manual (pendente no painel)
     "pausa_ao_responder_min": 30,  # IA pausa o número se o dono responder no zap

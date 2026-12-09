@@ -288,6 +288,16 @@ body.nav-aberta .nav-drawer{display:flex;animation:nav-in .22s ease-out}
 .semana a.fechado .vazio-dia{font-size:.68rem}
 .wa-link{color:var(--navy-mid);text-decoration:underline;text-underline-offset:2px}
 .metric .chip{display:none}
+.pers-preview{margin:14px 0;padding:14px;border-radius:14px;background:#e9edf3;display:grid;gap:8px}
+.pers-preview small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.pers-amostra{display:grid;gap:6px}
+.bolha{justify-self:start;max-width:min(100%,460px);background:#fff;border:1px solid var(--line);
+  border-radius:14px 14px 14px 4px;padding:9px 12px;font-size:14px;line-height:1.4;color:var(--ink)}
+.pers-criador{border:1px dashed var(--navy-mid);border-radius:14px;padding:14px;margin:6px 0 14px;
+  background:#f8fafc}
+.pers-criador h3{margin:0 0 4px;font-size:16px}
+details.ajuste-fino{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+details.ajuste-fino summary{cursor:pointer;font-weight:650;color:var(--navy-mid);font-size:14px}
 .pendencias{margin:8px 0 0;padding-left:18px;line-height:1.9}
 .resp-grupo summary{cursor:pointer;font-size:16px;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .resp-grupo summary::-webkit-details-marker{display:none}
@@ -3089,6 +3099,35 @@ def _chip(nome: str, valor: str, atual: str, rotulo: str) -> str:
     )
 
 
+def _amostras_personalidade(ia: dict) -> str:
+    """Balões de exemplo para cada personalidade — o dono vê o jeito antes de escolher."""
+    from barbearia import frases
+    nome_ia = (ia.get("nome_assistente") or "").strip() or config.NOME_ATENDENTE
+    base = {**frases.EXEMPLO, "salao": db.nome_salao(), "ia": nome_ia, "s": ", João",
+            "periodo": "Boa tarde", "periodo_min": "boa tarde"}
+    blocos = ""
+    for chave_p, meta in autonomia.PERSONALIDADES.items():
+        if chave_p == "custom":
+            form = str(ia.get("formalidade") or "equilibrado")
+            estilo = "profissional" if form == "respeitoso" else "parceiro"
+            cfg = {"emoji": bool(ia.get("usar_emoji")), "formalidade": form}
+        else:
+            estilo = chave_p
+            cfg = {"emoji": bool(meta.get("usar_emoji")), "formalidade": meta.get("formalidade")}
+        baloes = ""
+        for chave in ("saudacao", "oferta_horarios", "marcado"):
+            modelo = frases.padrao_do_estilo(chave, estilo)[0]
+            if chave_p == "custom" and chave == "saudacao" and (ia.get("apresentacao") or "").strip():
+                modelo = ia["apresentacao"].strip()
+            try:
+                txt = frases.ajustar_ao_estilo(modelo.format_map(frases._Seguro(base)), cfg)
+            except (ValueError, KeyError, IndexError):
+                txt = modelo
+            baloes += f'<div class="bolha">{e(txt)}</div>'
+        blocos += f'<div class="pers-amostra" data-pers="{chave_p}" hidden>{baloes}</div>'
+    return blocos
+
+
 def _pill(ligado: bool, texto: str) -> str:
     cls = "status-pill on" if ligado else "status-pill"
     return f'<span class="{cls}"><span class=dot aria-hidden=true></span>{e(texto)}</span>'
@@ -3347,11 +3386,41 @@ def ver_configuracoes(
         Um clique muda tom, formalidade e tamanho de verdade com o cliente.
         Depois você ainda pode afinar (ou ir em Personalizado).</p>
         <div class=choice-grid>{cards_pers}</div>
+        <div class="pers-preview" aria-live="polite">
+          <small>Como o bot vai falar com o cliente</small>
+          {_amostras_personalidade(ia)}
+        </div>
+        <div id="pers-criador" class="pers-criador">
+          <h3>Monte a personalidade do seu bot</h3>
+          <p class=vazio>Escreva do seu jeito. Vale na conversa com IA e nas respostas prontas.</p>
+          <label>Como é o jeito da casa?</label>
+          <textarea name=ia_tom maxlength=500 rows=2
+            placeholder="Ex.: brincalhão, chama todo mundo de chefe, sempre volta pro horário"
+            >{e(ia.get("tom") or "")}</textarea>
+          <label>Como ele cumprimenta no primeiro “oi”</label>
+          <input name=ia_apresentacao maxlength=200 value="{e(ia.get('apresentacao') or '')}"
+            placeholder="Ex.: Fala, chefe! Aqui é o Zé da {{salao}}. Bora dar aquele tapa no visual?">
+          <p class=vazio>Pode usar <code>{{s}}</code> (vira “, João”), <code>{{periodo}}</code>
+          (Bom dia…), <code>{{salao}}</code> e <code>{{ia}}</code>.</p>
+          <div class=form-row>
+            <div><label>Expressões da casa</label>
+              <input name=ia_palavras_usar maxlength=200 value="{e(ia.get('palavras_usar') or '')}"
+                placeholder="chefe, tapa no visual, na régua"></div>
+            <div><label>Nunca dizer</label>
+              <input name=ia_palavras_evitar maxlength=200 value="{e(ia.get('palavras_evitar') or '')}"
+                placeholder="mano, querido, amor"></div>
+          </div>
+          <label>Exemplos de como você fala (um por linha)</label>
+          <textarea name=ia_exemplos maxlength=1200 rows=4
+            placeholder="Fala, chefe! Sábado tá voando, garante logo o teu.&#10;Fechado! Te espero às 15h."
+            >{e(ia.get("exemplos_frases") or "")}</textarea>
+        </div>
         <label>Nome do assistente (opcional)</label>
         <input name=ia_nome_assistente maxlength=40
           value="{e(ia.get('nome_assistente') or '')}"
           placeholder="Ex.: Rafa, João, Atendimento da casa">
-        <p class=vazio>Se preencher, a IA se apresenta com esse nome.</p>
+        <details class="ajuste-fino">
+        <summary>Ajuste fino: formalidade, tamanho e emoji</summary>
         <label>Formalidade</label>
         <div class=chip-row>
           {_chip("ia_formalidade", "leve", form_atual, "Leve")}
@@ -3369,12 +3438,7 @@ def ver_configuracoes(
           {_chip("ia_emoji", "1", emoji_on, "Pode usar")}
           {_chip("ia_emoji", "0", emoji_on, "Sem emoji")}
         </div>
-        <label>Tom livre (só vale com Personalizado)</label>
-        <textarea name=ia_tom maxlength=500
-          placeholder="Ex.: direto, leve, sem enrolação">{e(ia.get("tom") or "")}</textarea>
-        <p class=vazio>Nos presets (Parceiro, VIP…), o tom vem pronto.
-        Se o tom salvo for diferente do preset (ou você editar à mão), salvamos como
-        <b>Personalizado</b> para não apagar o texto.</p>
+        </details>
       </div>
       <div class="card auto-sec" id="ia-conversa">
         <h2>2. IA no WhatsApp <span class=tag>conversa</span></h2>
@@ -3562,7 +3626,18 @@ def ver_configuracoes(
         var el = document.querySelector('input[name="' + nome + '"][value="' + valor + '"]');
         if (el) el.checked = true;
       }}
+      var criador = document.getElementById('pers-criador');
+      function mostrar() {{
+        var sel = document.querySelector('input[name="ia_personalidade"]:checked');
+        var v = sel ? sel.value : 'parceiro';
+        document.querySelectorAll('.pers-amostra').forEach(function (b) {{
+          b.hidden = b.dataset.pers !== v;
+        }});
+        if (criador) criador.hidden = v !== 'custom';
+      }}
+      mostrar();
       document.querySelectorAll('input[name="ia_personalidade"]').forEach(function (radio) {{
+        radio.addEventListener('change', mostrar);
         radio.addEventListener('change', function () {{
           var p = presets[radio.value];
           if (!p) return;
@@ -3582,6 +3657,13 @@ def ver_configuracoes(
 @app.post("/configuracoes", dependencies=[Depends(autenticar_dono)])
 async def salvar_configuracoes(request: Request):
     form = await request.form()
+    from barbearia import frases
+    apres = (form.get("ia_apresentacao") or "").strip()
+    erros_apres = frases.validar("saudacao", [apres]) if apres else []
+    if erros_apres:
+        return RedirectResponse(
+            "/configuracoes?erro=" + quote("Cumprimento: " + " ".join(erros_apres)) + "#personalidade",
+            status_code=303)
     horarios = {}
     for i in range(7):
         if form.get(f"fechado_{i}"):
@@ -3609,6 +3691,10 @@ async def salvar_configuracoes(request: Request):
         "tamanho_resposta": form.get("ia_tamanho") or "curta",
         "nome_assistente": form.get("ia_nome_assistente") or "",
         "tom": form.get("ia_tom") or "",
+        "apresentacao": (form.get("ia_apresentacao") or "").strip()[:200],
+        "palavras_usar": (form.get("ia_palavras_usar") or "").strip()[:200],
+        "palavras_evitar": (form.get("ia_palavras_evitar") or "").strip()[:200],
+        "exemplos_frases": (form.get("ia_exemplos") or "").strip()[:1200],
         "conhecimento": form.get("ia_conhecimento") or "",
         "instrucoes_extras": form.get("ia_extras") or "",
         "pausa_ao_responder_min": form.get("ia_pausa_min") or 30,

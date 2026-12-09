@@ -786,3 +786,57 @@ def test_cada_salao_tem_instancia_e_chave_proprias():
     assert len({contas.instance_evolution(x) for x in (1, a, b)}) == 3
     contas.salvar_gemini_api_key(a, "chave-do-salao-a-123")
     assert contas.gemini_api_key(a) == "chave-do-salao-a-123" and contas.gemini_api_key(b) == ""
+
+
+# ---------------- personalidade criada pelo salão ----------------
+def _criada(**extra):
+    _personalidade("custom", tom="brincalhão, chama todo mundo de chefe", formalidade="leve",
+                   usar_emoji=False, **extra)
+
+
+def test_cumprimento_criado_pelo_salao_vale_sem_ia():
+    _criada(apresentacao="Fala, chefe{s}! Aqui é o Zé da {salao}. Bora dar um tapa no visual?")
+    r = _fala(Atendente(IAFora()), TEL, "oi")
+    assert r.startswith("Fala, chefe") and "Bora dar um tapa" in r
+
+
+def test_palavras_proibidas_nao_saem_nas_respostas_prontas():
+    from barbearia import frases
+    _criada(palavras_evitar="Bora, Tamo junto, Opa")
+    for chave in frases.PADRAO:
+        for _ in range(3):
+            txt = frases.f(chave, telefone=TEL, **frases.EXEMPLO)
+            assert not re.search(r"\b(Bora|bora|Tamo junto|Opa)\b", txt), (chave, txt)
+
+
+def test_ia_recebe_a_personalidade_criada():
+    from barbearia import persona
+    _criada(apresentacao="Fala, chefe!", palavras_usar="chefe, na régua",
+            palavras_evitar="mano", exemplos_frases="Sábado tá voando!\nTe espero às 15h.")
+    txt = persona.montar(None, None, True)
+    bloco = txt.split("PERSONALIDADE CRIADA PELO SALÃO")[1]
+    for pedaco in ("Fala, chefe!", "na régua", "NUNCA use", "mano", "Sábado tá voando!"):
+        assert pedaco in bloco
+    _personalidade("vip")
+    assert "PERSONALIDADE CRIADA PELO SALÃO" not in persona.montar(None, None, True)
+
+
+def test_tela_automacoes_salva_o_criador_e_mostra_previas():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia
+    c = _login_painel(TestClient(painel.app))
+    html = c.get("/configuracoes").text
+    assert html.count('class="pers-amostra"') == 5 and 'id="pers-criador"' in html
+    base = {"ia_personalidade": "custom", "ia_tom": "do meu jeito", "ia_formalidade": "leve",
+            "ia_tamanho": "curta", "ia_emoji": "0"}
+    r = _post(c, "/configuracoes", data={**base, "ia_apresentacao": "Oi {cliente}"},
+              follow_redirects=False)
+    assert "erro=" in r.headers["location"]
+    _post(c, "/configuracoes", data={**base, "ia_apresentacao": "Fala{s}! Aqui é da {salao}.",
+                                     "ia_palavras_evitar": "mano", "ia_exemplos": "Fechou!"})
+    cfg = autonomia.ia()
+    assert cfg["personalidade"] == "custom" and cfg["apresentacao"] == "Fala{s}! Aqui é da {salao}."
+    assert cfg["palavras_evitar"] == "mano" and cfg["exemplos_frases"] == "Fechou!"

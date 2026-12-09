@@ -322,10 +322,14 @@ def config_estilo() -> dict[str, Any]:
         cfg = {}
     pers = str(cfg.get("personalidade") or "parceiro").strip().lower()
     form = str(cfg.get("formalidade") or "leve").strip().lower()
-    if pers not in ROTULOS_ESTILO:
+    custom = pers not in ROTULOS_ESTILO
+    evitar = [w.strip() for w in str(cfg.get("palavras_evitar") or "").split(",") if w.strip()]
+    if custom:
         # Personalizado: escolhe o banco pela formalidade marcada
         pers = "profissional" if form == "respeitoso" else "parceiro"
-    return {"estilo": pers, "formalidade": form, "emoji": bool(cfg.get("usar_emoji", True))}
+    return {"estilo": pers, "formalidade": form, "emoji": bool(cfg.get("usar_emoji", True)),
+            "custom": custom, "evitar": evitar if custom else [],
+            "apresentacao": str(cfg.get("apresentacao") or "").strip() if custom else ""}
 
 
 def padrao_do_estilo(chave: str, estilo: str | None = None) -> list[str]:
@@ -341,7 +345,17 @@ def padrao_do_estilo(chave: str, estilo: str | None = None) -> list[str]:
 
 def versoes(chave: str) -> list[str]:
     proprias = [v for v in (_do_salao().get(chave) or []) if str(v).strip()]
-    return proprias or padrao_do_estilo(chave)
+    if proprias:
+        return proprias
+    if chave == "saudacao":
+        apres = config_estilo().get("apresentacao")
+        if apres and not validar("saudacao", [apres]):
+            return [apres]
+    return padrao_do_estilo(chave)
+
+
+def _tem_palavra(txt: str, palavras: list[str]) -> bool:
+    return any(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", txt, re.I) for p in palavras)
 
 
 _EMOJI = re.compile(
@@ -408,9 +422,15 @@ def f(chave: str, *, telefone: str | None = None, **campos: Any) -> str:
     except Exception:  # noqa: BLE001
         sid = None
     k = (sid, telefone or "", chave)
+    cfg = config_estilo()
+    evitar = cfg.get("evitar") or []
     with _trava:
         ultima = _ultima.get(k)
         candidatas = [i for i in range(len(opcoes)) if i != ultima] or [0]
+        if evitar:
+            # versão com palavra proibida pelo salão fica de fora (se sobrar alguma)
+            limpas = [i for i in candidatas if not _tem_palavra(opcoes[i], evitar)]
+            candidatas = limpas or candidatas
         idx = random.choice(candidatas)
         _ultima[k] = idx
         if len(_ultima) > 5000:
@@ -426,7 +446,12 @@ def f(chave: str, *, telefone: str | None = None, **campos: Any) -> str:
         txt = _acabamento(padrao_do_estilo(chave)[0].format_map(dados))
         do_dono = False
     # Texto que o dono escreveu vai do jeito dele; o padrão segue a personalidade
-    return txt if do_dono else ajustar_ao_estilo(txt)
+    if do_dono:
+        return txt
+    txt = ajustar_ao_estilo(txt, cfg)
+    for p in evitar:  # última garantia: a palavra some
+        txt = re.sub(rf"(?<!\w){re.escape(p)}(?!\w)[!,.]?\s*", "", txt, flags=re.I)
+    return _acabamento(txt)
 
 
 def exemplo(txt: str) -> str:

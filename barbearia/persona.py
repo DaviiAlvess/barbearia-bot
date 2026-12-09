@@ -149,6 +149,23 @@ def _bloco_autonomia_ia() -> str:
             f"- Se precisar se apresentar, use o nome \"{nome_ass}\" "
             "(nunca diga que é robô/IA salvo se perguntarem)."
         )
+    if pers == "custom":
+        criada = []
+        if (cfg.get("apresentacao") or "").strip():
+            criada.append(f"- No primeiro contato, cumprimente parecido com: "
+                          f"\"{cfg['apresentacao'].strip()}\" ({{nome}} = nome do cliente).")
+        if (cfg.get("palavras_usar") or "").strip():
+            criada.append(f"- Expressões da casa (use naturalmente, sem forçar): "
+                          f"{cfg['palavras_usar'].strip()}.")
+        if (cfg.get("palavras_evitar") or "").strip():
+            criada.append(f"- NUNCA use estas palavras/expressões: {cfg['palavras_evitar'].strip()}.")
+        if (cfg.get("exemplos_frases") or "").strip():
+            linhas = [x.strip() for x in cfg["exemplos_frases"].splitlines() if x.strip()][:8]
+            criada.append("- Assim o dono fala com os clientes (copie o JEITO, não as frases):\n"
+                          + "\n".join(f"  · {x}" for x in linhas))
+        if criada:
+            partes.append("PERSONALIDADE CRIADA PELO SALÃO (manda mais que tudo acima):\n"
+                          + "\n".join(criada))
     if (cfg.get("conhecimento") or "").strip():
         partes.append(f"- Base de conhecimento do salão:\n{(cfg['conhecimento']).strip()}")
     if (cfg.get("instrucoes_extras") or "").strip():
