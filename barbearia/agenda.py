@@ -406,6 +406,16 @@ def expediente(d: date):
     return _hm(d, faixa[0]), _hm(d, faixa[1])
 
 
+def barbeiros_para_campanha(d: date) -> list[str]:
+    """Barbeiros que podem atender num dia especial de campanha: ignora o 'fechado' do dia e a
+    folga de fim de semana, mas respeita folga/bloqueio de DIA INTEIRO marcado nessa data exata."""
+    de_folga = {
+        b["barbeiro"] for b in _bloqueios(d)
+        if b["barbeiro"] and _eh_dia_inteiro(b)
+    }
+    return [b for b in barbeiros() if b not in de_folga]
+
+
 def barbeiros_do_dia(d: date):
     if not expediente(d):
         return []
@@ -505,9 +515,15 @@ def _sobrepoe(inicio, fim, a1, a2) -> bool:
     return inicio < a2 and fim > a1
 
 
-def _cabe(inicio, fim, d, ocupados, barbeiro: str | None = None):
-    abre, fecha = expediente(d)
-    if not abre or inicio < abre or fim > fecha:
+def _cabe(inicio, fim, d, ocupados, barbeiro: str | None = None, *, janela=None):
+    if janela:
+        abre, fecha = _hm(d, janela[0]), _hm(d, janela[1])
+    else:
+        ef = expediente(d)
+        if not ef:
+            return False
+        abre, fecha = ef
+    if inicio < abre or fim > fecha:
         return False
     alm = _intervalo_almoco(d, barbeiro)
     if alm and _sobrepoe(inicio, fim, alm[0], alm[1]):
@@ -567,7 +583,7 @@ def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
     ]
 
 
-def horarios_livres(data_txt, servico, barbeiro=None):
+def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dias=None):
     """Horários em que o serviço INTEIRO cabe — desconta o que já está marcado.
 
     Um slot só entra se início+duração não bater em outro atendimento, almoço,
@@ -577,11 +593,13 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
     hoje = agora().date()
+    teto = config.DIAS_ANTECEDENCIA if limite_dias is None else int(limite_dias)
     if d < hoje:
         raise ErroAgenda("Essa data já passou.")
-    if d > hoje + timedelta(days=config.DIAS_ANTECEDENCIA):
-        raise ErroAgenda(f"Só abrimos agenda com até {config.DIAS_ANTECEDENCIA} dias de antecedência.")
-    if not expediente(d):
+    if d > hoje + timedelta(days=teto):
+        raise ErroAgenda(f"Só abrimos agenda com até {teto} dias de antecedência.")
+    disponiveis = barbeiros_para_campanha(d) if janela else barbeiros_do_dia(d)
+    if not janela and not expediente(d):
         motivo = motivo_fechado(d)
         return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()], "fechado": True,
                 "mensagem": f"A barbearia não abre nesse dia{f' ({motivo})' if motivo else ''}."}
@@ -589,13 +607,13 @@ def horarios_livres(data_txt, servico, barbeiro=None):
     preco, mins = servicos()[servico]
     duracao = timedelta(minutes=mins)
     passo = timedelta(minutes=config.INTERVALO_AGENDA)
-    equipe = [barbeiro] if barbeiro else barbeiros_do_dia(d)
-    if barbeiro and barbeiro not in barbeiros_do_dia(d):
+    equipe = [barbeiro] if barbeiro else disponiveis
+    if barbeiro and barbeiro not in disponiveis:
         return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
                 "mensagem": f"{barbeiro} está de folga nesse dia.",
-                "outros_barbeiros_no_dia": barbeiros_do_dia(d)}
+                "outros_barbeiros_no_dia": disponiveis}
 
-    abre, fecha = expediente(d)
+    abre, fecha = (_hm(d, janela[0]), _hm(d, janela[1])) if janela else expediente(d)
     livres_por = {}
     ocupados_por = {}
     bloqueios_por = {}
@@ -623,7 +641,7 @@ def horarios_livres(data_txt, servico, barbeiro=None):
             }
             livres, t = [], abre
             while t + duracao <= fecha:
-                if _cabe(t, t + duracao, d, ocup, b):
+                if _cabe(t, t + duracao, d, ocup, b, janela=janela):
                     livres.append(t.strftime("%H:%M"))
                 t += passo
             livres_por[b] = livres
@@ -850,7 +868,8 @@ def quem_no_horario(data_txt, hora: str, barbeiro=None) -> dict:
 
 
 def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
-            exceto_ids: set[int] | None = None, status_forcado: str | None = None):
+            exceto_ids: set[int] | None = None, status_forcado: str | None = None,
+            *, janela=None, limite_dias=None):
     d = ler_data(data_txt)
     servico = achar_servico(servico)
     barbeiro = achar_barbeiro(barbeiro)
@@ -859,15 +878,17 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
     except (ValueError, AttributeError):
         raise ErroAgenda("Hora inválida, use HH:MM.") from None
     hoje = agora().date()
+    teto = config.DIAS_ANTECEDENCIA if limite_dias is None else int(limite_dias)
     if d < hoje:
         raise ErroAgenda("Essa data já passou.")
-    if d > hoje + timedelta(days=config.DIAS_ANTECEDENCIA):
-        raise ErroAgenda(f"Só abrimos agenda com até {config.DIAS_ANTECEDENCIA} dias de antecedência.")
-    if not expediente(d):
+    if d > hoje + timedelta(days=teto):
+        raise ErroAgenda(f"Só abrimos agenda com até {teto} dias de antecedência.")
+    if not janela and not expediente(d):
         raise ErroAgenda("A barbearia não abre nesse dia.")
     preco, minutos = servicos()[servico]
     fim = inicio + timedelta(minutes=minutos)
-    candidatos = [barbeiro] if barbeiro else barbeiros_do_dia(d)
+    candidatos = [barbeiro] if barbeiro else (
+        barbeiros_para_campanha(d) if janela else barbeiros_do_dia(d))
     ignorar = {int(x) for x in (exceto_ids or set())}
 
     # Leituras FORA do BEGIN IMMEDIATE — evita deadlock SQLite (timeout 10s)
@@ -909,13 +930,14 @@ def agendar(telefone, nome_cliente, data_txt, hora, servico, barbeiro=None,
                     "Se ele quer trocar, use remarcar_agendamento; se é para outra pessoa, "
                     "peça o nome dela."
                 )
+        disp_dia = barbeiros_para_campanha(d) if janela else barbeiros_do_dia(d)
         for b in candidatos:
-            if b not in barbeiros_do_dia(d):
+            if b not in disp_dia:
                 continue
             ocup = (
                 _ocupados_exceto(con, b, d, ignorar) if ignorar else _ocupados(con, b, d)
             )
-            if _cabe(inicio, fim, d, ocup, b):
+            if _cabe(inicio, fim, d, ocup, b, janela=janela):
                 cur = con.execute(
                     """INSERT INTO agendamentos
                        (salao_id, telefone, nome_cliente, barbeiro, servico, preco,

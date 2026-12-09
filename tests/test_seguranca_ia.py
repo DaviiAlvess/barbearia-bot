@@ -442,3 +442,41 @@ def test_marcacao_publica_robo_limite_e_telefone(monkeypatch):
     r = _post(cli, f"/c/{c['token']}/marcar", data={**base, "data": "2026-12-20", "nome": "Ana",
                                                   "telefone": "75988887777", "site": ""})
     assert "período" in r.text or "não faz parte" in r.text
+
+
+def test_campanha_feriado_abre_alem_dos_14_dias_com_horario_especial(monkeypatch):
+    """Natal (feriado, >14 dias à frente): sem janela não aparece; com janela abre e marca."""
+    from fastapi.testclient import TestClient
+    from test_bot import _post
+
+    import painel
+    from barbearia import autonomia
+    autonomia.salvar_campanhas(True)
+    # AGORA nos testes é 2026-11-19; "Natal" 25/12 está a 36 dias (>14)
+    c = db.criar_campanha("natal", "Natal", "", "2026-12-24", "2026-12-25", "09:00", "14:00")
+    cli = TestClient(painel.app)
+    pg = cli.get(f"/c/{c['token']}?servico=Corte").text
+    assert "Sem datas" not in pg
+    assert "09:00" in pg and "14:00" in pg  # janela especial aparece em algum dia
+    painel._MARCACAO_PUBLICA.clear()
+    monkeypatch.setattr(painel, "_enviar_whats_cliente", lambda t, x: None)
+    cli.get(f"/c/{c['token']}")  # cookie CSRF
+    r = _post(cli, f"/c/{c['token']}/marcar", {
+        "servico": "Corte", "data": "2026-12-24", "hora": "09:00", "barbeiro": "Rafael",
+        "nome": "João Natal", "telefone": "75988881111", "site": ""})
+    assert r.status_code == 200 and ("confirmado" in r.text.lower() or "recebido" in r.text.lower())
+    assert agenda.agendamentos_futuros("5575988881111")
+
+
+def test_campanha_alem_de_60_dias_nao_marca():
+    """O horizonte da campanha é limitado (CAMPANHA_MAX_DIAS); além disso não há datas."""
+    from fastapi.testclient import TestClient
+
+    import painel
+    from barbearia import autonomia, campanhas as camp
+    autonomia.salvar_campanhas(True)
+    # AGORA=2026-11-19; bem além de CAMPANHA_MAX_DIAS, sem janela: nenhuma data disponível
+    c = db.criar_campanha("outro", "Teste", "", "2027-06-01", "2027-06-05")
+    assert camp.dias_da_pagina(c) == []
+    cli = TestClient(painel.app)
+    assert "Sem datas" in cli.get(f"/c/{c['token']}?servico=Corte").text

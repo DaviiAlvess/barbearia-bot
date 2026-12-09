@@ -1170,7 +1170,6 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
             _link_nav(
                 "/campanhas", "Campanhas" + (" · ligado" if _campanhas_ligado() else " · desligado"), caminho,
             ),
-            _link_nav("/campanhas", "Campanhas" + (" · ligado" if _campanhas_ligado() else " · desligado"), caminho),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
@@ -2329,12 +2328,25 @@ def _resgate_ligado() -> bool:
         return False
 
 
-def _paradas_lista() -> list[dict]:
+_PARADAS_CACHE: dict[int, tuple[float, list[dict]]] = {}
+_PARADAS_TTL = 20.0  # o menu aparece em toda página; varrer conversas a cada clique pesa
+
+
+def _paradas_lista(usar_cache: bool = True) -> list[dict]:
     try:
-        if tenancy.salao_id(obrigatorio=False) is None:
+        sid = tenancy.salao_id(obrigatorio=False)
+        if sid is None:
             return []
+        agora = time.time()
+        em_cache = _PARADAS_CACHE.get(sid)
+        if usar_cache and em_cache and agora - em_cache[0] < _PARADAS_TTL:
+            return em_cache[1]
         from barbearia import atendente
-        return atendente.listar_conversas_paradas()
+        lista = atendente.listar_conversas_paradas()
+        _PARADAS_CACHE[sid] = (agora, lista)
+        if len(_PARADAS_CACHE) > 500:
+            _PARADAS_CACHE.clear()
+        return lista
     except Exception:  # noqa: BLE001
         logging.getLogger("painel").exception("Falha ao listar conversas paradas")
         return []
@@ -2429,7 +2441,7 @@ def conversas_paradas_resgate(modo: str = Form("off"), voltar: str = Form("/resg
 @app.post("/resgate/chamar", dependencies=[Depends(autenticar_dono)])
 def conversas_paradas_chamar(telefone: str = Form(...)):
     from barbearia import atendente
-    if telefone not in {c["telefone"] for c in _paradas_lista()}:
+    if telefone not in {c["telefone"] for c in _paradas_lista(usar_cache=False)}:
         return RedirectResponse("/resgate?ok=" + quote("Essa conversa já não está parada."), status_code=303)
     _enviar_whats_cliente(telefone, atendente.texto_retomada(telefone))
     db.marcar_followup(telefone, time.time())
@@ -6202,6 +6214,14 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
           <div><label>até</label>
             <input type=date name=data_fim value="{(hoje + timedelta(days=13)).isoformat()}" required></div>
         </div>
+        <details class="ajuste-fino"><summary>Horário especial (feriado)</summary>
+          <p class=vazio>Deixe em branco para usar o horário normal do salão. Preencha só se nesse dia
+          você abre num horário diferente (ex.: feriado das 09:00 às 14:00). Vale para todos os dias do link.</p>
+          <div class=form-row>
+            <div><label>Abre às</label><input type=time name=hora_ini></div>
+            <div><label>Fecha às</label><input type=time name=hora_fim></div>
+          </div>
+        </details>
         <label>Mensagem (deixe em branco para usar o texto padrão do tipo)</label>
         <textarea name=mensagem maxlength=600 placeholder="Oi {{nome}}! … {{link}}"></textarea>
         <p class=vazio>Use <code>{{nome}}</code>, <code>{{salao}}</code> e <code>{{link}}</code>.</p>
@@ -6213,6 +6233,8 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
     for c in db.listar_campanhas(10):
         url = f"{base}/c/{c['token']}"
         ativa = bool(c["ativa"])
+        janela_txt = (f' · abre {e(c["hora_ini"])}–{e(c["hora_fim"])}'
+                      if (c.get("hora_ini") and c.get("hora_fim")) else "")
         opcoes_pub = "".join(
             f'<option value="{k}">{e(v)} ({len(camp.publico_alvo(k, c["id"]))} a enviar)</option>'
             for k, v in camp.PUBLICOS.items()
@@ -6231,7 +6253,8 @@ def ver_campanhas(request: Request, ok: str = "", erro: str = ""):
         <div class=card>
           <h3>{e(c["titulo"])}
             <span class="selo {"selo-ok" if ativa else ""}">{"Link ativo" if ativa else "Pausada"}</span></h3>
-          <small class=vazio>{e(c["data_ini"])} a {e(c["data_fim"])} · {int(c["total_enviados"])} enviado(s)</small>
+          <small class=vazio>{e(c["data_ini"])} a {e(c["data_fim"])}{janela_txt} ·
+            {int(c["total_enviados"])} enviado(s)</small>
           <input readonly value="{e(url)}" onclick="this.select()" aria-label="Link da campanha">
           <div class=resp-acoes>
             <button type=button class="btn-leve" data-url="{e(url)}"
@@ -6260,7 +6283,8 @@ def campanhas_ligar(ativo: str = Form("0")):
 
 @app.post("/campanhas/criar", dependencies=[Depends(autenticar_dono)])
 def campanhas_criar(tipo: str = Form("outro"), titulo: str = Form(""), data_ini: str = Form(...),
-                    data_fim: str = Form(...), mensagem: str = Form("")):
+                    data_fim: str = Form(...), mensagem: str = Form(""),
+                    hora_ini: str = Form(""), hora_fim: str = Form("")):
     from datetime import date as _date
 
     from barbearia import campanhas as camp
@@ -6272,11 +6296,20 @@ def campanhas_criar(tipo: str = Form("outro"), titulo: str = Form(""), data_ini:
         return RedirectResponse("/campanhas?erro=" + quote("Datas inválidas."), status_code=303)
     if fim < ini:
         return RedirectResponse("/campanhas?erro=" + quote("A data final vem antes da inicial."), status_code=303)
+    hi, hf = (hora_ini or "").strip()[:5], (hora_fim or "").strip()[:5]
+    if (hi or hf) and not (_hhmm_ok(hi) and _hhmm_ok(hf) and hi < hf):
+        return RedirectResponse("/campanhas?erro=" + quote(
+            "Horário especial inválido: use HH:MM e abre antes de fecha."), status_code=303)
     tipo = tipo if tipo in camp.PRESETS else "outro"
     titulo = (titulo or "").strip()[:60] or camp.PRESETS[tipo]["titulo"]
     texto = (mensagem or "").strip()[:600] or camp.texto_padrao(tipo)
-    db.criar_campanha(tipo, titulo, texto, ini.isoformat(), fim.isoformat())
+    db.criar_campanha(tipo, titulo, texto, ini.isoformat(), fim.isoformat(), hi, hf)
     return RedirectResponse("/campanhas?ok=" + quote("Link gerado."), status_code=303)
+
+
+def _hhmm_ok(v: str) -> bool:
+    import re as _re
+    return bool(_re.fullmatch(r"[0-2]\d:[0-5]\d", v or "")) and v[:2] <= "23"
 
 
 @app.post("/campanhas/pausar", dependencies=[Depends(autenticar_dono)])
@@ -6333,6 +6366,8 @@ def pagina_campanha(token: str, servico: str = ""):
         servico = servico if servico in servs else servs[0]
         numero = "".join(ch for ch in (db.wa_conectado_salvo() or "") if ch.isdigit())
         preco, mins = agenda.servicos()[servico]
+        jan = camp.janela_campanha(c)
+        nota_horario = f" Atendimento das {jan[0]} às {jan[1]}." if jan else ""
         abas = "".join(
             f'<a class="{"ativo" if sv == servico else ""}" href="/c/{e(token)}?servico={quote(sv)}">{e(sv)}</a>'
             for sv in servs
@@ -6366,7 +6401,7 @@ def pagina_campanha(token: str, servico: str = ""):
         corpo = f"""
         <section class="page-head"><span class="eyebrow">{e(c["titulo"]).upper()}</span>
           <h1>Horários livres</h1>
-          <p>{e(servico)} · {int(mins)} min · R$ {preco:.2f}. {aviso}</p></section>
+          <p>{e(servico)} · {int(mins)} min · R$ {preco:.2f}.{e(nota_horario)} {aviso}</p></section>
         <nav class="camp-abas" aria-label="Serviço">{abas}</nav>
         {dias_html}
         {('<p class=vazio style="text-align:center">Prefere falar com a gente? '
@@ -6431,7 +6466,10 @@ def _slot_publico_valido(c: dict, data: str, hora: str, servico: str, barbeiro: 
     if d not in camp.dias_da_pagina(c):
         return "Essa data não faz parte deste link."
     try:
-        livres = agenda.horarios_livres(d.isoformat(), servico).get("livres_por_barbeiro") or {}
+        livres = agenda.horarios_livres(
+            d.isoformat(), servico, janela=camp.janela_campanha(c),
+            limite_dias=camp.CAMPANHA_MAX_DIAS,
+        ).get("livres_por_barbeiro") or {}
     except agenda.ErroAgenda as exc:
         return str(exc)
     if hora not in (livres.get(barbeiro) or []):
@@ -6514,8 +6552,10 @@ def marcar_publico(request: Request, token: str, servico: str = Form(""), data: 
         motivo = _slot_publico_valido(c, data, hora, servico, barbeiro)
         if motivo:
             return volta(motivo)
+        from barbearia import campanhas as camp
         try:
-            r = agenda.agendar(tel, nome, data, hora, servico, barbeiro)
+            r = agenda.agendar(tel, nome, data, hora, servico, barbeiro,
+                               janela=camp.janela_campanha(c), limite_dias=camp.CAMPANHA_MAX_DIAS)
         except agenda.ErroAgenda as exc:
             return volta(str(exc).split(" Consulte ver_horarios_livres")[0])
         db.salvar_cliente(tel, nome=nome)

@@ -124,6 +124,8 @@ CREATE TABLE IF NOT EXISTS campanhas (
     mensagem TEXT NOT NULL DEFAULT '',
     data_ini TEXT NOT NULL,
     data_fim TEXT NOT NULL,
+    hora_ini TEXT NOT NULL DEFAULT '',
+    hora_fim TEXT NOT NULL DEFAULT '',
     ativa INTEGER NOT NULL DEFAULT 1,
     enviada_em TEXT,
     total_enviados INTEGER NOT NULL DEFAULT 0,
@@ -290,6 +292,10 @@ CREATE TABLE IF NOT EXISTS clube_pagamentos (
 
 # colunas adicionadas depois da primeira versão (para quem já tem o banco criado)
 MIGRACOES = {
+    "campanhas": {
+        "hora_ini": "TEXT NOT NULL DEFAULT ''",  # janela especial (feriado); vazio = horário normal
+        "hora_fim": "TEXT NOT NULL DEFAULT ''",
+    },
     "conversas": {
         "avisos": "TEXT NOT NULL DEFAULT '[]'",
         "followup_em": "REAL NOT NULL DEFAULT 0",  # último toque de conversa esquecida
@@ -2142,14 +2148,15 @@ def expirar_recebidas_antigas(max_idade_seg: float = 24 * 3600) -> int:
 
 
 # ---------- campanhas (lista de ano novo, natal, feriado…) ----------
-def criar_campanha(tipo: str, titulo: str, mensagem: str, data_ini: str, data_fim: str) -> dict[str, Any]:
+def criar_campanha(tipo: str, titulo: str, mensagem: str, data_ini: str, data_fim: str,
+                   hora_ini: str = "", hora_fim: str = "") -> dict[str, Any]:
     import secrets
     token = secrets.token_urlsafe(9)
     with conexao() as con:
         cur = con.execute(
-            "INSERT INTO campanhas (salao_id, token, tipo, titulo, mensagem, data_ini, data_fim) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (_sid(), token, tipo, titulo, mensagem, data_ini, data_fim),
+            "INSERT INTO campanhas (salao_id, token, tipo, titulo, mensagem, data_ini, data_fim, "
+            "hora_ini, hora_fim) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (_sid(), token, tipo, titulo, mensagem, data_ini, data_fim, hora_ini or "", hora_fim or ""),
         )
         cid = int(cur.lastrowid)
     return obter_campanha(cid) or {}

@@ -9,12 +9,12 @@ from __future__ import annotations
 import random
 from datetime import date, timedelta
 
-import config
 from barbearia import agenda, autonomia, db
 
 MAX_POR_ENVIO = 150       # teto de mensagens por clique (WhatsApp penaliza disparo em massa)
 ESPACO_SEG = 12.0         # intervalo base entre uma mensagem e outra
-MAX_DIAS_PAGINA = 14
+MAX_DIAS_PAGINA = 31        # a página mostra até ~1 mês da campanha
+CAMPANHA_MAX_DIAS = 60      # campanha pode marcar além dos 14 dias normais (ex.: Natal)
 
 PRESETS: dict[str, dict[str, str]] = {
     "natal": {
@@ -119,6 +119,15 @@ def enviar(campanha: dict, publico: str, link: str, *, instance: str, salao_id: 
     return {"enfileirados": enfileirados, "restantes": restantes}
 
 
+def janela_campanha(campanha: dict):
+    """(hora_ini, hora_fim) se a campanha tem horário especial e válido; senão None (horário normal)."""
+    hi = (campanha.get("hora_ini") or "").strip()
+    hf = (campanha.get("hora_fim") or "").strip()
+    if hi and hf and hi < hf:
+        return (hi, hf)
+    return None
+
+
 def dias_da_pagina(campanha: dict) -> list[date]:
     hoje = agenda.agora().date()
     try:
@@ -127,7 +136,7 @@ def dias_da_pagina(campanha: dict) -> list[date]:
     except (TypeError, ValueError):
         return []
     ini = max(ini, hoje)
-    fim = min(fim, hoje + timedelta(days=config.DIAS_ANTECEDENCIA), ini + timedelta(days=MAX_DIAS_PAGINA - 1))
+    fim = min(fim, hoje + timedelta(days=CAMPANHA_MAX_DIAS), ini + timedelta(days=MAX_DIAS_PAGINA - 1))
     dias = []
     d = ini
     while d <= fim:
@@ -139,9 +148,11 @@ def dias_da_pagina(campanha: dict) -> list[date]:
 def grade(campanha: dict, servico: str) -> list[dict]:
     """Por dia: {data, dia_semana, fechado, barbeiros: {nome: [HH:MM…]}} só com horários reais."""
     saida = []
+    janela = janela_campanha(campanha)
     for d in dias_da_pagina(campanha):
         try:
-            r = agenda.horarios_livres(d.isoformat(), servico)
+            r = agenda.horarios_livres(d.isoformat(), servico, janela=janela,
+                                       limite_dias=CAMPANHA_MAX_DIAS)
         except agenda.ErroAgenda:
             continue
         item = {"data": d, "dia_semana": agenda.DIAS_SEMANA[d.weekday()],
