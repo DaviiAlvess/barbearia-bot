@@ -177,6 +177,11 @@ h1,h2,h3{font-family:Georgia,"Iowan Old Style",serif;letter-spacing:-.02em}
 .brand-name{font:700 22px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.04em;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:3px}
 .brand-name span{color:var(--muted);font-weight:500;font-size:14px}
+.brand-txt{min-width:0;display:grid;gap:2px}
+.brand-sub{font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-mark.salao{border-radius:50%;background:#fff;border:1px solid var(--line)}
+.brand-mark.salao img{object-fit:cover}
 .owner-chip{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
   border-radius:50%;background:#dde3ee;color:var(--navy);font-size:13px;font-weight:700;
   border:1px solid var(--line);overflow:hidden;flex-shrink:0}
@@ -673,6 +678,8 @@ body.legal-body .card ul{margin:0 0 12px;padding-left:1.2rem}
 @keyframes auth-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 @media(max-width:760px){
   .brand-name span{display:none}
+  .brand-name{font-size:17px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+    -webkit-box-orient:vertical;line-height:1.15}
   .card,.panel{padding:14px}
   td,th{padding:8px 6px;font-size:.9rem}
   .shell{padding:12px 12px calc(96px + env(safe-area-inset-bottom,0px))}
@@ -1132,6 +1139,7 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <button type="button" id="install-btn" hidden>Instalar Agendbarber</button>
 </div>"""
     logo_url = None
+    sub = config.NOME_APP
     if admin:
         salao = "Administração"
         chip = "A"
@@ -1139,21 +1147,23 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
         salao = db.nome_salao()
         logo_url = db.url_logo_salao()
         if papel == "barbeiro":
-            chip = "B"
             nome_b = (user or {}).get("barbeiro_nome") or "Barbeiro"
-            salao = f"{salao} · {nome_b}"
+            chip = nome_b[:1].upper()
+            sub = f"{nome_b} · {config.NOME_APP}"
         else:
-            chip = "D"
+            chip = (salao or "D")[:1].upper()
     else:
         salao = "Painel do salão"
         chip = "·"
-    if logo_url:
-        chip_html = (
-            f'<div class="owner-chip has-logo" aria-label="Logo do salão">'
-            f'<img src="{e(logo_url)}" alt="" width="34" height="34"></div>'
-        )
-    else:
-        chip_html = f'<div class="owner-chip" aria-label="Conta">{e(chip)}</div>'
+    # Cabeçalho com a cara do salão: logo + nome dele; o Agendbarber fica discreto embaixo
+    marca = (
+        f'<span class="brand-mark salao"><img src="{e(logo_url)}" width="44" height="44" '
+        f'alt="Logo {e(salao)}"></span>'
+        if logo_url else
+        '<span class="brand-mark" aria-hidden="true">'
+        '<img src="/static/logo-agendbarber.png" width="40" height="40" alt=""></span>'
+    )
+    chip_html = f'<div class="owner-chip" aria-label="Conta">{e(chip)}</div>'
     if publico:
         body_cls = "legal-body"
     elif not logado:
@@ -1269,10 +1279,9 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
 <div class="shell">
   <header class="topline">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <img src="/static/logo-agendbarber.png" width="40" height="40" alt="">
-      </span>
-      <div class="brand-name">{e(config.NOME_APP)} <span>· {e(salao)}</span></div>
+      {marca}
+      <div class="brand-txt"><div class="brand-name">{e(salao)}</div>
+        <div class="brand-sub">{e(sub)}</div></div>
     </div>
     <div class="top-actions">
       {chip_html}
@@ -2920,7 +2929,7 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     )
     if logo_url:
         preview = (
-            f'<div class="owner-chip has-logo" aria-hidden="true">'
+            f'<div class="owner-chip has-logo" id="logo-previa" aria-hidden="true">'
             f'<img src="{e(logo_url)}" alt="" width="56" height="56"></div>'
             '<label style="display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:500">'
             '<input type=checkbox name=remover_logo value=1 style="width:auto;margin:0"> '
@@ -2929,8 +2938,8 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
     else:
         inicial = (nome[:1] or "S").upper()
         preview = (
-            f'<div class="owner-chip" aria-hidden="true">{e(inicial)}</div>'
-            '<span class=vazio style="margin:0">Ainda sem logo — aparece a letra do nome.</span>'
+            f'<div class="owner-chip" id="logo-previa" aria-hidden="true">{e(inicial)}</div>'
+            '<span class=vazio style="margin:0" id="logo-previa-txt">Ainda sem logo.</span>'
         )
     corpo = f"""
     <section class="page-head">
@@ -2948,10 +2957,30 @@ def ver_salao(ok: str | None = None, erro: str | None = None):
       <input id=nome name=nome maxlength=80 required value="{e(nome)}"
        placeholder="Ex.: Barbearia Navalha de Ouro">
       <label for=logo>Logo do salão</label>
-      <p class=vazio>Aparece no canto do painel no lugar da letrinha.
-      PNG, JPG, WEBP ou GIF · até 2&nbsp;MB.</p>
+      <p class=vazio>Aparece no topo do painel, ao lado do nome do salão. Prefira uma imagem
+      quadrada. PNG, JPG, WEBP ou GIF · até 2&nbsp;MB.</p>
       <div class="logo-preview">{preview}</div>
       <input id=logo name=logo type=file accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif">
+      <p class="erro" id="logo-erro" hidden></p>
+      <script>
+      (function(){{
+        var inp=document.getElementById('logo'), prev=document.getElementById('logo-previa'),
+            err=document.getElementById('logo-erro'), txt=document.getElementById('logo-previa-txt');
+        if(!inp||!prev) return;
+        inp.addEventListener('change',function(){{
+          var f=inp.files&&inp.files[0]; err.hidden=true; if(!f) return;
+          if(f.size>2*1024*1024){{ err.textContent='Imagem maior que 2 MB. Escolha uma menor.';
+            err.hidden=false; inp.value=''; return; }}
+          var r=new FileReader();
+          r.onload=function(){{
+            prev.classList.add('has-logo');
+            prev.innerHTML='<img src="'+r.result+'" alt="" width="56" height="56">';
+            if(txt) txt.textContent='Prévia — toque em Salvar perfil para usar.';
+          }};
+          r.readAsDataURL(f);
+        }});
+      }})();
+      </script>
       {bloco_end}
       <label for=telefone_dono>WhatsApp do dono (cadastrado)</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">

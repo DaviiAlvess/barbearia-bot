@@ -1285,7 +1285,7 @@ def test_logo_salao_upload_e_chip(monkeypatch):
     # chip ainda é letra antes do upload
     home = c.get("/").text
     assert 'class="owner-chip"' in home
-    assert 'class="owner-chip has-logo"' not in home
+    assert 'class="brand-mark salao"' not in home
     assert db.caminho_logo() is None
 
     png = (
@@ -1317,7 +1317,7 @@ def test_logo_salao_upload_e_chip(monkeypatch):
     assert logo.content[:4] == b"\x89PNG"
 
     home = c.get("/").text
-    assert 'class="owner-chip has-logo"' in home and "/logo-salao" in home
+    assert 'class="brand-mark salao"' in home and "/logo-salao" in home
     assert "Navalha Logo" in home or "Navalha Logo" in c.get("/salao").text
 
     # lixo rejeitado
@@ -1350,7 +1350,7 @@ def test_logo_salao_upload_e_chip(monkeypatch):
     assert r.status_code == 303
     assert db.caminho_logo() is None
     assert c.get("/logo-salao").status_code == 404
-    assert 'class="owner-chip has-logo"' not in c.get("/").text
+    assert 'class="brand-mark salao"' not in c.get("/").text
 
 
 def test_detectar_ext_logo_rejeita_grande():

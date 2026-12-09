@@ -840,3 +840,68 @@ def test_tela_automacoes_salva_o_criador_e_mostra_previas():
     cfg = autonomia.ia()
     assert cfg["personalidade"] == "custom" and cfg["apresentacao"] == "Fala{s}! Aqui é da {salao}."
     assert cfg["palavras_evitar"] == "mano" and cfg["exemplos_frases"] == "Fechou!"
+
+
+# ---------------- logo e acesso do barbeiro ----------------
+_PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+        b"\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00"
+        b"\x00\x00IEND\xaeB`\x82")
+
+
+def test_cada_salao_tem_a_propria_logo_no_topo():
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import contas
+    c1 = _login_painel(TestClient(painel.app))
+    r = _post(c1, "/salao", data={"nome": "Navalha", "endereco": "Rua 1", "telefone_dono": "75981829675"},
+              files={"logo": ("logo.png", _PNG, "image/png")}, follow_redirects=False)
+    assert r.status_code == 303
+    home = c1.get("/").text
+    assert 'class="brand-mark salao"' in home and ">Navalha<" in home
+    assert c1.get("/logo-salao").content == _PNG
+    # outro salão: sem logo, não enxerga a do salão 1
+    sid2 = contas.criar_salao("dois-logo", "Salão Dois")
+    contas.criar_dono("dono2", "abcd", sid2)
+    c2 = TestClient(painel.app)
+    c2.get("/login")
+    _post(c2, "/login", data={"username": "dono2", "senha": "abcd", "next": "/"})
+    assert c2.get("/logo-salao").status_code == 404
+    assert 'class="brand-mark salao"' not in c2.get("/").text and ">Salão Dois<" in c2.get("/").text
+
+
+def test_barbeiro_so_mexe_no_que_e_dele():
+    from fastapi.testclient import TestClient
+    from test_bot import _post
+
+    import painel
+    from barbearia import contas
+    meu = agenda.agendar("5575911110001", "Ana", SABADO, "09:00", "Corte", "Rafael")
+    outro = agenda.agendar("5575911110002", "Bia", SABADO, "09:00", "Barba", "Diego")
+    contas.criar_barbeiro("rafa", "1234", 1, "Rafael")
+    c = TestClient(painel.app)
+    c.get("/login")
+    assert _post(c, "/login", data={"username": "RAFA", "senha": "1234", "next": "/"},
+                 follow_redirects=False).status_code == 303
+    html = c.get(f"/?data={SABADO}").text
+    assert "Rafael" in html and "Trocar dois" not in html
+    for url in ("/servicos", "/estoque", "/faturamento", "/configuracoes", "/respostas",
+                "/salao", "/whatsapp", "/profissionais", "/registro"):
+        assert c.get(url, follow_redirects=False).status_code in (303, 403), url
+    for acao in ("/cancelar", "/agenda/falta", "/agenda/confirmar", "/agenda/avisar-atraso"):
+        r = _post(c, acao, data={"id": str(outro["id"]), "data": SABADO}, follow_redirects=False)
+        assert r.status_code == 403, acao
+    assert agenda.obter_agendamento(outro["id"])["status"] == "confirmado"
+    # o dele pode
+    _post(c, "/cancelar", data={"id": str(meu["id"]), "data": SABADO})
+    assert agenda.obter_agendamento(meu["id"])["status"] == "cancelado"
+    # marcar: sempre no nome dele, mesmo forçando outro barbeiro
+    _post(c, "/agendar", data={"data": SABADO, "hora": "10:00", "servico": "Corte",
+                               "barbeiro": "Diego", "nome_cliente": "Caio", "telefone": ""})
+    novos = [i for i in agenda.agenda_do_dia(agenda.ler_data(SABADO)) if i["nome_cliente"] == "Caio"]
+    assert novos and novos[0]["barbeiro"] == "Rafael"
+    # horários livres que ele vê são os dele
+    j = c.get("/api/horarios-livres", params={"data": SABADO, "servico": "Corte",
+                                              "barbeiro": "Diego"}).json()
+    assert "10:00" not in j["horarios"]
