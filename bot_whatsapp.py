@@ -332,6 +332,12 @@ def tratar_mensagem(payload: dict) -> None:
                     )
             except Exception:  # noqa: BLE001
                 log.exception("sincronizar_wa_conectado salão %s", salao_id)
+            # Após flap/pareamento a Evolution às vezes perde o webhook — sem ele
+            # o bot não recebe mensagem nenhuma (mensagem chega na Evolution e para).
+            try:
+                evo.configurar_webhook(instance)
+            except Exception:  # noqa: BLE001
+                log.exception("configurar_webhook após CONNECTION_UPDATE %s", instance)
             try:
                 info = operacao.ciclo_salao({"id": salao_id})
                 log.info("Pós-conexão salão %s: %s", salao_id, info)
@@ -403,7 +409,12 @@ def tratar_mensagem(payload: dict) -> None:
                 return
 
             if not numero:
-                log.debug("Ignorada (sem telefone): %s", remote)
+                # LID sem remoteJidAlt / telefone — precisa aparecer no log
+                log.warning(
+                    "Mensagem ignorada sem telefone (salão %s instance=%s remote=%s alt=%s)",
+                    salao_id, instance, remote,
+                    key.get("remoteJidAlt") or data.get("remoteJidAlt") or "",
+                )
                 return
 
             log.info("Mensagem de %s (salão %s): %s", numero, salao_id, texto[:80])
