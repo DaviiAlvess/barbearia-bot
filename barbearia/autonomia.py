@@ -114,6 +114,13 @@ _CAMPANHAS = {
     "ativo": False,  # desligado por padrão: o dono liga em /campanhas
 }
 
+_ATENDIMENTO = {
+    # Quando o bot responde. Por padrão: sempre (24/7), sem pausa.
+    "pausado_ate": "",       # ISO "YYYY-MM-DDTHH:MM": até lá o bot fica em silêncio
+    "usar_horario": False,   # True = só responde dentro de 'por_dia'
+    "por_dia": {},           # {"0".."6": "HH:MM-HH:MM" ou "" (dia desligado)}; vazio = dia ligado 24h
+}
+
 _RETENCAO = {
     "modo": "manual",  # automatico | manual | off
     "estilo": "ia",
@@ -433,6 +440,63 @@ def salvar_clube(dados: dict[str, Any]) -> dict[str, Any]:
 
 def ia_automatica() -> bool:
     return ia().get("modo") == "automatico"
+
+
+def atendimento() -> dict[str, Any]:
+    return _load("atendimento", _ATENDIMENTO)
+
+
+def salvar_atendimento(dados: dict[str, Any]) -> dict[str, Any]:
+    atual = atendimento()
+    for k in _ATENDIMENTO:
+        if k in dados:
+            atual[k] = dados[k]
+    _save("atendimento", atual)
+    return atual
+
+
+def _agora_local():
+    from barbearia import agenda
+    return agenda.agora()
+
+
+def pausado_ate_dt():
+    """datetime até quando o bot está pausado, ou None."""
+    bruto = (atendimento().get("pausado_ate") or "").strip()
+    if not bruto:
+        return None
+    from datetime import datetime
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(bruto, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def bot_ativo_agora() -> tuple[bool, str]:
+    """(ativo?, motivo). Considera pausa programada e horário por dia da semana."""
+    cfg = atendimento()
+    agora = _agora_local()
+    ate = pausado_ate_dt()
+    if ate and agora < ate:
+        return False, f"pausado até {ate.strftime('%d/%m %H:%M')}"
+    if not cfg.get("usar_horario"):
+        return True, ""
+    faixa = (cfg.get("por_dia") or {}).get(str(agora.weekday()))
+    if faixa is None:
+        return True, ""  # dia não configurado = ligado o dia todo
+    faixa = (faixa or "").strip()
+    if not faixa:
+        return False, "fora do horário de atendimento (dia desligado)"
+    try:
+        ini, fim = [x.strip() for x in faixa.split("-", 1)]
+        hhmm = agora.strftime("%H:%M")
+        if ini <= hhmm <= fim:
+            return True, ""
+        return False, f"fora do horário de atendimento ({ini}–{fim})"
+    except ValueError:
+        return True, ""
 
 
 def confirmacao_automatica() -> bool:

@@ -348,6 +348,11 @@ class Atendente:
             if not autonomia.ia_automatica() and not _eh_dono(telefone):
                 log.info("IA em modo manual — não respondo %s", telefone)
                 return []
+            if not _eh_dono(telefone):
+                ativo, motivo = autonomia.bot_ativo_agora()
+                if not ativo:
+                    log.info("Bot inativo (%s) — não respondo %s", motivo, telefone)
+                    return []
         except Exception:  # noqa: BLE001
             pass
         if _excedeu_limite(telefone, agora):

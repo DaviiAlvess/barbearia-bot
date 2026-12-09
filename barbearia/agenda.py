@@ -1070,6 +1070,56 @@ def remarcar(telefone, agendamento_id, nova_data, nova_hora, barbeiro=None):
     return {"ok": True, "antigo": row["inicio"], "antigo_barbeiro": row["barbeiro"], "novo": novo}
 
 
+def editar_agendamento(agendamento_id, *, nome_cliente=None, data=None, hora=None,
+                       servico=None, barbeiro=None):
+    """Edita um horário existente: renomeia o cliente e/ou muda dia, hora, serviço e profissional.
+
+    Se o 'encaixe' muda (dia/hora/serviço/barbeiro), refaz com a MESMA checagem de conflito do
+    agendar (marca o novo, só então apaga o antigo). Se mudou só o nome, é um UPDATE simples.
+    """
+    ag = obter_agendamento(agendamento_id)
+    if not ag or ag.get("status") not in ("confirmado", "pendente"):
+        raise ErroAgenda("Agendamento não encontrado ou já resolvido.")
+    tel = ag["telefone"]
+    novo_nome = (nome_cliente if nome_cliente is not None else ag.get("nome_cliente") or "").strip()
+    if not novo_nome:
+        raise ErroAgenda("Falta o nome do cliente.")
+    novo_serv = achar_servico(servico) if servico else ag["servico"]
+    novo_barb = achar_barbeiro(barbeiro) if barbeiro else ag.get("barbeiro")
+    nova_data = (data or str(ag["inicio"])[:10]).strip()
+    nova_hora = (hora or str(ag["inicio"])[11:16]).strip()
+    muda_slot = (
+        nova_data != str(ag["inicio"])[:10]
+        or nova_hora != str(ag["inicio"])[11:16]
+        or novo_serv != ag["servico"]
+        or (novo_barb or "") != (ag.get("barbeiro") or "")
+    )
+    if not muda_slot:
+        if novo_nome == (ag.get("nome_cliente") or "").strip():
+            return {"ok": True, "id": int(agendamento_id), "sem_mudanca": True}
+        with db.conexao(imediata=True) as con:
+            con.execute(
+                "UPDATE agendamentos SET nome_cliente = ? WHERE salao_id = ? AND id = ?",
+                (novo_nome, _sid(), int(agendamento_id)),
+            )
+        return {"ok": True, "id": int(agendamento_id), "renomeado": True}
+
+    status_antigo = ag["status"] if ag["status"] in ("confirmado", "pendente") else "confirmado"
+    novo = agendar(
+        tel, novo_nome, nova_data, nova_hora, novo_serv, novo_barb,
+        exceto_ids={int(agendamento_id)}, status_forcado=status_antigo,
+    )
+    try:
+        cancelar(tel, agendamento_id)
+    except ErroAgenda:
+        novo_id = (novo or {}).get("id") if isinstance(novo, dict) else None
+        if novo_id:
+            with contextlib.suppress(ErroAgenda):
+                cancelar(tel, novo_id)
+        raise
+    return {"ok": True, "id": (novo or {}).get("id"), "remarcado": True, "novo": novo}
+
+
 # ---------- lista de espera ----------
 def entrar_lista_espera(telefone, data_txt, servico, barbeiro=None):
     d = ler_data(data_txt)

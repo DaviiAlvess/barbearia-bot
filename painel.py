@@ -457,6 +457,10 @@ td small{color:var(--muted)}
   border-radius:8px;padding:12px;font-size:14px;font-weight:600}
 .mais-acoes-lista button:hover{background:#e4e8ef}
 .mais-acoes-lista button.perigo{color:var(--danger);background:transparent}
+.edicao-ag{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px}
+.edicao-ag>summary{cursor:pointer;font-weight:650;color:var(--navy-mid);list-style:none}
+.edicao-ag>summary::-webkit-details-marker{display:none}
+.edicao-ag>summary::before{content:"✎ "}
 .mais-acoes-lista button.perigo:hover{background:#f8e8e8}
 .selo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;
   text-transform:uppercase;padding:2px 7px;border-radius:999px;margin-right:4px;
@@ -500,6 +504,7 @@ a.slot,span.slot{padding:8px 12px;border-radius:10px;border:1px solid var(--navy
 font-weight:700;font-size:14px;background:var(--white)}
 a.slot:hover{background:var(--navy);color:#fff}
 .dia-fechado{padding:12px 18px}
+.atend-dias{display:grid;gap:8px;margin:8px 0 12px}
 .presenca-lote{margin:0 0 10px}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
@@ -1329,6 +1334,13 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     i.type='hidden'; i.name='csrf_token'; i.value=csrfTok;
     form.appendChild(i);
   }
+  document.addEventListener('click', function(ev){
+    var b = ev.target.closest && ev.target.closest('.abrir-edicao');
+    if(!b) return;
+    var d = document.getElementById(b.getAttribute('data-alvo'));
+    if(d){ d.open = true; d.scrollIntoView({behavior:'smooth', block:'center'});
+      var box = d.closest('.mais-acoes'); if(box) box.open = false; }
+  });
   document.querySelectorAll('form').forEach(injetarCsrf);
   document.addEventListener('submit', function(ev){
     if(ev.target && ev.target.tagName==='FORM') injetarCsrf(ev.target);
@@ -1791,10 +1803,44 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             menu.append(_f("/agenda/falta", "Marcar falta", '<input type=hidden name=avisar value=1>',
                            "perigo", "Marcar falta deste cliente?"))
             menu.append(_f("/cancelar", "Cancelar horário", "", "perigo", "Cancelar este horário?"))
+            menu.append(
+                '<button type=button class=abrir-edicao '
+                f'data-alvo="edit-{i["id"]}">Editar nome/horário</button>'
+            )
             acoes = (
                 "".join(principais)
                 + '<details class="mais-acoes"><summary aria-label="Mais ações">⋯</summary>'
                 + '<div class="mais-acoes-lista">' + "".join(menu) + "</div></details>"
+            )
+        form_edicao = ""
+        if pode_agir:
+            op_serv_e = "".join(
+                f'<option{" selected" if s2 == i["servico"] else ""}>{e(s2)}</option>'
+                for s2 in db.listar_servicos()
+            )
+            if user.get("papel") == "barbeiro":
+                campo_barb_e = f'<input type=hidden name=barbeiro value="{e(nome_fix)}">'
+            else:
+                op_barb_e = "".join(
+                    f'<option{" selected" if b2 == (i.get("barbeiro") or "") else ""}>{e(b2)}</option>'
+                    for b2 in db.listar_barbeiros()
+                )
+                campo_barb_e = f'<label>Profissional<select name=barbeiro>{op_barb_e}</select></label>'
+            form_edicao = (
+                f'<details class="edicao-ag" id="edit-{i["id"]}"><summary>Editar</summary>'
+                f'<form method=post action=/agenda/editar class=stack-form>'
+                f'<input type=hidden name=id value={i["id"]}>'
+                f'<input type=hidden name=data_volta value="{d.isoformat()}">'
+                f'<label>Nome do cliente<input name=nome_cliente maxlength=80 required '
+                f'value="{e(i.get("nome_cliente") or "")}"></label>'
+                f'<div class=form-row>'
+                f'<label>Dia<input type=date name=nova_data value="{e(str(i["inicio"])[:10])}"></label>'
+                f'<label>Hora<input name=nova_hora value="{e(str(i["inicio"])[11:16])}" '
+                f'pattern="[0-2]?\\d:[0-5]\\d" placeholder="14:00"></label>'
+                f'</div>'
+                f'<label>Serviço<select name=servico>{op_serv_e}</select></label>'
+                f'{campo_barb_e}'
+                f'<button type=submit>Salvar alterações</button></form></details>'
             )
         return (
             "<li>"
@@ -1812,7 +1858,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
             )
             + '</span></div>'
             f'<div class="agenda-rodape"><span class="preco">{_brl(i["preco"])}</span>'
-            f'<div class="agenda-acoes-card">{acoes}</div></div></li>'
+            f'<div class="agenda-acoes-card">{acoes}</div></div>{form_edicao}</li>'
         )
 
     linhas = "".join(_card_ag(i) for i in itens)
@@ -1993,7 +2039,8 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         </div>"""
     corpo = _card_presenca(user, d) + corpo
     if user.get("papel") == "dono":
-        corpo = _aviso_whatsapp_fora() + _faixa_resgate_agenda() + _faixa_modo_simples() + _card_pendencias() + corpo
+        corpo = (_aviso_whatsapp_fora() + _faixa_atendimento_agenda() + _faixa_resgate_agenda()
+                 + _faixa_modo_simples() + _card_pendencias() + corpo)
     else:
         corpo = _aviso_whatsapp_fora(dono=False) + corpo
     return pagina("Agenda", corpo)
@@ -2282,6 +2329,33 @@ def agenda_presenca(
     return RedirectResponse(destino, status_code=303)
 
 
+@app.post("/agenda/editar")
+def agenda_editar(
+    id: int = Form(...), nome_cliente: str = Form(""), nova_data: str = Form(""),
+    nova_hora: str = Form(""), servico: str = Form(""), barbeiro: str = Form(""),
+    data_volta: str = Form(""), user: dict[str, Any] = Depends(autenticar),
+):
+    ag = _agendamento_permitido(user, id)  # barbeiro só mexe nos próprios horários
+    destino = f"/?data={quote(data_volta)}" if data_volta else "/"
+    if ag is None:
+        return RedirectResponse(destino + ("&" if "?" in destino else "?") + "erro="
+                                + quote("Horário não encontrado."), status_code=303)
+    # barbeiro não pode passar o horário para outro profissional
+    if user.get("papel") == "barbeiro":
+        barbeiro = (user.get("barbeiro_nome") or "").strip()
+    try:
+        agenda.editar_agendamento(
+            id, nome_cliente=nome_cliente, data=nova_data or None, hora=nova_hora or None,
+            servico=servico or None, barbeiro=barbeiro or None,
+        )
+    except agenda.ErroAgenda as exc:
+        sep = "&" if "?" in destino else "?"
+        return RedirectResponse(f"{destino}{sep}erro=" + quote(str(exc).split(" Consulte ")[0]),
+                                status_code=303)
+    sep = "&" if "?" in destino else "?"
+    return RedirectResponse(f"{destino}{sep}ok=marcado", status_code=303)
+
+
 @app.post("/agenda/presenca-lote")
 def agenda_presenca_lote(data: str = Form(""), user: dict[str, Any] = Depends(autenticar)):
     """Marca 'atendeu' em todos os pendentes que o usuário pode ver (barbeiro: só os dele)."""
@@ -2385,6 +2459,20 @@ def _faixa_modo_simples() -> str:
         return ""
     return ('<a class="resgate-chip modo-simples" href="/salao">Modo simples: sem chave Gemini o bot usa só '
             'respostas prontas · colar chave</a>')
+
+
+def _faixa_atendimento_agenda() -> str:
+    """Aviso visível na Agenda quando o bot está pausado ou fora do horário de atendimento."""
+    try:
+        if tenancy.salao_id(obrigatorio=False) is None:
+            return ""
+        ativo, motivo = autonomia.bot_ativo_agora()
+    except Exception:  # noqa: BLE001
+        return ""
+    if ativo:
+        return ""
+    return (f'<a class="resgate-chip resgate-off" href="/configuracoes#atendimento-bot">'
+            f'Bot em silêncio — {e(motivo)}. As mensagens ficam no WhatsApp. Tocar para mudar</a>')
 
 
 def _faixa_resgate_agenda() -> str:
@@ -3679,6 +3767,7 @@ def ver_configuracoes(
     fal = autonomia.falta()
     clube = autonomia.clube()
     fu = autonomia.followup()
+    atend = autonomia.atendimento()
     msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
     if erro:
         msg = f'<p class="erro">{e(erro)}</p>'
@@ -3742,6 +3831,38 @@ def ver_configuracoes(
         },
         ensure_ascii=False,
     )
+    # --- "Quando o bot atende": pausa + horário por dia ---
+    _ativo_now, _motivo_now = autonomia.bot_ativo_agora()
+    estado_atend = _estado(_ativo_now, "Atendendo", "Em silêncio")
+    pausado_val = e((atend.get("pausado_ate") or "").strip())
+    usar_horario_chk = "checked" if atend.get("usar_horario") else ""
+    _pausa_dt = autonomia.pausado_ate_dt()
+    aviso_pausa = (
+        f'<p class=vazio>Pausado até <b>{e(_pausa_dt.strftime("%d/%m às %H:%M"))}</b>. '
+        'Apague o campo e salve para voltar a atender agora.</p>'
+        if _pausa_dt and _ativo_now is False and "pausado" in _motivo_now else
+        (f'<p class=vazio>Pausa marcada para {e(_pausa_dt.strftime("%d/%m às %H:%M"))}.</p>'
+         if _pausa_dt else "")
+    )
+    _por_dia_atend = atend.get("por_dia") or {}
+    _linhas_atend = ""
+    for _i, _nome_d in enumerate(agenda.DIAS_SEMANA):
+        _faixa = _por_dia_atend.get(str(_i))
+        _liga = _faixa is None or (str(_faixa).strip() != "")
+        _ab, _fe = "09:00", "19:00"
+        if _faixa and "-" in str(_faixa):
+            _p = str(_faixa).split("-", 1)
+            _ab = (_p[0].strip()[:5] or "09:00")
+            _fe = (_p[1].strip()[:5] or "19:00")
+        _chk = " checked" if _liga else ""
+        _linhas_atend += (
+            f'<div class="hora-dia"><span class="dia-nome">{e(_nome_d)}</span>'
+            f'<label class="chk-fechado"><input type=checkbox name="at_dia_{_i}" value=1{_chk}> Atende</label>'
+            f'<input type=time name="at_abre_{_i}" value="{_ab}" aria-label="Abre {e(_nome_d)}">'
+            f'<input type=time name="at_fecha_{_i}" value="{_fe}" aria-label="Fecha {e(_nome_d)}"></div>'
+        )
+    dias_atend = _linhas_atend
+
     corpo = f"""
     <section class="page-head">
       <span class="eyebrow">AUTONOMIA</span>
@@ -3984,6 +4105,23 @@ def ver_configuracoes(
         <button type=submit>Salvar automações</button>
       </div>
     </form>
+
+    <div class="card" id="atendimento-bot">
+      <h2>Quando o bot atende {estado_atend}</h2>
+      <p class=vazio>Por padrão o bot responde a qualquer hora. Aqui você pode pausar até uma data
+      (feriado/férias) e definir um horário de atendimento por dia. Fora disso ele fica em silêncio —
+      as mensagens continuam no seu WhatsApp para você ver depois.</p>
+      <form method=post action=/configuracoes/atendimento class=stack-form>
+        <label>Pausar o atendimento até (deixe em branco para não pausar)</label>
+        <input type="datetime-local" name="pausado_ate" value="{pausado_val}">
+        {aviso_pausa}
+        <label class=toggle-row style="margin-top:12px"><input type=checkbox name=usar_horario value=1
+          {usar_horario_chk}> Usar horário de atendimento por dia</label>
+        <p class=vazio>Se desligado, o bot atende o dia todo (quando não estiver pausado).</p>
+        <div class="atend-dias">{dias_atend}</div>
+        <button type=submit>Salvar atendimento</button>
+      </form>
+    </div>
     {bloco_teste}
     <script>
     (function () {{
@@ -4029,6 +4167,26 @@ def ver_configuracoes(
     </script>
     """
     return pagina("Automações", corpo)
+
+
+@app.post("/configuracoes/atendimento", dependencies=[Depends(autenticar_dono)])
+async def salvar_atendimento_bot(request: Request):
+    form = await request.form()
+    por_dia = {}
+    for i in range(7):
+        if form.get(f"at_dia_{i}") in ("1", "on", "true"):
+            ab = (form.get(f"at_abre_{i}") or "").strip()[:5]
+            fe = (form.get(f"at_fecha_{i}") or "").strip()[:5]
+            por_dia[str(i)] = f"{ab}-{fe}" if ab and fe and ab < fe else ""
+        else:
+            por_dia[str(i)] = ""  # dia desligado
+    pausado = (form.get("pausado_ate") or "").strip().replace(" ", "T")[:16]
+    autonomia.salvar_atendimento({
+        "pausado_ate": pausado,
+        "usar_horario": form.get("usar_horario") in ("1", "on", "true"),
+        "por_dia": por_dia,
+    })
+    return RedirectResponse("/configuracoes?ok=1#atendimento-bot", status_code=303)
 
 
 @app.post("/configuracoes", dependencies=[Depends(autenticar_dono)])

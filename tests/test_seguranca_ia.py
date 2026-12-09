@@ -588,3 +588,108 @@ def test_barbeiro_marca_presenca_escopada_ao_proprio(monkeypatch):
     # buscou escopado ao próprio nome e marcou como barbeiro
     assert pedidos["barbeiro"] == "Rafael"
     assert marcados == [(7, "veio", "barbeiro")]
+
+
+def test_dono_edita_nome_e_horario(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    a = agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
+    c = _login_painel(TestClient(painel.app))
+    # renomeia e muda a hora
+    r = _post(c, "/agenda/editar", {
+        "id": str(a["id"]), "nome_cliente": "Ana Paula", "nova_data": SABADO,
+        "nova_hora": "15:00", "servico": "Corte", "barbeiro": "Rafael", "data_volta": SABADO,
+    }, follow_redirects=False)
+    assert r.status_code == 303 and "ok=marcado" in r.headers["location"]
+    futuros = agenda.agendamentos_futuros(TEL)
+    assert any(f["hora"] == "15:00" for f in futuros)
+    # o nome novo aparece na agenda
+    assert "Ana Paula" in c.get(f"/?data={SABADO}").text
+
+
+def test_barbeiro_edita_so_os_seus_e_nao_repassa(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    dono = _login_painel(TestClient(painel.app))
+    _post(dono, "/profissionais/acesso",
+          data={"barbeiro_nome": "Rafael", "username": "rafa", "senha": "rafa12"})
+    meu = agenda.agendar(TEL, "Cli", SABADO, "10:00", "Corte", "Rafael")
+    alheio = agenda.agendar("5575999000444", "Outro", SABADO, "10:00", "Corte", "Diego")
+
+    barb = TestClient(painel.app)
+    barb.get("/login")
+    _post(barb, "/login", data={"username": "rafa", "senha": "rafa12", "next": "/"})
+    barb.get("/")
+    # edita o próprio: ok, mas tentar jogar para Diego é ignorado (continua Rafael)
+    _post(barb, "/agenda/editar", {
+        "id": str(meu["id"]), "nome_cliente": "Cli Editado", "nova_data": SABADO,
+        "nova_hora": "16:00", "servico": "Corte", "barbeiro": "Diego", "data_volta": SABADO,
+    })
+    futuros = [f for f in agenda.agendamentos_futuros(TEL)]
+    assert futuros and futuros[0]["barbeiro"] == "Rafael"  # não repassou
+    # editar horário de outro profissional: 403
+    r = _post(barb, "/agenda/editar", {
+        "id": str(alheio["id"]), "nome_cliente": "Hack", "data_volta": SABADO,
+    }, follow_redirects=False)
+    assert r.status_code == 403
+    assert agenda.obter_agendamento(alheio["id"])["nome_cliente"] == "Outro"
+
+
+def test_bot_pausado_ate_data_fica_em_silencio(monkeypatch):
+    from barbearia import atendente, autonomia
+    at = atendente.Atendente(FakeIA([]))
+    # pausa até depois de AGORA (ambiente = 2026-11-19 10:00)
+    autonomia.salvar_atendimento({"pausado_ate": "2026-11-20T09:00", "usar_horario": False, "por_dia": {}})
+    assert at.responder("5575911112222", "oi") == []
+    ativo, motivo = autonomia.bot_ativo_agora()
+    assert ativo is False and "pausado" in motivo
+    # despausar volta a atender
+    autonomia.salvar_atendimento({"pausado_ate": "", "usar_horario": False, "por_dia": {}})
+    assert autonomia.bot_ativo_agora()[0] is True
+
+
+def test_bot_horario_por_dia(monkeypatch):
+    from barbearia import autonomia
+    # AGORA = quinta (weekday 3) 10:00
+    autonomia.salvar_atendimento({"pausado_ate": "", "usar_horario": True,
+                                  "por_dia": {"3": "11:00-19:00"}})
+    assert autonomia.bot_ativo_agora()[0] is False  # 10:00 < 11:00
+    autonomia.salvar_atendimento({"pausado_ate": "", "usar_horario": True,
+                                  "por_dia": {"3": "09:00-19:00"}})
+    assert autonomia.bot_ativo_agora()[0] is True
+    # dia desligado
+    autonomia.salvar_atendimento({"pausado_ate": "", "usar_horario": True, "por_dia": {"3": ""}})
+    assert autonomia.bot_ativo_agora()[0] is False
+
+
+def test_dono_sempre_responde_mesmo_pausado():
+    from barbearia import atendente, autonomia, db
+    autonomia.salvar_atendimento({"pausado_ate": "2026-12-31T23:59", "usar_horario": False, "por_dia": {}})
+    db.salvar_config("telefone_dono", "5575900000000")
+    monkey_dono = "5575900000000"
+    at = atendente.Atendente(FakeIA([{"parts": [{"text": "oi dono"}]}]))
+    # dono manda # comando — não deve ser barrado pela pausa
+    out = at.responder(monkey_dono, "# status")
+    assert isinstance(out, list)
+
+
+def test_salvar_atendimento_pela_tela(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia
+    c = _login_painel(TestClient(painel.app))
+    r = _post(c, "/configuracoes/atendimento", {
+        "pausado_ate": "2026-11-25T08:00", "usar_horario": "1",
+        "at_dia_3": "1", "at_abre_3": "09:00", "at_fecha_3": "18:00",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    cfg = autonomia.atendimento()
+    assert cfg["pausado_ate"] == "2026-11-25T08:00" and cfg["usar_horario"] is True
+    assert cfg["por_dia"]["3"] == "09:00-18:00" and cfg["por_dia"]["0"] == ""
+    assert "Quando o bot atende" in c.get("/configuracoes").text
