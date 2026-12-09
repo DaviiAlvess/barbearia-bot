@@ -87,8 +87,9 @@ Nunca reaproveite o virtual host genérico do Condo sem o `handle` separado.
 cd ~/barbearia-bot
 docker compose ps
 docker compose logs -f bot
-docker compose restart
-docker compose pull && docker compose up -d --build   # atualizar
+docker compose restart bot painel   # NÃO reinicie a evolution à toa: derruba todas as sessões do WhatsApp
+git pull && docker compose up -d --build bot painel   # atualizar sem mexer na Evolution
+# NUNCA use `docker compose down -v` (apaga as sessões do WhatsApp e exige QR de todos os salões)
 ~/barbearia-bot/deploy/backup.sh                      # backup manual
 ```
 
@@ -127,3 +128,15 @@ barbergestao.universalizeautomacao.com.br {
 ```
 
 Depois: `sudo systemctl reload caddy` (ou `docker exec <caddy> caddy reload --config /etc/caddy/Caddyfile`).
+
+## WhatsApp caindo? Como investigar
+
+```bash
+docker compose logs --since 72h evolution | grep -iE 'close|logged|conflict|440|401|405|428|515|stream errored' | tail -100
+docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' $(docker compose ps -q)
+docker stats --no-stream
+```
+- `OOMKilled=true` ou muitos Restarts na evolution → falta memória: suba `EVOLUTION_MEM_LIMIT` (ex.: `2g`) e `EVOLUTION_HEAP_MB` (ex.: `1536`) no `.env`.
+- `conflict` / `440` → o mesmo número está aberto em outro lugar (WhatsApp Web, outro aparelho ou outro salão com o mesmo celular).
+- `401` / `loggedOut` → o WhatsApp desvinculou o aparelho: só aí é preciso escanear o QR de novo.
+- Na tela **WhatsApp** do painel há o histórico de quedas e o motivo.

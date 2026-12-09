@@ -50,6 +50,8 @@ services:
       - QRCODE_LIMIT=30
       - DEL_INSTANCE=false
       - WEBHOOK_GLOBAL_ENABLED=false
+      # heap do Node abaixo do limite do container: coleta lixo antes de o kernel matar (OOM derruba TODAS as sessões)
+      - NODE_OPTIONS=--max-old-space-size=${EVOLUTION_HEAP_MB:-896}
     volumes:
       - evolution_instances:/evolution/instances
     # Só rede interna do compose — não publica porta na VPS
@@ -58,7 +60,7 @@ services:
     depends_on:
       evolution-db:
         condition: service_healthy
-    mem_limit: 768m
+    mem_limit: ${EVOLUTION_MEM_LIMIT:-1280m}
 
   bot:
     build: .

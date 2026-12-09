@@ -107,6 +107,16 @@ CREATE INDEX IF NOT EXISTS idx_ag_salao_telefone ON agendamentos (salao_id, tele
 
 {_DDL_CONVERSAS};
 
+CREATE TABLE IF NOT EXISTS wa_eventos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    salao_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    estado TEXT NOT NULL,
+    motivo TEXT NOT NULL DEFAULT '',
+    detalhe TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wa_ev ON wa_eventos (salao_id, id);
+
 CREATE TABLE IF NOT EXISTS sinalizacoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     salao_id INTEGER NOT NULL DEFAULT 1,
@@ -1934,3 +1944,57 @@ def contar_sinalizacoes_novas() -> int:
 def marcar_sinalizacoes_vistas() -> None:
     with conexao() as con:
         con.execute("UPDATE sinalizacoes SET visto = 1 WHERE salao_id = ?", (_sid(),))
+
+
+# ---------- histórico de conexão do WhatsApp (quando e por que caiu) ----------
+def registrar_wa_evento(salao_id: int, estado: str, motivo: str = "", detalhe: str = "") -> None:
+    """Grava mudança de estado. Ignora repetição do mesmo estado em sequência. Nunca levanta."""
+    import time as _t
+    try:
+        with conexao() as con:
+            ult = con.execute(
+                "SELECT estado, motivo, ts FROM wa_eventos WHERE salao_id = ? ORDER BY id DESC LIMIT 1",
+                (int(salao_id),),
+            ).fetchone()
+            if ult and ult["estado"] == estado and (ult["motivo"] or "") == (motivo or ""):
+                return
+            con.execute(
+                "INSERT INTO wa_eventos (salao_id, ts, estado, motivo, detalhe) VALUES (?, ?, ?, ?, ?)",
+                (int(salao_id), _t.time(), (estado or "")[:30], (motivo or "")[:80], (detalhe or "")[:200]),
+            )
+            con.execute(
+                """DELETE FROM wa_eventos WHERE salao_id = ? AND id NOT IN
+                   (SELECT id FROM wa_eventos WHERE salao_id = ? ORDER BY id DESC LIMIT 200)""",
+                (int(salao_id), int(salao_id)),
+            )
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("Falha ao registrar evento de WhatsApp", exc_info=True)
+
+
+def ultimos_wa_eventos(limite: int = 8) -> list[dict]:
+    with conexao() as con:
+        rows = con.execute(
+            "SELECT * FROM wa_eventos WHERE salao_id = ? ORDER BY id DESC LIMIT ?",
+            (_sid(), max(1, min(int(limite), 100))),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def wa_fora_desde() -> float | None:
+    """Desde quando (timestamp) o WhatsApp está fora; None se o último estado é 'open' ou não há registro."""
+    with conexao() as con:
+        ult = con.execute(
+            "SELECT estado, ts FROM wa_eventos WHERE salao_id = ? ORDER BY id DESC LIMIT 1", (_sid(),),
+        ).fetchone()
+        if not ult or ult["estado"] == "open":
+            return None
+        # início da queda = primeiro evento não-open depois do último open
+        aberto = con.execute(
+            "SELECT id FROM wa_eventos WHERE salao_id = ? AND estado = 'open' ORDER BY id DESC LIMIT 1",
+            (_sid(),),
+        ).fetchone()
+        base = int(aberto["id"]) if aberto else 0
+        primeiro = con.execute(
+            "SELECT ts FROM wa_eventos WHERE salao_id = ? AND id > ? ORDER BY id LIMIT 1", (_sid(), base),
+        ).fetchone()
+    return float(primeiro["ts"]) if primeiro else float(ult["ts"])

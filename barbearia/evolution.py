@@ -427,6 +427,23 @@ def apagar_instancia(instance: str | None = None) -> None:
         log.warning("delete instance: %s", exc)
 
 
+def reiniciar_conexao(instance: str | None = None) -> bool:
+    """Reinicia SÓ o socket da instância (sem logout, sem apagar chaves): a sessão pareada continua válida."""
+    nome = _inst(instance)
+    for metodo in ("POST", "PUT"):
+        try:
+            r = _req(metodo, f"/instance/restart/{nome}", timeout=30)
+        except requests.RequestException as exc:
+            log.warning("restart %s: %s", nome, exc)
+            return False
+        if r.status_code < 300:
+            return True
+        if r.status_code not in (404, 405):
+            log.warning("restart %s -> %s %s", nome, r.status_code, (r.text or "")[:160])
+            return False
+    return False
+
+
 def reiniciar_qr(instance: str | None = None) -> dict:
     """QR novo de verdade: logout + apaga instância + recria + connect.
 
@@ -478,6 +495,12 @@ def status_para_painel(instance: str | None = None) -> dict:
 
     if st == "connecting":
         marcar_connecting(nome)
+
+    if (st or "").lower() in ("close", "closed"):
+        numero = numero_conectado(nome)
+        if numero:  # já pareado: a conexão volta sozinha, o painel não deve disparar connect
+            return {"conectado": False, "temQr": False, "estado": st, "instance": nome,
+                    "pareado": True, "numero": numero}
 
     b64, idade = obter_qr_base64(nome)
     return {
@@ -534,15 +557,9 @@ def enviar_texto(numero: str, texto: str, instance: str | None = None) -> None:
             # connecting: novo connect() piora o flap; deixa a outbox esperar.
             if (st or "").lower() == "connecting":
                 raise ErroEnvio(ultimo or f"estado={st}")
-            try:
-                # connecting = aguardando QR; connect de novo só atrapalha o scan.
-                if st not in ("open", "connecting"):
-                    conectar(nome)
-                    time.sleep(2.0)
-            except ErroEnvio:
-                raise
-            except Exception:  # noqa: BLE001
-                log.exception("falha ao religar %s", nome)
+            # Quem reconecta é só o watchdog (com espera crescente). Aqui nada de connect:
+            # a mensagem vai para a fila e sai quando a sessão voltar.
+            raise ErroEnvio(ultimo or f"estado={st}")
             time.sleep(0.8 + tentativa)
             continue
         break

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
 import time
 from typing import Any
 
@@ -32,57 +33,127 @@ def _erro_conexao(exc: BaseException) -> bool:
     ) or "close" in baixo
 
 
-def garantir_conexao(instance: str) -> str:
-    """Garante estado open quando possível. Retorna o estado atual.
+# Espera entre tentativas de religar uma sessão que caiu (segundos). Religar demais derruba a
+# sessão: o WhatsApp vê dois sockets com as mesmas chaves e desconecta um (conflito 440).
+_ESPERA_RELIGAR = (45, 120, 300, 900, 1800)
+_religar: dict[str, dict[str, float]] = {}
+_ultimo_estado: dict[str, str] = {}
+_trava_religar = threading.Lock()
 
-    Em ``connecting`` recente: mantém o QR (não invalida). Se ficou preso
-    (>~8 min) sem abrir, reinicia a sessão — senão o bot para de mandar msg.
+
+def _salao_da_instance(instance: str) -> int | None:
+    try:
+        from barbearia import contas
+        sid = contas.salao_da_instance(instance)
+        return int(sid) if sid else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _registrar_transicao(instance: str, st: str) -> None:
+    """Guarda no histórico só quando o estado muda (para a tela mostrar quando e por que caiu)."""
+    st = (st or "").lower()
+    if not st or _ultimo_estado.get(instance) == st:
+        return
+    anterior = _ultimo_estado.get(instance)
+    _ultimo_estado[instance] = st
+    if anterior is None and st == "open":
+        return  # boot normal, nada a contar
+    sid = _salao_da_instance(instance)
+    if sid:
+        db.registrar_wa_evento(sid, st, "watchdog")
+
+
+def _pareado(instance: str) -> bool:
+    """A sessão já foi pareada alguma vez (tem número)? Então só precisa religar, não de QR novo."""
+    try:
+        return bool(evo.numero_conectado(instance) or db.wa_conectado_salvo())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _pode_religar(instance: str) -> bool:
+    with _trava_religar:
+        info = _religar.setdefault(instance, {"tent": 0.0, "prox": 0.0})
+        return time.time() >= info["prox"]
+
+
+def _religar_sessao(instance: str, st: str) -> None:
+    """UM restart do socket (sem logout, sem apagar nada), com espera crescente entre tentativas."""
+    with _trava_religar:
+        info = _religar.setdefault(instance, {"tent": 0.0, "prox": 0.0})
+        agora = time.time()
+        if agora < info["prox"]:
+            return
+        info["tent"] += 1
+        n = int(info["tent"])
+        info["prox"] = agora + _ESPERA_RELIGAR[min(n - 1, len(_ESPERA_RELIGAR) - 1)]
+    log.warning("WhatsApp %s em %s — reiniciando só a conexão (tentativa %s, sem logout)", instance, st, n)
+    sid = _salao_da_instance(instance)
+    if sid:
+        db.registrar_wa_evento(sid, "religando", f"tentativa {n}", st)
+        if n == 3:
+            db.registrar_wa_evento(sid, "alerta", "não voltou sozinho", "olhe a tela WhatsApp")
+    try:
+        evo.reiniciar_conexao(instance)
+        time.sleep(1.5)
+    except Exception:  # noqa: BLE001
+        log.exception("reiniciar_conexao %s", instance)
+
+
+def garantir_conexao(instance: str) -> str:
+    """Devolve o estado atual e, se a sessão caiu, tenta religar COM CUIDADO.
+
+    Regras (aprendidas com as quedas): nunca faz logout nem apaga a instância sozinho — isso
+    desvincula o aparelho e exige QR novo. Sessão já pareada que oscila volta sozinha: no máximo
+    um restart do socket, com espera crescente (45 s, 2 min, 5 min, 15 min, 30 min). QR novo
+    só quando o dono pede ou quando o WhatsApp avisa que desconectou de verdade (401).
     """
     st = evo.estado_conexao(instance)
-    if st == "open":
+    _registrar_transicao(instance, st)
+    baixo = (st or "").lower()
+    if baixo == "open":
         evo.limpar_connecting(instance)
+        _religar.pop(instance, None)
         return st
-    if (st or "").lower() == "connecting":
+    if baixo == "unknown":  # Evolution fora do ar: religar a sessão não adianta
+        log.warning("Evolution não respondeu para %s", instance)
+        return st
+    if baixo == "connecting":
         evo.marcar_connecting(instance)
-        b64, _idade = evo.obter_qr_base64(instance)
-        if not b64:
-            # Sem QR no volume compartilhado: um connect para o painel enxergar
-            try:
-                b64, _ = evo.obter_qr_base64(instance, forcar=True)
-            except Exception:  # noqa: BLE001
-                log.exception("connect QR %s", instance)
-        if evo.connecting_travado(instance):
-            log.warning("WhatsApp %s preso em connecting — reiniciando sessão/QR", instance)
-            try:
-                evo.reiniciar_qr(instance)
-                time.sleep(1.5)
-            except Exception:  # noqa: BLE001
-                log.exception("reiniciar_qr %s", instance)
-            return evo.estado_conexao(instance)
-        log.info(
-            "WhatsApp %s connecting%s — aguarda pareamento",
-            instance, " com QR" if b64 else "",
-        )
+        if _pareado(instance):
+            # já pareada = está reconectando sozinha; só intervém se demorar demais
+            if evo.connecting_travado(instance, limite_seg=180):
+                _religar_sessao(instance, st)
+            else:
+                log.info("WhatsApp %s reconectando — aguarda", instance)
+            return st
+        b64, _idade = evo.obter_qr_base64(instance)  # nunca pareada: mantém o QR atualizado
+        log.info("WhatsApp %s aguardando pareamento%s", instance, " (QR pronto)" if b64 else "")
         return st
-    if st == "missing":
+    if baixo == "missing":
         try:
             evo.garantir_instancia(instance)
         except Exception:  # noqa: BLE001
             log.exception("garantir_instancia %s", instance)
             return evo.estado_conexao(instance)
         st = evo.estado_conexao(instance)
-        if st == "open" or (st or "").lower() == "connecting":
-            if (st or "").lower() == "connecting":
-                evo.marcar_connecting(instance)
-                with contextlib.suppress(Exception):
-                    evo.obter_qr_base64(instance, forcar=True)
-            return st
-    log.warning("WhatsApp %s em %s — tentando connect", instance, st)
-    try:
-        evo.obter_qr_base64(instance, forcar=True)
-        time.sleep(1.5)
-    except Exception:  # noqa: BLE001
-        log.exception("connect %s", instance)
+        if (st or "").lower() == "connecting":
+            evo.marcar_connecting(instance)
+            with contextlib.suppress(Exception):
+                evo.obter_qr_base64(instance, forcar=True)
+        return st
+    # close / closed / refused…
+    if _pareado(instance):
+        _religar_sessao(instance, st)
+    elif _pode_religar(instance):
+        with _trava_religar:
+            _religar[instance] = {"tent": _religar.get(instance, {}).get("tent", 0.0) + 1,
+                                  "prox": time.time() + 60}
+        try:
+            evo.obter_qr_base64(instance, forcar=True)  # nunca pareada: precisa de um QR para o dono escanear
+        except Exception:  # noqa: BLE001
+            log.exception("connect %s", instance)
     return evo.estado_conexao(instance)
 
 
@@ -198,8 +269,7 @@ def drenar_fila(salao_id: int, instance: str) -> int:
             # Oscilação: adia sem queimar tentativa (senão a outbox morre em 12 flaps).
             if _erro_conexao(exc):
                 db.adiar_envio(int(item["id"]), str(exc), delay_seg=8.0)
-                garantir_conexao(inst)
-                break
+                break  # o próximo ciclo do watchdog cuida da conexão (um dono só)
             db.marcar_envio_falha(int(item["id"]), str(exc))
         except Exception as exc:  # noqa: BLE001
             db.marcar_envio_falha(int(item["id"]), str(exc))

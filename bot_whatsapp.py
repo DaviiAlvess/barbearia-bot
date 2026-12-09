@@ -314,7 +314,23 @@ def tratar_mensagem(payload: dict) -> None:
         if ev in ("CONNECTION_UPDATE", "CONNECTIONUPDATE", "CONNECTION_UPDATE"):
             if not salao_id:
                 return
-            log.warning("CONNECTION_UPDATE salão %s instance=%s", salao_id, instance)
+            dados = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            estado_wh = str(dados.get("state") or "").lower()
+            motivo_wh = str(dados.get("statusReason") or "")
+            log.warning("CONNECTION_UPDATE salão %s instance=%s state=%s reason=%s",
+                        salao_id, instance, estado_wh or "?", motivo_wh or "-")
+            if estado_wh:
+                texto_motivo = {
+                    "401": "WhatsApp desvinculou o aparelho (precisa de QR novo)",
+                    "440": "WhatsApp aberto em outro lugar (conflito)",
+                    "428": "conexão fechada pelo WhatsApp",
+                    "515": "reinício pedido pelo WhatsApp",
+                }.get(motivo_wh, motivo_wh)
+                db.registrar_wa_evento(int(salao_id), estado_wh, texto_motivo, "webhook")
+            if estado_wh and estado_wh != "open":
+                # Quem religar é o watchdog, com espera. Webhook mandando connect na hora em que o
+                # próprio WhatsApp reconecta cria sockets duplicados e piora a queda.
+                return
             token = tenancy.definir_salao(int(salao_id))
             try:
                 from barbearia import autonomia
@@ -433,8 +449,9 @@ async def lifespan(_app: FastAPI):
                 evo.garantir_instancia(instance)
                 st = evo.estado_conexao(instance)
                 log.info("Salão %s instance=%s estado=%s", sid, instance, st)
-                # connecting = QR já ativo; connect de novo troca o código.
-                if st not in ("open", "connecting"):
+                # connecting = QR já ativo; sessão pareada em close volta sozinha (a Evolution
+                # reabre as sessões no boot). connect só para instância que nunca pareou.
+                if st not in ("open", "connecting") and not evo.numero_conectado(instance):
                     evo.conectar(instance)
             except Exception:  # noqa: BLE001
                 log.exception("Falha ao preparar instância do salão %s (%s)", sid, instance)

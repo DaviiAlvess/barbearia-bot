@@ -541,23 +541,100 @@ def test_garantir_conexao_nao_religar_em_connecting(monkeypatch):
     assert reset["n"] == 0
 
 
-def test_garantir_conexao_reinicia_connecting_travado(monkeypatch):
-    """Connecting eterno sem abrir → reinicia sessão (senão nunca manda msg)."""
+def test_garantir_conexao_nunca_faz_logout_nem_apaga_sozinho(monkeypatch):
+    """Connecting eterno NÃO apaga a sessão: no máximo um restart do socket (sem logout)."""
     from barbearia import evolution as evo
     from barbearia import operacao
 
     evo._qr_cache.clear()
     evo._connecting_desde.clear()
-    evo._cache_qr_set("barbearia", "data:image/png;base64,QQ==")
-    reset = {"n": 0}
+    operacao._religar.clear()
+    chamadas = {"qr": 0, "logout": 0, "delete": 0, "restart": 0}
     monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "connecting")
+    monkeypatch.setattr(operacao.evo, "numero_conectado", lambda instance=None: "5575999990000")  # já pareada
     monkeypatch.setattr(operacao.evo, "connecting_travado", lambda instance=None, **k: True)
+    monkeypatch.setattr(operacao.evo, "reiniciar_qr", lambda instance=None: chamadas.__setitem__("qr", 1))
+    monkeypatch.setattr(operacao.evo, "logout", lambda instance=None: chamadas.__setitem__("logout", 1))
+    monkeypatch.setattr(operacao.evo, "apagar_instancia", lambda instance=None: chamadas.__setitem__("delete", 1))
     monkeypatch.setattr(
-        operacao.evo, "reiniciar_qr",
-        lambda instance=None: reset.__setitem__("n", reset["n"] + 1) or {"base64": "x"},
+        operacao.evo, "reiniciar_conexao",
+        lambda instance=None: chamadas.__setitem__("restart", chamadas["restart"] + 1) or True,
     )
+    monkeypatch.setattr(operacao.time, "sleep", lambda s: None)
     assert operacao.garantir_conexao("barbearia") == "connecting"
-    assert reset["n"] == 1
+    assert operacao.garantir_conexao("barbearia") == "connecting"  # 2º tick: ainda dentro da espera
+    assert chamadas["restart"] == 1  # um só restart, depois espera crescente
+    assert chamadas["qr"] == chamadas["logout"] == chamadas["delete"] == 0
+
+
+def test_garantir_conexao_close_pareado_espera_antes_de_religar(monkeypatch):
+    from barbearia import operacao
+
+    operacao._religar.clear()
+    restarts = []
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "close")
+    monkeypatch.setattr(operacao.evo, "numero_conectado", lambda instance=None: "5575999990000")
+    monkeypatch.setattr(operacao.evo, "reiniciar_conexao", lambda instance=None: restarts.append(1) or True)
+    monkeypatch.setattr(operacao.evo, "conectar",
+                        lambda instance=None: (_ for _ in ()).throw(AssertionError("não connect")))
+    monkeypatch.setattr(operacao.time, "sleep", lambda s: None)
+    for _ in range(5):
+        operacao.garantir_conexao("barbearia")
+    assert len(restarts) == 1
+    operacao._religar["barbearia"]["prox"] = 0  # passou a espera
+    operacao.garantir_conexao("barbearia")
+    assert len(restarts) == 2
+
+
+def test_webhook_connection_update_close_nao_religa_na_hora(monkeypatch):
+    """Queda avisada pelo webhook: só registra (quando e por quê). Quem religar é o watchdog, com espera."""
+    import bot_whatsapp
+    from barbearia import operacao
+
+    chamado = []
+    monkeypatch.setattr(operacao, "ciclo_salao", lambda salao: chamado.append(salao))
+    monkeypatch.setattr(bot_whatsapp.contas, "salao_da_instance", lambda inst: 1)
+    bot_whatsapp.tratar_mensagem({"event": "connection.update", "instance": "barbearia",
+                                  "data": {"instance": "barbearia", "state": "close", "statusReason": 440}})
+    assert chamado == []
+    ev = db.ultimos_wa_eventos(3)
+    assert ev and ev[0]["estado"] == "close" and "conflito" in ev[0]["motivo"]
+    assert db.wa_fora_desde() is not None
+    # voltou: aí sim drena a fila
+    bot_whatsapp.tratar_mensagem({"event": "connection.update", "instance": "barbearia",
+                                  "data": {"instance": "barbearia", "state": "open", "statusReason": 200}})
+    assert chamado and db.wa_fora_desde() is None
+
+
+def test_painel_whatsapp_pareado_reconectando_nao_oferece_qr_destrutivo(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import painel
+    monkeypatch.setattr(painel.evo, "estado_conexao", lambda instance=None: "close")
+    monkeypatch.setattr(painel.evo, "numero_conectado", lambda instance=None: "5575999990000")
+    monkeypatch.setattr(painel.evo, "conectar",
+                        lambda instance=None: (_ for _ in ()).throw(AssertionError("painel não faz connect")))
+    cli = _login_painel(TestClient(painel.app))
+    html = cli.get("/whatsapp").text
+    assert "Reconectando" in html and "Não precisa fazer" in html
+    assert "Tentar religar agora" in html
+    assert "confirm(" in html  # QR novo só com confirmação, escondido
+    r = _post(cli, "/whatsapp/reconectar", follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_aviso_na_agenda_se_whatsapp_fora_mais_de_5_min(monkeypatch):
+    import time as _t
+
+    from fastapi.testclient import TestClient
+
+    import painel
+    db.registrar_wa_evento(1, "open", "webhook")
+    db.registrar_wa_evento(1, "close", "WhatsApp aberto em outro lugar (conflito)")
+    cli = _login_painel(TestClient(painel.app))
+    assert "WhatsApp fora do ar" not in cli.get("/").text  # acabou de cair
+    monkeypatch.setattr(db, "wa_fora_desde", lambda: _t.time() - 600)
+    assert "WhatsApp fora do ar" in cli.get("/").text
 
 
 def test_fila_envio_outbox_nao_duplica_e_marca_ok(monkeypatch):

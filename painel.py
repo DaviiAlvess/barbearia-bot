@@ -1921,7 +1921,7 @@ def ver_agenda(data: str | None = None, ok: str | None = None, erro: str | None 
         </div>"""
     corpo = _card_presenca(user, d) + corpo
     if user.get("papel") == "dono":
-        corpo = _card_pendencias() + corpo
+        corpo = _aviso_whatsapp_fora() + _card_pendencias() + corpo
     return pagina("Agenda", corpo)
 
 
@@ -4945,6 +4945,49 @@ def _instance_whatsapp_atual() -> str:
     return contas.instance_evolution(int(tenancy.salao_id()))
 
 
+def _hora_evento(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%d/%m %H:%M")
+
+
+def _card_historico_wa() -> str:
+    """Quando e por que o WhatsApp caiu — para o dono não precisar adivinhar (nem apertar botão)."""
+    try:
+        itens = db.ultimos_wa_eventos(6)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not itens:
+        return ""
+    rot = {"open": "Conectou", "close": "Caiu", "connecting": "Reconectando", "religando": "Tentando religar",
+           "alerta": "Não voltou sozinho"}
+    linhas = "".join(
+        f"<li><b>{e(rot.get(i['estado'], i['estado']))}</b>"
+        f"<small> {e(_hora_evento(i['ts']))}"
+        f"{(' · ' + e(i['motivo'])) if i['motivo'] and i['motivo'] != 'watchdog' else ''}</small></li>"
+        for i in itens
+    )
+    return (
+        '<div class="card"><h3>Últimas conexões</h3>'
+        f'<ul class="sinal-lista">{linhas}</ul></div>'
+    )
+
+
+def _aviso_whatsapp_fora() -> str:
+    """Faixa na Agenda se o WhatsApp está fora há mais de 5 minutos."""
+    try:
+        if tenancy.salao_id(obrigatorio=False) is None:
+            return ""
+        desde = db.wa_fora_desde()
+    except Exception:  # noqa: BLE001
+        return ""
+    if not desde or time.time() - desde < 300:
+        return ""
+    return (
+        '<div class="card" style="border-left:4px solid #c0392b"><h3>WhatsApp fora do ar</h3>'
+        f'<p>Desde {e(_hora_evento(desde))}. O bot tenta religar sozinho; as mensagens ficam na fila '
+        'e saem quando voltar. <a class="text-link" href="/whatsapp">Ver conexão</a></p></div>'
+    )
+
+
 @app.get("/whatsapp", dependencies=[Depends(autenticar_dono)])
 def ver_whatsapp(ok: str | None = None):
     """Status + QR do WhatsApp deste salão (instância Evolution própria)."""
@@ -5004,7 +5047,7 @@ def ver_whatsapp(ok: str | None = None):
             <button type=submit class=perigo>Desconectar celular</button>
           </form>
           {tecnico}
-        </div>"""
+        </div>{_card_historico_wa()}"""
         return pagina("WhatsApp", corpo, refresh=30)
 
     aviso_ok = ""
@@ -5033,6 +5076,38 @@ def ver_whatsapp(ok: str | None = None):
         return pagina("WhatsApp", corpo, refresh=8)
 
     estado = (st.get("estado") or "").lower()
+    num_pareado = st.get("numero") or ""
+    if not num_pareado and estado in ("connecting", "close", "closed"):
+        try:
+            num_pareado = evo.numero_conectado(instance) or db.wa_conectado_salvo() or ""
+        except Exception:  # noqa: BLE001
+            num_pareado = ""
+    pareado = bool(st.get("pareado") or num_pareado)
+    if pareado and not st.get("temQr"):
+        num = num_pareado
+        desde = db.wa_fora_desde()
+        quando = f" desde {e(_hora_evento(desde))}" if desde else ""
+        corpo = f"""{topo}{aviso_ok}
+        <div class="card wa-status wa-espera">
+          <span class="wa-ponto"></span>
+          <div><h2>Reconectando{quando}</h2>
+          <p class="wa-numero">{e(_tel_bonito(num)) if num else ""}</p>
+          <p class=vazio>O WhatsApp oscilou e o bot está religando sozinho. <b>Não precisa fazer nada
+          nem escanear QR</b>. As mensagens ficam guardadas e saem quando voltar. Esta página atualiza sozinha.</p>
+          <form method=post action=/whatsapp/reconectar>
+            <button type=submit class="btn-leve">Tentar religar agora</button>
+          </form>
+          <details class="detalhes-tec"><summary>Ainda não voltou depois de muito tempo?</summary>
+            <p class=vazio>Só se o WhatsApp tiver desvinculado o aparelho (aparece “aparelho desconectado”
+            no celular). Isso apaga a sessão e exige escanear um QR novo.</p>
+            <form method=post action=/whatsapp/reiniciar
+             onsubmit="return confirm('Isso desconecta o celular e exige escanear um QR novo. Continuar?')">
+              <button type=submit class=perigo>Gerar QR novo (desconecta)</button>
+            </form>
+          </details>
+          {tecnico}</div>
+        </div>{_card_historico_wa()}{aviso_gemini}"""
+        return pagina("WhatsApp", corpo, refresh=10)
     if estado == "connecting":
         aviso_qr = ("O WhatsApp está quase pronto, mas o QR não apareceu. "
                     "Toque em <b>Gerar QR novo</b> e escaneie em seguida.")
@@ -5062,6 +5137,14 @@ def whatsapp_qr_png():
         content=png, media_type="image/png",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
     )
+
+
+@app.post("/whatsapp/reconectar", dependencies=[Depends(autenticar_dono)])
+def whatsapp_reconectar():
+    """Reinicia só o socket (sem logout): a sessão pareada continua válida."""
+    with contextlib.suppress(Exception):
+        evo.reiniciar_conexao(_instance_whatsapp_atual())
+    return RedirectResponse("/whatsapp", status_code=303)
 
 
 @app.post("/whatsapp/reiniciar", dependencies=[Depends(autenticar_dono)])
