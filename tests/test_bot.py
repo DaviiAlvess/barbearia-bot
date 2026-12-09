@@ -589,21 +589,35 @@ def test_garantir_conexao_close_pareado_espera_antes_de_religar(monkeypatch):
 def test_webhook_connection_update_close_nao_religa_na_hora(monkeypatch):
     """Queda avisada pelo webhook: só registra (quando e por quê). Quem religar é o watchdog, com espera."""
     import bot_whatsapp
-    from barbearia import operacao
+    from barbearia import evolution as evo
 
-    chamado = []
-    monkeypatch.setattr(operacao, "ciclo_salao", lambda salao: chamado.append(salao))
+    drenado = []
+    monkeypatch.setattr(evo, "garantir_webhook", lambda instance=None, **k: True)
+    monkeypatch.setattr(evo, "limpar_connecting", lambda instance=None: None)
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "drenar_fila",
+        lambda sid, instance: drenado.append((sid, instance)) or 0,
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "sincronizar_wa_conectado",
+        lambda instance, salao_id=None: {"trocou": False, "descartados": 0, "wa": ""},
+    )
+    monkeypatch.setattr(
+        bot_whatsapp.operacao, "ciclo_salao",
+        lambda salao: (_ for _ in ()).throw(AssertionError("open não chama ciclo_salao")),
+    )
     monkeypatch.setattr(bot_whatsapp.contas, "salao_da_instance", lambda inst: 1)
     bot_whatsapp.tratar_mensagem({"event": "connection.update", "instance": "barbearia",
                                   "data": {"instance": "barbearia", "state": "close", "statusReason": 440}})
-    assert chamado == []
+    assert drenado == []
     ev = db.ultimos_wa_eventos(3)
     assert ev and ev[0]["estado"] == "close" and "conflito" in ev[0]["motivo"]
     assert db.wa_fora_desde() is not None
-    # voltou: aí sim drena a fila
+    # voltou: aí sim drena a fila (sem connect/ciclo agressivo)
     bot_whatsapp.tratar_mensagem({"event": "connection.update", "instance": "barbearia",
                                   "data": {"instance": "barbearia", "state": "open", "statusReason": 200}})
-    assert chamado and db.wa_fora_desde() is None
+    assert drenado and drenado[0][0] == 1
+    assert db.wa_fora_desde() is None
 
 
 def test_painel_whatsapp_pareado_reconectando_nao_oferece_qr_destrutivo(monkeypatch):
