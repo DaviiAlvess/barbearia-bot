@@ -521,6 +521,8 @@ a.slot:hover{background:var(--navy);color:#fff}
 .qtd-rapida button{padding:8px 12px;font-size:14px}
 .qtd-rapida .repor-form input{width:5.5rem;margin:0;padding:8px 10px}
 .presenca-lote{margin:0 0 10px}
+.alerta-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.alerta-acoes form{margin:0}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
 .presenca-lista,.sinal-lista{list-style:none;margin:10px 0 0;padding:0}
 .presenca-lista li,.sinal-lista li{display:flex;gap:10px;justify-content:space-between;align-items:center;
@@ -2387,15 +2389,43 @@ def agenda_presenca_lote(data: str = Form(""), user: dict[str, Any] = Depends(au
     return RedirectResponse(f"/?data={quote(data)}" if data else "/", status_code=303)
 
 
+def _utc_para_local(txt: str) -> str:
+    """'2026-12-10 16:14:03' (UTC do SQLite) → '10/12 13:14' no fuso do salão."""
+    try:
+        dt = datetime.strptime(str(txt)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        return dt.astimezone(agenda.TZ).strftime("%d/%m %H:%M")
+    except (ValueError, AttributeError):
+        return str(txt)[:16]
+
+
 @app.get("/sinalizadas", dependencies=[Depends(autenticar_dono)])
 def ver_sinalizadas():
     itens = db.listar_sinalizacoes()
     novas = sum(1 for i in itens if not i["visto"])
     if itens:
+        def _acoes_alerta(i: dict) -> str:
+            tel = i.get("telefone") or ""
+            if not tel or i.get("motivo") not in ("Conversa pessoal", "Insistiu em assunto fora da barbearia"):
+                return ""
+            if db.eh_sem_bot(tel):
+                return '<span class="selo">Sem chat</span>'
+            return (
+                '<div class="alerta-acoes">'
+                '<form method=post action=/sem-chat/adicionar>'
+                f'<input type=hidden name=telefone value="{e(tel)}">'
+                '<input type=hidden name=voltar value="/sinalizadas">'
+                '<button class="btn-leve" type=submit>Nunca responder este número</button></form>'
+                '<form method=post action=/sinalizadas/religar>'
+                f'<input type=hidden name=telefone value="{e(tel)}">'
+                '<button class="btn-leve" type=submit>Bot volta a responder</button></form>'
+                '</div>'
+            )
+
         linhas = "".join(
             f'<li class="{"" if i["visto"] else "novo"}"><div><b>{e(i["motivo"])}</b>'
-            f'<small> {e(str(i["criado_em"])[:16])} · {e(_tel_bonito(i["telefone"]) if i["telefone"] else "·")}</small>'
-            f'<div class="trecho">{e(i["trecho"])}</div></div></li>'
+            f'<small> {e(_utc_para_local(i["criado_em"]))} · '
+            f'{e(_tel_bonito(i["telefone"]) if i["telefone"] else "·")}</small>'
+            f'<div class="trecho">{e(i["trecho"])}</div>{_acoes_alerta(i)}</div></li>'
             for i in itens
         )
         miolo = f"<ul class=sinal-lista>{linhas}</ul>"
@@ -2409,7 +2439,8 @@ def ver_sinalizadas():
     <div class=card>
       <h3>Alertas do bot</h3>
       <p class=vazio>O que o filtro do bot barrou ou corrigiu: tentativa de mudar as regras, assunto fora
-      da barbearia, preço ou horário que não existe. Nenhum cliente recebeu a resposta errada.</p>
+      da barbearia, preço ou horário que não existe. Nenhum cliente recebeu a resposta errada.
+      Em conversa pessoal o bot ficou quieto e te avisou: escolha se ele nunca mais responde esse número.</p>
       {botao}{miolo}
     </div>""")
 
@@ -2553,6 +2584,12 @@ def conversas_paradas_chamar(telefone: str = Form(...)):
     _enviar_whats_cliente(telefone, atendente.texto_retomada(telefone))
     db.marcar_followup(telefone, time.time())
     return RedirectResponse("/resgate?ok=" + quote("Mensagem enviada."), status_code=303)
+
+
+@app.post("/sinalizadas/religar", dependencies=[Depends(autenticar_dono)])
+def sinalizadas_religar(telefone: str = Form(...)):
+    db.pausar_bot(telefone, 0)
+    return RedirectResponse("/sinalizadas", status_code=303)
 
 
 @app.post("/sinalizadas/vistas", dependencies=[Depends(autenticar_dono)])
@@ -3984,6 +4021,11 @@ def ver_configuracoes(
           value="{pausa_min}" aria-describedby="ajuda-pausa">
         <p class=vazio id=ajuda-pausa>Agora: <b>{e(_fmt_minutos(pausa_min))}</b>.
         Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
+        <label class=toggle-row style="margin-top:12px"><input type=checkbox name=ia_calar_pessoal value=1
+          {"checked" if ia.get("calar_pessoal", True) else ""}> Conversa pessoal: o bot avisa uma vez e passa pra mim</label>
+        <p class=vazio>Quando alguém escreve sobre assunto seu (escola, família, trabalho) ou insiste em assunto
+        fora da barbearia, o bot manda uma única mensagem dizendo que vai te avisar, fica quieto nesse número
+        por 12h e te manda um aviso. O texto fica em Respostas prontas → "Assunto pessoal".</p>
       </div>
       <div class="card auto-sec" id="funcionamento">
         <h2>Horário de funcionamento</h2>
@@ -4262,6 +4304,7 @@ async def salvar_configuracoes(request: Request):
         "conhecimento": form.get("ia_conhecimento") or "",
         "instrucoes_extras": form.get("ia_extras") or "",
         "pausa_ao_responder_min": form.get("ia_pausa_min") or 30,
+        "calar_pessoal": form.get("ia_calar_pessoal") in ("1", "on"),
         "horarios": horarios,
     })
     autonomia.salvar_lembrete({
@@ -4845,11 +4888,13 @@ def ver_sem_chat(ok: str | None = None, erro: str | None = None):
 
 
 @app.post("/sem-chat/adicionar", dependencies=[Depends(autenticar_dono)])
-def adicionar_sem_chat(telefone: str = Form(...), nome: str = Form("")):
+def adicionar_sem_chat(telefone: str = Form(...), nome: str = Form(""), voltar: str = Form("")):
     try:
         db.adicionar_sem_bot(telefone, nome)
     except ValueError as exc:
         return RedirectResponse("/sem-chat?erro=" + quote(str(exc)), status_code=303)
+    if voltar == "/sinalizadas":
+        return RedirectResponse("/sinalizadas", status_code=303)
     return RedirectResponse("/sem-chat?ok=add", status_code=303)
 
 

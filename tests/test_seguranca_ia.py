@@ -890,3 +890,75 @@ def test_marcacao_por_campanha_fica_sinalizada(monkeypatch):
     # aparece o selo na Agenda do dono
     dono = _login_painel(TestClient(painel.app))
     assert "Campanha</span>" in dono.get("/?data=2026-11-21").text
+
+
+# ---------- conversa pessoal no número do salão ----------
+def _atendente_com_envio():
+    from barbearia import atendente
+    enviados = []
+    ia = FakeIA(["Bom dia! Aqui é o Léo. Qual é o seu nome?"] * 10)
+    at = atendente.Atendente(ia, enviar=lambda t, m: enviados.append((t, m)))
+    return at, ia, enviados
+
+
+def test_conversa_pessoal_bot_se_cala_e_avisa_dono():
+    from barbearia import db
+    db.salvar_config("telefone_dono", "5575900000000")
+    at, ia, enviados = _atendente_com_envio()
+    renata = "5575988776655"
+    # "Vc já concluiu engenharia?" → UMA mensagem dizendo que vai avisar, pausa e avisa o dono
+    out = at.responder(renata, "Vc já concluiu engenharia ?")
+    assert len(out) == 1 and "responsável" in out[0]
+    assert not ia.chamadas  # nem gastou IA
+    assert any(t == "5575900000000" and "não parece ser da barbearia" in m for t, m in enviados)
+    assert any(s["motivo"] == "Conversa pessoal" for s in db.listar_sinalizacoes())
+    # as próximas mensagens também ficam sem resposta (bot pausado nesse número)
+    n_avisos = len(enviados)
+    assert at.responder(renata, "Ah blza") == []
+    assert at.responder(renata, "Davi vou deixar o número do diretor da escola") == []
+    assert len(enviados) == n_avisos  # não fica avisando o dono a cada mensagem
+
+
+def test_cliente_normal_continua_sendo_atendido():
+    at, ia, enviados = _atendente_com_envio()
+    out = at.responder("5575977770000", "Professora aqui, o corte fica quanto?")
+    assert out  # tem pista de barbearia: atende normalmente
+    assert not enviados
+
+
+def test_depois_do_aviso_ok_nao_gera_resposta():
+    from barbearia import db
+    at, ia, enviados = _atendente_com_envio()
+    tel = "5575911223344"
+    # filtro barrou assunto fora (futebol) uma vez → responde o redirecionamento
+    assert at.responder(tel, "quem ganha o jogo do flamengo hoje?")
+    # "ah blz" logo depois: silêncio
+    assert at.responder(tel, "ah blz") == []
+    # insistiu no assunto fora: uma mensagem de repasse, depois silêncio
+    assert len(at.responder(tel, "e o palmeiras?")) == 1
+    assert at.responder(tel, "e o vasco?") == []
+    assert any(s["motivo"] == "Insistiu em assunto fora da barbearia" for s in db.listar_sinalizacoes())
+
+
+def test_calar_pessoal_desligado_mantem_comportamento_antigo():
+    from barbearia import autonomia
+    autonomia.salvar_ia({"calar_pessoal": False})
+    at, ia, enviados = _atendente_com_envio()
+    assert at.responder("5575988776655", "Vc já concluiu engenharia ?")  # IA responde
+    assert not enviados
+
+
+def test_alertas_tem_botoes_para_conversa_pessoal(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    db.registrar_sinalizacao("5575988776655", "Conversa pessoal", "Vc já concluiu engenharia?")
+    db.pausar_bot("5575988776655", __import__("time").time() + 3600)
+    c = _login_painel(TestClient(painel.app))
+    t = c.get("/sinalizadas").text
+    assert "Nunca responder este número" in t and "Bot volta a responder" in t
+    r = _post(c, "/sem-chat/adicionar", {"telefone": "5575988776655", "voltar": "/sinalizadas"},
+              follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/sinalizadas"
+    assert db.eh_sem_bot("5575988776655")

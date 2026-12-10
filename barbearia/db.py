@@ -1995,6 +1995,20 @@ def registrar_sinalizacao(telefone: str, motivo: str, trecho: str = "") -> None:
         logging.getLogger(__name__).warning("Falha ao registrar sinalização", exc_info=True)
 
 
+def sinalizacao_recente(telefone: str, motivos: tuple[str, ...], segundos: int) -> bool:
+    """Já houve sinalização com um desses motivos para esse número nos últimos N segundos?"""
+    if not telefone or not motivos:
+        return False
+    marcas = ",".join("?" for _ in motivos)
+    with conexao() as con:
+        row = con.execute(
+            f"SELECT 1 FROM sinalizacoes WHERE salao_id = ? AND telefone = ? AND motivo IN ({marcas}) "
+            "AND criado_em >= datetime('now', ?) LIMIT 1",
+            (_sid(), telefone, *motivos, f"-{int(segundos)} seconds"),
+        ).fetchone()
+    return bool(row)
+
+
 def listar_sinalizacoes(limite: int = 60) -> list[dict]:
     with conexao() as con:
         rows = con.execute(

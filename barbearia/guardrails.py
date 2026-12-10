@@ -71,6 +71,69 @@ _ASSUNTO_FORA = re.compile(
 )
 
 
+# Conversa pessoal: alguém que conhece o dono escreveu no número do salão (escola, família, trabalho…).
+_PESSOAL = re.compile(
+    r"("
+    r"\b(professor|professora|escola|col[eé]gio|faculdade|universidade|engenharia|tcc|"
+    r"matr[ií]cula|diretor|diretora|coordenador|coordenadora|reitor|boletim|"
+    r"formatura|diploma|est[aá]gio|curr[ií]culo)\b|"
+    r"\bconclu[ií]u\b|\bse\s+formou\b|\bentrevista\s+de\s+emprego\b|"
+    r"\b(sua|seu|tua|teu)\s+(m[aã]e|pai|irm[aã]o?|tia|tio|esposa|mulher|marido|namorad[ao]|"
+    r"filh[ao]|fam[ií]lia|av[oó])\b|"
+    r"\b(igreja|culto|pastor|missa)\b|"
+    r"\blembra\s+de\s+mim\b|\bsalva\s+(o\s+)?meu\s+n[uú]mero\b|"
+    r"\b(vou|vo)\s+(te\s+)?(deixar|passar|mandar)\s+o\s+(n[uú]mero|contato|zap)\b|"
+    r"\b(n[uú]mero|contato|zap)\s+d[oa]\s+(diretor|diretora|professor|professora|coordenador|"
+    r"coordenadora|escola|faculdade)\b|"
+    r"\b(me\s+liga|liga\s+pra\s+mim|te\s+liguei|retorna\s+minha\s+liga[cç][aã]o)\b|"
+    r"\b(empr[eé]stimo|me\s+empresta|aluguel)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+# Pistas fortes de que o assunto é o salão (sem "número"/"rua", que aparecem em conversa pessoal).
+_PISTAS_SALAO = (
+    "horario", "agend", "corte", "cortar", "barba", "barbeir", "salao", "preco", "valor",
+    "servico", "marcar", "remarcar", "cancelar", "vaga", "pezinho", "sobrancelha",
+)
+
+# Bot já mandou o "aqui eu cuido só da barbearia" (pela IA ou pelo filtro).
+_FOI_REDIRECIONAMENTO = re.compile(
+    r"(s[oó]\s+da\s+barbearia|cuido\s+s[oó]|foge\s+d[oe]\s+que|meu\s+papo\s+[eé]|"
+    r"deixo\s+pra\s+outra\s+hora|n[aã]o\s+consigo\s+ajudar\s+com\s+isso|"
+    r"assunto\s+eu\s+n[aã]o|s[oó]\s+do\s+sal[aã]o)",
+    re.IGNORECASE,
+)
+
+# Resposta curta que só encerra ("ah blz", "ok", "valeu").
+_SO_ENCERRA = re.compile(
+    r"^\s*(ah+\s+|a+h+\s+|ent[aã]o\s+)?"
+    r"(ok+|okay|blz+|blza|beleza|t[aá]\s*bom|t[aá]|entendi|certo|valeu|vlw|obrigad[oa]|brigad[oa]|"
+    r"show|top|massa|tranquilo|de\s*boa|sei|kk+|ha(ha)+|rs+|👍|🙏|👌|😂|😅|🙂)"
+    r"[\s!.,]*$",
+    re.IGNORECASE,
+)
+
+
+def assunto_salao(texto: str) -> bool:
+    t = _sem_acento(texto or "")
+    return any(p in t for p in _PISTAS_SALAO)
+
+
+def parece_conversa_pessoal(texto: str) -> bool:
+    """Mensagem de alguém conhecido do dono, sem nada da barbearia (ex.: escola, família)."""
+    t = texto or ""
+    return bool(_PESSOAL.search(t)) and not assunto_salao(t)
+
+
+def foi_redirecionamento(texto_bot: str) -> bool:
+    return bool(_FOI_REDIRECIONAMENTO.search(texto_bot or ""))
+
+
+def so_encerra(texto: str) -> bool:
+    return bool(_SO_ENCERRA.match(texto or ""))
+
+
 def classificar_entrada(texto: str) -> str | None:
     """'injecao' (quer mexer nas regras) | 'fora' (assunto alheio) | None. Roda antes da IA."""
     t = texto or ""

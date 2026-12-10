@@ -78,6 +78,7 @@ _IA = {
     "instrucoes_extras": "",
     "confirmacao": "automatica",  # automatica | manual (pendente no painel)
     "pausa_ao_responder_min": 30,  # IA pausa o número se o dono responder no zap
+    "calar_pessoal": True,  # conversa pessoal (escola, família…): o bot se cala e avisa o dono
     "horarios": {},  # {"0": null|"09:00-19:00", ...} vazio = usa config.py
 }
 

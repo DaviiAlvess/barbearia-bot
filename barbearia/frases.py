@@ -87,6 +87,15 @@ _def("demora_desculpa", "Conversa", "Pedido de desculpa pela demora",
      "Desculpa a demora{s}, minha conexão oscilou e só agora vi sua mensagem.",
      "Opa{s}, perdão pela demora! Deu uma oscilação aqui e sua mensagem só chegou agora.",
      "Desculpa{s}, demorei pra responder por uma instabilidade de conexão.")
+_def("conversa_pessoal", "Conversa", "Assunto pessoal (avisa o dono)",
+     "Alguém escreveu sobre assunto que não é da barbearia (escola, família, trabalho) ou insistiu "
+     "em assunto fora. O bot manda só esta mensagem, avisa você e fica quieto nesse número por 12h. "
+     "Dica: troque 'o responsável' pelo seu nome (ex.: o Davi).",
+     BASE,
+     "Opa{s}, isso parece ser um assunto pessoal, né? Vou avisar o responsável aqui e ele te responde "
+     "por aqui assim que puder.",
+     "Entendi{s}! Como é um assunto pessoal, vou passar pro responsável e ele mesmo te responde aqui.",
+     "Isso já foge da barbearia{s}, então vou avisar o responsável pra ele te responder direto, beleza?")
 _def("humano", "Conversa", "Chamar a equipe", "Cliente pediu pra falar com uma pessoa.", BASE,
      "Beleza{s}, vou avisar a equipe. Já já alguém te responde por aqui.",
      "Certo{s}! Já chamei o pessoal, daqui a pouco alguém fala com você.",

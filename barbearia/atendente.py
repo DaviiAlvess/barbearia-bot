@@ -28,6 +28,8 @@ from barbearia.ia import ErroIA, _limpar_part
 log = logging.getLogger(__name__)
 
 CONVERSA_EXPIRA_HORAS = 6       # depois disso, começa conversa nova (mas lembra do cliente)
+PAUSA_PESSOAL_HORAS = 12        # conversa pessoal: o bot fica quieto nesse número por esse tempo
+_MOTIVOS_DESVIO = ("Assunto fora da barbearia", "Conversa pessoal", "Insistiu em assunto fora da barbearia")
 MAX_HISTORICO = 40              # quantas mensagens guardar por conversa
 MAX_RODADAS_FERRAMENTA = 6
 PRAZO_TURNO_SEG = 75            # cliente não fica mais que isso esperando (trava = 90s)
@@ -352,6 +354,37 @@ class Atendente:
             return baloes
         return self._responder(telefone, texto)
 
+    def _passar_para_dono(self, telefone: str, texto: str, motivo: str) -> list[str]:
+        """Conversa que não é da barbearia: UMA mensagem dizendo que vai avisar o responsável,
+        avisa o dono e o bot para de responder nesse número (a pausa garante que é só uma vez)."""
+        db.pausar_bot(telefone, time.time() + PAUSA_PESSOAL_HORAS * 3600)
+        db.registrar_sinalizacao(telefone, motivo, texto)
+        log.info("%s em %s: bot pausado %sh e dono avisado", motivo, telefone, PAUSA_PESSOAL_HORAS)
+        dono = telefone_dono()
+        if self.enviar and dono and db.normalizar_telefone(dono) != db.normalizar_telefone(telefone):
+            cli = db.obter_cliente(telefone) or {}
+            quem = (cli.get("nome") or "").strip() or telefone
+            aviso = (
+                f"👤 {quem} ({telefone}) mandou uma mensagem que não parece ser da barbearia:\n"
+                f"\"{(texto or '').strip()[:200]}\"\n\n"
+                f"Parei o bot nessa conversa por {PAUSA_PESSOAL_HORAS}h, responda você mesmo.\n"
+                f"Para o bot nunca responder esse número: #semchat {telefone}"
+            )
+            try:
+                self.enviar(dono, aviso)
+            except Exception:  # noqa: BLE001
+                log.exception("Falha ao avisar o dono sobre conversa pessoal (%s)", telefone)
+        try:
+            from barbearia import frases
+            cli = db.obter_cliente(telefone) or {}
+            primeiro = ((cli.get("nome") or "").split() or [""])[0]
+            msg = frases.f("conversa_pessoal", telefone=telefone, s=f", {primeiro}" if primeiro else "")
+        except Exception:  # noqa: BLE001
+            msg = ""
+        msg = (msg or "").strip() or ("Isso parece ser um assunto pessoal. Vou avisar o responsável "
+                                      "e ele te responde por aqui.")
+        return [msg]
+
     def _responder(self, telefone: str, texto: str) -> list[str]:
         texto = (texto or "").strip()[:MAX_CARACTERES]
         if not texto:
@@ -472,6 +505,17 @@ class Atendente:
                 conversa_nova = False
 
             modo_dono = _eh_dono(telefone)
+            if not modo_dono and autonomia.ia().get("calar_pessoal", True):
+                # Alguém que conhece o dono escrevendo no número do salão: o bot não insiste.
+                ja_desviou = guardrails.foi_redirecionamento(_ultima_fala(hist, "model")) or \
+                    db.sinalizacao_recente(telefone, _MOTIVOS_DESVIO, 2 * 3600)
+                if guardrails.parece_conversa_pessoal(texto):
+                    return self._passar_para_dono(telefone, texto, "Conversa pessoal")
+                if ja_desviou and guardrails.classificar_entrada(texto) == "fora":
+                    return self._passar_para_dono(telefone, texto, "Insistiu em assunto fora da barbearia")
+                if ja_desviou and guardrails.so_encerra(texto):
+                    log.info("Só encerrou depois do aviso (%s) — não respondo", telefone)
+                    return []
             if not modo_dono:
                 desvio = guardrails.classificar_entrada(texto)
                 if desvio:  # não gasta IA nem arrisca: volta pro assunto da barbearia
