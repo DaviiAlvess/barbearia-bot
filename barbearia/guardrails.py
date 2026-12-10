@@ -130,6 +130,32 @@ def foi_redirecionamento(texto_bot: str) -> bool:
     return bool(_FOI_REDIRECIONAMENTO.search(texto_bot or ""))
 
 
+_SEM_RECADO = re.compile(
+    r"^\s*(n[aã]o|nao|nop|n)\b[\s,.!]*(precisa|precisa\s+n[aã]o|obrigad[oa]|valeu|deixa|tudo\s+bem|"
+    r"tranquilo|era\s+s[oó]\s+isso)?[\s,.!]*$|^\s*(deixa|deixa\s+pra\s+l[aá]|depois\s+eu\s+falo|"
+    r"n[aã]o\s+precisa|era\s+s[oó]\s+isso|nada\s+n[aã]o)[\s,.!]*$",
+    re.IGNORECASE,
+)
+
+
+_SO_SIM = re.compile(
+    r"^\s*(sim|s|ss|quero|quero\s+sim|sim\s+quero|pode|pode\s+sim|pode\s+ser|claro|uhum|aham|"
+    r"quero\s+deixar|vou\s+deixar|deixa\s+eu\s+falar)[\s!.,]*$",
+    re.IGNORECASE,
+)
+
+
+def so_sim(texto: str) -> bool:
+    """'sim', 'quero' sem o conteúdo do recado ainda."""
+    return bool(_SO_SIM.match(texto or ""))
+
+
+def sem_recado(texto: str) -> bool:
+    """'não', 'não precisa', 'deixa', 'ok' → a pessoa não quer deixar recado."""
+    t = texto or ""
+    return bool(_SEM_RECADO.match(t)) or so_encerra(t)
+
+
 def so_encerra(texto: str) -> bool:
     return bool(_SO_ENCERRA.match(texto or ""))
 

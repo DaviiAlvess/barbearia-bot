@@ -901,22 +901,50 @@ def _atendente_com_envio():
     return at, ia, enviados
 
 
-def test_conversa_pessoal_bot_se_cala_e_avisa_dono():
+def test_conversa_pessoal_pergunta_recado_e_encaminha_ao_dono():
     from barbearia import db
     db.salvar_config("telefone_dono", "5575900000000")
     at, ia, enviados = _atendente_com_envio()
     renata = "5575988776655"
-    # "Vc já concluiu engenharia?" → UMA mensagem dizendo que vai avisar, pausa e avisa o dono
+    db.lembrar_nome_whats(renata, "Renata")
+    # 1) assunto pessoal → UMA mensagem perguntando se quer deixar recado; dono avisado
     out = at.responder(renata, "Vc já concluiu engenharia ?")
-    assert len(out) == 1 and "responsável" in out[0]
+    assert len(out) == 1 and "recado" in out[0].lower()
     assert not ia.chamadas  # nem gastou IA
-    assert any(t == "5575900000000" and "não parece ser da barbearia" in m for t, m in enviados)
-    assert any(s["motivo"] == "Conversa pessoal" for s in db.listar_sinalizacoes())
-    # as próximas mensagens também ficam sem resposta (bot pausado nesse número)
-    n_avisos = len(enviados)
+    assert any(t == "5575900000000" and "Renata" in m and "wa.me/" + renata in m for t, m in enviados)
+    # 2) o que ela escrever em seguida vira recado e vai para o dono com nome e número
+    enviados.clear()
+    out = at.responder(renata, "Davi vou deixar o número do diretor da escola, ele quer falar do estágio")
+    assert len(out) == 1 and "recado" in out[0].lower()
+    recado = [m for t, m in enviados if t == "5575900000000"]
+    assert recado and "Recado para você" in recado[0] and "Renata" in recado[0]
+    assert "wa.me/" + renata in recado[0] and "diretor da escola" in recado[0]
+    assert any(s["motivo"] == "Recado" for s in db.listar_sinalizacoes())
+    # 3) depois disso, silêncio (bot pausado nesse número) e o dono não é mais avisado
+    enviados.clear()
     assert at.responder(renata, "Ah blza") == []
-    assert at.responder(renata, "Davi vou deixar o número do diretor da escola") == []
-    assert len(enviados) == n_avisos  # não fica avisando o dono a cada mensagem
+    assert not enviados
+
+
+def test_recado_sim_depois_texto_e_nao_quer():
+    from barbearia import db
+    db.salvar_config("telefone_dono", "5575900000000")
+    at, ia, enviados = _atendente_com_envio()
+    tel = "5575988770001"
+    at.responder(tel, "lembra de mim? sou da faculdade")
+    enviados.clear()
+    # "sim" ainda não é o recado: pede o texto
+    out = at.responder(tel, "sim")
+    assert out and not any("Recado para você" in m for _, m in enviados)
+    # agora o recado
+    at.responder(tel, "me liga quando puder, é sobre o trabalho em grupo")
+    assert any("Recado para você" in m and "trabalho em grupo" in m for _, m in enviados)
+    # outra pessoa que não quer recado
+    tel2 = "5575988770002"
+    at.responder(tel2, "vc já concluiu engenharia?")
+    enviados.clear()
+    out = at.responder(tel2, "não precisa")
+    assert out and any("não quis deixar recado" in m for _, m in enviados)
 
 
 def test_cliente_normal_continua_sendo_atendido():
@@ -934,8 +962,10 @@ def test_depois_do_aviso_ok_nao_gera_resposta():
     assert at.responder(tel, "quem ganha o jogo do flamengo hoje?")
     # "ah blz" logo depois: silêncio
     assert at.responder(tel, "ah blz") == []
-    # insistiu no assunto fora: uma mensagem de repasse, depois silêncio
+    # insistiu no assunto fora: uma mensagem oferecendo recado
     assert len(at.responder(tel, "e o palmeiras?")) == 1
+    # respondeu "ok" (sem recado) e depois silêncio
+    assert at.responder(tel, "ok")
     assert at.responder(tel, "e o vasco?") == []
     assert any(s["motivo"] == "Insistiu em assunto fora da barbearia" for s in db.listar_sinalizacoes())
 

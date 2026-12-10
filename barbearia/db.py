@@ -797,6 +797,30 @@ def salvar_config(chave: str, valor: str) -> None:
         )
 
 
+def apagar_config(chave: str) -> None:
+    with conexao() as con:
+        con.execute("DELETE FROM configuracoes WHERE salao_id = ? AND chave = ?", (_sid(), chave))
+
+
+# Nome do perfil do WhatsApp (pushName), só em memória: serve para identificar quem deixou recado
+# sem criar cadastro de cliente (contato pessoal não pode entrar em campanha/lista de clientes).
+_NOMES_WHATS: dict[tuple[int, str], str] = {}
+
+
+def lembrar_nome_whats(telefone: str, nome) -> None:
+    import re as _re
+    n = _re.sub(r"[\[\]{}<>\r\n\t`\"]+", " ", str(nome or "")).strip()[:40]
+    if not telefone or not n:
+        return
+    if len(_NOMES_WHATS) > 5000:
+        _NOMES_WHATS.clear()
+    _NOMES_WHATS[(_sid(), telefone)] = n
+
+
+def nome_whats(telefone: str) -> str:
+    return _NOMES_WHATS.get((_sid(), telefone), "")
+
+
 def nome_salao() -> str:
     """Nome do salão: painel (banco) tem prioridade sobre config.py."""
     import config

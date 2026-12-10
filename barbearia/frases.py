@@ -87,15 +87,35 @@ _def("demora_desculpa", "Conversa", "Pedido de desculpa pela demora",
      "Desculpa a demora{s}, minha conexão oscilou e só agora vi sua mensagem.",
      "Opa{s}, perdão pela demora! Deu uma oscilação aqui e sua mensagem só chegou agora.",
      "Desculpa{s}, demorei pra responder por uma instabilidade de conexão.")
-_def("conversa_pessoal", "Conversa", "Assunto pessoal (avisa o dono)",
+_def("conversa_pessoal", "Conversa", "Assunto pessoal (pergunta se quer deixar recado)",
      "Alguém escreveu sobre assunto que não é da barbearia (escola, família, trabalho) ou insistiu "
-     "em assunto fora. O bot manda só esta mensagem, avisa você e fica quieto nesse número por 12h. "
+     "em assunto fora. O bot manda só esta mensagem, te avisa e espera o recado (até 30 min). "
      "Dica: troque 'o responsável' pelo seu nome (ex.: o Davi).",
      BASE,
-     "Opa{s}, isso parece ser um assunto pessoal, né? Vou avisar o responsável aqui e ele te responde "
-     "por aqui assim que puder.",
-     "Entendi{s}! Como é um assunto pessoal, vou passar pro responsável e ele mesmo te responde aqui.",
-     "Isso já foge da barbearia{s}, então vou avisar o responsável pra ele te responder direto, beleza?")
+     "Opa{s}, isso parece ser um assunto pessoal, né? Quer deixar um recado? Pode escrever aqui que eu "
+     "passo pro responsável com seu nome e número, e ele te retorna.",
+     "Entendi{s}! Como é assunto pessoal, quer deixar um recado? Escreve aqui que eu repasso pro "
+     "responsável e ele te chama.",
+     "Isso já foge da barbearia{s}. Se quiser, deixa um recado aqui que eu mando pro responsável com "
+     "seu contato.")
+_def("recado_anotado", "Conversa", "Recado anotado",
+     "A pessoa deixou o recado; ele já foi enviado para o seu WhatsApp com nome e número dela.",
+     BASE,
+     "Recado anotado{s}! Já passei pro responsável, ele te retorna por aqui.",
+     "Pronto{s}, recado entregue. Assim que ele puder, te responde aqui.",
+     "Anotado{s}! Mandei seu recado pro responsável, logo ele te chama.")
+_def("recado_pode_mandar", "Conversa", "Quer deixar recado (pede o texto)",
+     "A pessoa disse que quer deixar recado mas ainda não escreveu. O bot pede o recado.",
+     BASE,
+     "Pode mandar{s}! Escreve o recado que eu passo pra ele.",
+     "Fechou{s}, manda aí o recado que eu repasso.",
+     "Claro{s}! Escreve aqui o que quer que eu passe.")
+_def("recado_dispensado", "Conversa", "Não quis deixar recado",
+     "A pessoa disse que não precisa de recado. O bot responde isso e fica quieto.",
+     BASE,
+     "Tranquilo{s}! Aviso ele que você chamou.",
+     "De boa{s}, vou avisar que você passou por aqui.",
+     "Beleza{s}, deixo avisado que você chamou.")
 _def("humano", "Conversa", "Chamar a equipe", "Cliente pediu pra falar com uma pessoa.", BASE,
      "Beleza{s}, vou avisar a equipe. Já já alguém te responde por aqui.",
      "Certo{s}! Já chamei o pessoal, daqui a pouco alguém fala com você.",

@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 CONVERSA_EXPIRA_HORAS = 6       # depois disso, começa conversa nova (mas lembra do cliente)
 PAUSA_PESSOAL_HORAS = 12        # conversa pessoal: o bot fica quieto nesse número por esse tempo
+RECADO_JANELA_MIN = 30          # depois de perguntar "quer deixar recado?", espera a resposta por isso
 _MOTIVOS_DESVIO = ("Assunto fora da barbearia", "Conversa pessoal", "Insistiu em assunto fora da barbearia")
 MAX_HISTORICO = 40              # quantas mensagens guardar por conversa
 MAX_RODADAS_FERRAMENTA = 6
@@ -354,36 +355,77 @@ class Atendente:
             return baloes
         return self._responder(telefone, texto)
 
-    def _passar_para_dono(self, telefone: str, texto: str, motivo: str) -> list[str]:
-        """Conversa que não é da barbearia: UMA mensagem dizendo que vai avisar o responsável,
-        avisa o dono e o bot para de responder nesse número (a pausa garante que é só uma vez)."""
-        db.pausar_bot(telefone, time.time() + PAUSA_PESSOAL_HORAS * 3600)
-        db.registrar_sinalizacao(telefone, motivo, texto)
-        log.info("%s em %s: bot pausado %sh e dono avisado", motivo, telefone, PAUSA_PESSOAL_HORAS)
+    def _quem(self, telefone: str) -> str:
+        cli = db.obter_cliente(telefone) or {}
+        return (cli.get("nome") or "").strip() or db.nome_whats(telefone) or "Sem nome"
+
+    def _avisar_dono(self, telefone: str, mensagem: str) -> None:
         dono = telefone_dono()
-        if self.enviar and dono and db.normalizar_telefone(dono) != db.normalizar_telefone(telefone):
-            cli = db.obter_cliente(telefone) or {}
-            quem = (cli.get("nome") or "").strip() or telefone
-            aviso = (
-                f"👤 {quem} ({telefone}) mandou uma mensagem que não parece ser da barbearia:\n"
-                f"\"{(texto or '').strip()[:200]}\"\n\n"
-                f"Parei o bot nessa conversa por {PAUSA_PESSOAL_HORAS}h, responda você mesmo.\n"
-                f"Para o bot nunca responder esse número: #semchat {telefone}"
-            )
-            try:
-                self.enviar(dono, aviso)
-            except Exception:  # noqa: BLE001
-                log.exception("Falha ao avisar o dono sobre conversa pessoal (%s)", telefone)
+        if not (self.enviar and dono) or db.normalizar_telefone(dono) == db.normalizar_telefone(telefone):
+            return
+        try:
+            self.enviar(dono, mensagem)
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao avisar o dono (%s)", telefone)
+
+    def _frase(self, chave: str, telefone: str, padrao: str) -> str:
         try:
             from barbearia import frases
             cli = db.obter_cliente(telefone) or {}
             primeiro = ((cli.get("nome") or "").split() or [""])[0]
-            msg = frases.f("conversa_pessoal", telefone=telefone, s=f", {primeiro}" if primeiro else "")
+            txt = frases.f(chave, telefone=telefone, s=f", {primeiro}" if primeiro else "")
         except Exception:  # noqa: BLE001
-            msg = ""
-        msg = (msg or "").strip() or ("Isso parece ser um assunto pessoal. Vou avisar o responsável "
-                                      "e ele te responde por aqui.")
-        return [msg]
+            txt = ""
+        return (txt or "").strip() or padrao
+
+    def _passar_para_dono(self, telefone: str, texto: str, motivo: str) -> list[str]:
+        """Conversa que não é da barbearia: UMA mensagem perguntando se quer deixar recado, avisa o
+        dono e para de responder nesse número (a pausa garante que é só uma vez). A próxima mensagem,
+        dentro de RECADO_JANELA_MIN, vira recado e vai para o WhatsApp do dono."""
+        db.pausar_bot(telefone, time.time() + PAUSA_PESSOAL_HORAS * 3600)
+        db.registrar_sinalizacao(telefone, motivo, texto)
+        db.salvar_config(f"recado:{telefone}", str(time.time()))
+        log.info("%s em %s: perguntei se quer deixar recado; bot pausado %sh", motivo, telefone,
+                 PAUSA_PESSOAL_HORAS)
+        self._avisar_dono(telefone, (
+            f"👤 {self._quem(telefone)} (wa.me/{telefone}) escreveu sobre algo que não é da barbearia:\n"
+            f"\"{(texto or '').strip()[:200]}\"\n\n"
+            f"Perguntei se quer deixar recado; se deixar, te mando aqui. O bot ficou quieto nesse número "
+            f"por {PAUSA_PESSOAL_HORAS}h.\nPara nunca responder esse número: #semchat {telefone}"
+        ))
+        return [self._frase("conversa_pessoal", telefone,
+                            "Isso parece ser um assunto pessoal. Quer deixar um recado? Escreve aqui que eu "
+                            "passo pro responsável com seu nome e número.")]
+
+    def _tratar_recado(self, telefone: str, texto: str) -> list[str] | None:
+        """Se o bot perguntou "quer deixar recado?", esta mensagem é a resposta. None = não era o caso."""
+        chave = f"recado:{telefone}"
+        marcado = db.obter_config(chave)
+        if not marcado:
+            return None
+        db.apagar_config(chave)  # uma resposta só
+        try:
+            if time.time() - float(marcado) > RECADO_JANELA_MIN * 60:
+                return None
+        except ValueError:
+            return None
+        quem = self._quem(telefone)
+        if guardrails.so_sim(texto):  # quer deixar, mas ainda não escreveu: continua esperando
+            db.salvar_config(chave, str(time.time()))
+            return [self._frase("recado_pode_mandar", telefone, "Pode mandar o recado que eu passo pra ele.")]
+        if guardrails.sem_recado(texto):
+            self._avisar_dono(telefone, f"👤 {quem} (wa.me/{telefone}) não quis deixar recado.")
+            return [self._frase("recado_dispensado", telefone, "Tranquilo! Aviso ele que você chamou.")]
+        db.registrar_sinalizacao(telefone, "Recado", texto)
+        self._avisar_dono(telefone, (
+            f"📩 Recado para você\n"
+            f"De: {quem}\n"
+            f"WhatsApp: wa.me/{telefone}\n\n"
+            f"\"{(texto or '').strip()[:900]}\""
+        ))
+        log.info("Recado de %s encaminhado ao dono", telefone)
+        return [self._frase("recado_anotado", telefone,
+                            "Recado anotado! Já passei pro responsável, ele te retorna por aqui.")]
 
     def _responder(self, telefone: str, texto: str) -> list[str]:
         texto = (texto or "").strip()[:MAX_CARACTERES]
@@ -433,6 +475,10 @@ class Atendente:
             return [random.choice(humanizar.SEM_IA)]
         try:
             hist, atualizado, humano_ate = db.carregar_conversa(telefone)
+            if not _eh_dono(telefone):
+                recado = self._tratar_recado(telefone, texto)
+                if recado is not None:
+                    return recado
             if humano_ate > agora:
                 return []  # um atendente humano está cuidando dessa conversa
             conversa_nova = not hist or agora - atualizado > CONVERSA_EXPIRA_HORAS * 3600

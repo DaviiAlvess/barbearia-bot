@@ -34,9 +34,16 @@ PROFISSIONAL: dict[str, list[str]] = {
         "Entendido{s}. Encaminhei para a equipe; logo retornamos.",
     ],
     "conversa_pessoal": [
-        "Entendo{s}. Por se tratar de um assunto pessoal, vou avisar o responsável para que ele mesmo "
-        "responda por aqui.",
-        "Certo{s}. Esse assunto não é da barbearia, então vou repassar ao responsável e ele retorna por aqui.",
+        "Entendo{s}. Por se tratar de um assunto pessoal, gostaria de deixar um recado? Escreva aqui que "
+        "eu repasso ao responsável com seu nome e telefone.",
+        "Certo{s}. Esse assunto não é da barbearia. Se desejar, deixe um recado e eu encaminho ao responsável.",
+    ],
+    "recado_anotado": [
+        "Recado registrado{s}. Já encaminhei ao responsável, que retornará por aqui.",
+        "Pronto{s}, seu recado foi encaminhado. Em breve o responsável entrará em contato.",
+    ],
+    "recado_dispensado": [
+        "Sem problemas{s}. Vou informar que você entrou em contato.",
     ],
     "demora_desculpa": [
         "Peço desculpas pela demora{s}. Houve uma oscilação de conexão e só agora recebi sua mensagem.",
@@ -301,8 +308,16 @@ DESCONTRAIDO: dict[str, list[str]] = {
         "Trocado{s}! 🔁 Agora é {servico_min} {dia} às {hora} com o {barbeiro}.",
     ],
     "conversa_pessoal": [
-        "Opa{s}, isso aí é assunto pessoal, né? Vou chamar o responsável que ele te responde aqui 👊",
-        "Ah, isso foge da barbearia{s}! Vou avisar o responsável e ele mesmo te dá um retorno aqui.",
+        "Opa{s}, isso aí é assunto pessoal, né? Quer deixar um recado? Manda aqui que eu passo pro "
+        "responsável com teu nome e número 👊",
+        "Ah, isso foge da barbearia{s}! Se quiser, deixa um recado aqui que eu repasso e ele te chama.",
+    ],
+    "recado_anotado": [
+        "Fechou{s}, recado anotado! Já mandei pro responsável, ele te dá um toque aqui 👊",
+        "Show{s}! Recado entregue, logo ele te chama.",
+    ],
+    "recado_dispensado": [
+        "De boa{s}! Aviso que você chamou 👍",
     ],
     "demora_desculpa": [
         "Eita{s}, desculpa a demora! A conexão deu uma bambeada e só agora vi tua mensagem 😅",

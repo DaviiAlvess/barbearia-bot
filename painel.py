@@ -2405,7 +2405,8 @@ def ver_sinalizadas():
     if itens:
         def _acoes_alerta(i: dict) -> str:
             tel = i.get("telefone") or ""
-            if not tel or i.get("motivo") not in ("Conversa pessoal", "Insistiu em assunto fora da barbearia"):
+            if not tel or i.get("motivo") not in ("Conversa pessoal", "Insistiu em assunto fora da barbearia",
+                                                  "Recado"):
                 return ""
             if db.eh_sem_bot(tel):
                 return '<span class="selo">Sem chat</span>'
@@ -4022,10 +4023,12 @@ def ver_configuracoes(
         <p class=vazio id=ajuda-pausa>Agora: <b>{e(_fmt_minutos(pausa_min))}</b>.
         Ex.: 30 = meia hora · 60 = 1 hora · 0 = a IA continua respondendo junto com você.</p>
         <label class=toggle-row style="margin-top:12px"><input type=checkbox name=ia_calar_pessoal value=1
-          {"checked" if ia.get("calar_pessoal", True) else ""}> Conversa pessoal: o bot avisa uma vez e passa pra mim</label>
+          {"checked" if ia.get("calar_pessoal", True) else ""}>
+          Conversa pessoal: o bot oferece deixar recado e passa pra mim</label>
         <p class=vazio>Quando alguém escreve sobre assunto seu (escola, família, trabalho) ou insiste em assunto
-        fora da barbearia, o bot manda uma única mensagem dizendo que vai te avisar, fica quieto nesse número
-        por 12h e te manda um aviso. O texto fica em Respostas prontas → "Assunto pessoal".</p>
+        fora da barbearia, o bot pergunta uma vez se a pessoa quer deixar recado. O recado chega no seu
+        WhatsApp com nome e número dela, e o bot fica quieto nesse número por 12h. Os textos ficam em
+        Respostas prontas (Assunto pessoal, Recado anotado).</p>
       </div>
       <div class="card auto-sec" id="funcionamento">
         <h2>Horário de funcionamento</h2>

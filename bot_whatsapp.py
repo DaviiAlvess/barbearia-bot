@@ -458,6 +458,7 @@ def tratar_mensagem(payload: dict) -> None:
                 return
 
             log.info("Mensagem de %s (salão %s): %s", numero, salao_id, texto[:80])
+            db.lembrar_nome_whats(numero, data.get("pushName"))
             if texto.startswith("#") and not _eh_dono(numero):
                 log.warning(
                     "Comando # de %s ignorado (dono cadastrado=%s)",
