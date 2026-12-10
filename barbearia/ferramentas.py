@@ -392,6 +392,23 @@ def _sanear_cliente(nome, observacoes):
     return (n or None), (o or None)
 
 
+def _nome_do_cliente_ok(telefone: str, nome_cli) -> bool:
+    """Evita salvar como nome do cliente o nome de quem ele está chamando (ex.: 'Davi')."""
+    if not nome_cli or telefone not in _turno:
+        return True  # fora de um atendimento (painel, testes, dono): não interfere
+    from barbearia import guardrails
+    mensagem, ultima = _turno[telefone]
+    salvo = (db.obter_cliente(telefone) or {}).get("nome") or ""
+    return guardrails.nome_confirmado_pelo_cliente(str(nome_cli), mensagem, ultima, salvo)
+
+
+_AVISO_NOME_DA_CASA = (
+    "'{n}' é o nome de alguém da barbearia; o cliente provavelmente estava CHAMANDO essa pessoa, "
+    "não dizendo o nome dele. Não chame o cliente de {n}. Pergunte com jeito como ELE se chama "
+    "(ou se o nome dele também é {n}) e só então continue."
+)
+
+
 def executar(nome, args, telefone, enviar=None):
     barrado = _falta_confirmar(nome, telefone)
     if barrado:
@@ -413,6 +430,8 @@ def executar(nome, args, telefone, enviar=None):
         if nome == "ver_horarios_livres":
             return agenda.horarios_livres(args.get("data"), args.get("servico", ""), args.get("barbeiro"))
         if nome == "agendar":
+            if not _nome_do_cliente_ok(telefone, args.get("nome_cliente")):
+                return {"erro": _AVISO_NOME_DA_CASA.format(n=str(args.get("nome_cliente")).strip())}
             r = agenda.agendar(telefone, args.get("nome_cliente"), args.get("data"),
                                args.get("hora"), args.get("servico", ""), args.get("barbeiro"))
             db.salvar_cliente(telefone, nome=args.get("nome_cliente"))
@@ -494,8 +513,12 @@ def executar(nome, args, telefone, enviar=None):
             if barbeiro:
                 barbeiro = agenda.achar_barbeiro(barbeiro)
             nome_ok, obs_ok = _sanear_cliente(args.get("nome"), args.get("observacoes"))
+            aviso_nome = None
+            if nome_ok and not _nome_do_cliente_ok(telefone, nome_ok):
+                aviso_nome = _AVISO_NOME_DA_CASA.format(n=nome_ok)
+                nome_ok = None  # não grava o nome errado; o resto (barbeiro, observação) segue
             db.salvar_cliente(telefone, nome_ok, barbeiro, obs_ok)
-            return {"ok": True}
+            return {"ok": True, "aviso": aviso_nome} if aviso_nome else {"ok": True}
         if nome == "registrar_avaliacao":
             r = agenda.registrar_avaliacao(telefone, args.get("nota"), args.get("comentario"))
             from barbearia.atendente import telefone_dono

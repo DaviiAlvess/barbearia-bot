@@ -962,3 +962,56 @@ def test_alertas_tem_botoes_para_conversa_pessoal(monkeypatch):
               follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/sinalizadas"
     assert db.eh_sem_bot("5575988776655")
+
+
+# ---------- cliente chama o barbeiro pelo nome: não é o nome dele ----------
+def _equipe_davi():
+    db.salvar_barbeiros([{"nome": "Davi Alves", "especialidade": "", "folgas": []},
+                         {"nome": "Rafael", "especialidade": "", "folgas": []}])
+
+
+def test_lembrar_cliente_nao_salva_nome_de_quem_ele_chamou():
+    from barbearia import ferramentas
+    _equipe_davi()
+    tel = "5575999112233"
+    ferramentas.iniciar_turno(tel, "Davi", "")
+    try:
+        r = ferramentas.executar("lembrar_cliente", {"nome": "Davi"}, tel)
+    finally:
+        ferramentas.encerrar_turno(tel)
+    assert r.get("aviso") and "chamando" in r["aviso"].lower()
+    assert not (db.obter_cliente(tel) or {}).get("nome")
+
+
+def test_agendar_com_nome_da_casa_pede_o_nome_do_cliente():
+    from barbearia import ferramentas
+    _equipe_davi()
+    tel = "5575999112234"
+    ferramentas.iniciar_turno(tel, "sim pode marcar", "Posso marcar corte sábado às 10:00 com o Davi?")
+    try:
+        r = ferramentas.executar("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "10:00",
+                                             "servico": "Corte", "barbeiro": "Davi Alves"}, tel)
+    finally:
+        ferramentas.encerrar_turno(tel)
+    assert "erro" in r and "como ELE se chama" in r["erro"]
+    assert not agenda.agendamentos_futuros(tel)
+
+
+def test_cliente_que_se_chama_davi_de_verdade_pode():
+    from barbearia import ferramentas
+    _equipe_davi()
+    tel = "5575999112235"
+    ferramentas.iniciar_turno(tel, "Davi", "Qual é o seu nome?")  # respondeu à pergunta
+    try:
+        r = ferramentas.executar("lembrar_cliente", {"nome": "Davi"}, tel)
+    finally:
+        ferramentas.encerrar_turno(tel)
+    assert r == {"ok": True}
+    assert (db.obter_cliente(tel) or {}).get("nome") == "Davi"
+
+
+def test_persona_explica_chamado_pelo_nome():
+    from barbearia import persona
+    _equipe_davi()
+    t = persona.montar(conversa_nova=True)
+    assert "CHAMANDO alguém da casa" in t and "Davi Alves" in t

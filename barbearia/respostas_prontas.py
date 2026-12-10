@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 import config
-from barbearia import agenda, contexto_conversa, db, ferramentas, frases, humanizar
+from barbearia import agenda, contexto_conversa, db, ferramentas, frases, guardrails, humanizar
 
 
 def _saud(nome: str | None) -> str:
@@ -352,6 +352,8 @@ def montar(
                 _guardar_rascunho(telefone, hora=None, proposta=False)
                 return _f("proposta_recusada", telefone, s)
         nome_solto = _parece_nome(texto) if not nome and intencao == "geral" else None
+        if nome_solto and guardrails.nome_eh_da_casa(nome_solto):
+            nome_solto = None  # "Davi" = chamando o Davi da casa, não o nome do cliente
         if nome_solto and not (servico or quando or hora):
             db.salvar_cliente(telefone, nome=nome_solto)
             nome, s = nome_solto, _saud(nome_solto)

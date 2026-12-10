@@ -134,6 +134,59 @@ def so_encerra(texto: str) -> bool:
     return bool(_SO_ENCERRA.match(texto or ""))
 
 
+def _primeiro(nome: str) -> str:
+    partes = _sem_acento(nome or "").split()
+    return re.sub(r"[^a-z]", "", partes[0]) if partes else ""
+
+
+def nome_eh_da_casa(nome: str) -> bool:
+    """O 'nome' é de alguém do salão (barbeiro, nome do salão, nome do assistente)?
+
+    Cliente que abre com 'Davi' ou 'Davi bom dia' está CHAMANDO o Davi, não dizendo o nome dele.
+    """
+    p = _primeiro(nome)
+    if len(p) < 2:
+        return False
+    casa: set[str] = set()
+    try:
+        casa |= {_primeiro(b) for b in db.listar_barbeiros()}
+        casa |= {re.sub(r"[^a-z]", "", w) for w in _sem_acento(db.nome_salao() or "").split()}
+        from barbearia import persona
+        casa.add(_primeiro(persona._nome_assistente()))
+    except Exception:  # noqa: BLE001
+        pass
+    return p in casa
+
+
+_RX_DECLARA_NOME = re.compile(
+    r"\b(meu\s+nome\s+[eé]|me\s+chamo|pode\s+me\s+chamar\s+de|sou\s+[oa]|aqui\s+[eé]\s+[oa]|"
+    r"quem\s+fala\s+[eé]\s+[oa]|meu\s+nome:?)\s+([A-Za-zÀ-ÿ']+)",
+    re.IGNORECASE,
+)
+_RX_PEDIU_NOME = re.compile(
+    r"(seu\s+nome|teu\s+nome|como\s+(voc[eê]|vc|tu)\s+se\s+chama|como\s+posso\s+te\s+chamar|"
+    r"com\s+quem\s+(eu\s+)?falo|nome\s+de\s+quem)",
+    re.IGNORECASE,
+)
+
+
+def nome_confirmado_pelo_cliente(nome: str, mensagem: str, ultima_fala_bot: str, nome_salvo: str = "") -> bool:
+    """Nome 'da casa' só vale como nome do cliente se ele disse que é o dele.
+
+    Vale: cadastro já tem esse nome; ele disse 'meu nome é X'/'sou o X'; ou o bot perguntou o nome
+    e ele respondeu com X. Nomes que não são da casa passam direto.
+    """
+    if not nome_eh_da_casa(nome):
+        return True
+    p = _primeiro(nome)
+    if nome_salvo and _primeiro(nome_salvo) == p:
+        return True
+    m = _RX_DECLARA_NOME.search(mensagem or "")
+    if m and _primeiro(m.group(2)) == p:
+        return True
+    return bool(_RX_PEDIU_NOME.search(ultima_fala_bot or "")) and p in _sem_acento(mensagem or "").split()
+
+
 def classificar_entrada(texto: str) -> str | None:
     """'injecao' (quer mexer nas regras) | 'fora' (assunto alheio) | None. Roda antes da IA."""
     t = texto or ""
