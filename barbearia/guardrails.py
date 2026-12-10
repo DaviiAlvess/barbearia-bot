@@ -86,8 +86,47 @@ _PESSOAL = re.compile(
     r"\b(n[uú]mero|contato|zap)\s+d[oa]\s+(diretor|diretora|professor|professora|coordenador|"
     r"coordenadora|escola|faculdade)\b|"
     r"\b(me\s+liga|liga\s+pra\s+mim|te\s+liguei|retorna\s+minha\s+liga[cç][aã]o)\b|"
-    r"\b(empr[eé]stimo|me\s+empresta|aluguel)\b"
+    r"\b(empr[eé]stimo|me\s+empresta|aluguel)\b|"
+    # a pessoa diz com todas as letras que é pessoal / quer falar com alguém (não com o bot)
+    r"\bassunto\s+(pessoal|particular|de\s+fam[ií]lia|s[eé]rio)\b|"
+    r"\b(coisa|algo|papo|conversa|quest[aã]o)\s+(pessoal|particular)\b|"
+    r"\b[eé]\s+(pessoal|particular)\b|"
+    r"\b(quero|queria|preciso|precisava|posso|tem\s+como)\s+(falar|conversar|trocar\s+uma\s+ideia|"
+    r"te\s+falar|bater\s+um\s+papo)\s*(com\s+voc[eê]|contigo|com\s+vc|com\s+tu|com\s+o\s+senhor|"
+    r"com\s+a\s+senhora)?\b|"
+    r"\b(falar|conversar)\s+com\s+(o|a)\s+(dono|dona|respons[aá]vel|propriet[aá]ri[oa])\b|"
+    # família, festas e acontecimentos
+    r"\b(casamento|batizado|vel[oó]rio|enterro|faleceu|falecimento|ch[aá]\s+de\s+beb[eê]|"
+    r"anivers[aá]rio\s+d[aeo]\s+(sua|seu|minha|meu|tua|teu|nossa|nosso)|saudade|saudades)\b|"
+    r"\b(minha|meu|nossa|nosso)\s+(m[aã]e|pai|v[oó]|av[oó]|irm[aã]o?|tia|tio|prima|primo|esposa|"
+    r"marido|namorad[ao]|filh[ao])\s+(mandou|pediu|falou|disse|t[aá]|est[aá]|quer)\b|"
+    # convites e vida social
+    r"\b(churrasco|churras|rol[eê]|pelada|resenha|cervejinha|bora\s+(sair|beber|tomar|jogar)|"
+    r"vamos\s+sair|vai\s+no\s+jogo|bora\s+no\s+jogo)\b|"
+    # favores, carona, dinheiro entre conhecidos
+    r"\b(um|uns|me\s+faz\s+um|preciso\s+de\s+um|te\s+pedir\s+um)\s+favor(zinho)?\b|"
+    r"\b(carona|te\s+devo|me\s+deve|o\s+que\s+te\s+devo|te\s+pagar\s+o|aquele\s+dinheiro)\b|"
+    # cobrando resposta da pessoa (não do salão)
+    r"\b(atende\s+o\s+(telefone|celular)|atende\s+a[ií]|cad[eê]\s+(voc[eê]|vc|tu)|"
+    r"me\s+responde|t[oô]\s+te\s+ligando|te\s+liguei|sumid[oa])\b"
     r")",
+    re.IGNORECASE,
+)
+# Não dá pra saber se é cliente ou conhecido: o bot pergunta uma vez.
+_TALVEZ_PESSOAL = re.compile(
+    r"(\b(tenho\s+uma\s+pergunta|posso\s+te\s+perguntar|posso\s+perguntar\s+uma\s+coisa|"
+    r"preciso\s+de\s+(voc[eê]|vc|ajuda|uma\s+ajuda)|t[oô]\s+precisando\s+de\s+(voc[eê]|vc)|"
+    r"me\s+ajuda\s+(com|numa|em)|t[aá]\s+a[ií]\??|t[aá]\s+ocupado|pode\s+falar\s*(agora)?\??|"
+    r"tem\s+um\s+minuto|uma\s+coisa\s+pra\s+(te\s+)?(falar|contar)|te\s+contar|novidade|"
+    r"quanto\s+tempo)\b)",
+    re.IGNORECASE,
+)
+_QUER_FALAR_COM = re.compile(
+    r"\b(falar|conversar|chamar)\s+com\s+(?:o\s+|a\s+)?([A-Za-zÀ-ÿ']{2,})", re.IGNORECASE,
+)
+_SO_SAUDACAO = re.compile(
+    r"^\s*(oi+|ol[aá]|opa|e\s*a[ií]|fala|salve|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|"
+    r"tudo\s+certo|blz)[\s,!.?]*([A-Za-zÀ-ÿ']+)?[\s,!.?]*$",
     re.IGNORECASE,
 )
 
@@ -95,6 +134,9 @@ _PESSOAL = re.compile(
 _PISTAS_SALAO = (
     "horario", "agend", "corte", "cortar", "barba", "barbeir", "salao", "preco", "valor",
     "servico", "marcar", "remarcar", "cancelar", "vaga", "pezinho", "sobrancelha",
+    "barbearia", "tabela", "quanto custa", "quanto fica", "quanto e o",
+    "corta ", "cabelo", "degrad", "navalha", "acabamento", "luzes", "platinad", "nevad", "pigment",
+    "hidrata", "risquinho", "freestyle", "maquina", "tesoura", "atendimento", "fila", "encaixe",
 )
 
 # Bot já mandou o "aqui eu cuido só da barbearia" (pela IA ou pelo filtro).
@@ -115,15 +157,72 @@ _SO_ENCERRA = re.compile(
 )
 
 
+_DECLARA_PESSOAL = re.compile(
+    r"\b(assunto\s+(pessoal|particular)|[eé]\s+(pessoal|particular)|coisa\s+(pessoal|particular)|"
+    r"n[aã]o\s+[eé]\s+(da|de|sobre\s+a?)\s*barbearia|nada\s+a\s+ver\s+com\s+(a\s+)?barbearia|"
+    r"outro\s+assunto)\b",
+    re.IGNORECASE,
+)
+
+
 def assunto_salao(texto: str) -> bool:
-    t = _sem_acento(texto or "")
-    return any(p in t for p in _PISTAS_SALAO)
+    t = _sem_acento(texto or "") + " "
+    if _DECLARA_PESSOAL.search(texto or ""):
+        # "não é da barbearia, é pessoal": a palavra barbearia aqui não conta
+        t = t.replace("barbearia", "")
+    if any(p in t for p in _PISTAS_SALAO):
+        return True
+    try:  # nome de serviço cadastrado (ex.: "Pezinho", "Selagem") também é assunto do salão
+        return any(_sem_acento(n) in t for n in db.listar_servicos() if len(n) >= 4)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def parece_conversa_pessoal(texto: str) -> bool:
-    """Mensagem de alguém conhecido do dono, sem nada da barbearia (ex.: escola, família)."""
+    """Mensagem de alguém conhecido do dono, sem nada da barbearia (ex.: escola, família,
+    'quero conversar com você sobre um assunto pessoal', 'quero falar com o Davi')."""
     t = texto or ""
-    return bool(_PESSOAL.search(t)) and not assunto_salao(t)
+    if assunto_salao(t):
+        return False
+    if _PESSOAL.search(t):
+        return True
+    m = _QUER_FALAR_COM.search(t)
+    return bool(m) and nome_eh_da_casa(m.group(2))
+
+
+def so_saudacao(texto: str) -> bool:
+    return bool(_SO_SAUDACAO.match(texto or ""))
+
+
+def _vocativo_da_casa(texto: str) -> bool:
+    """Começa chamando alguém da casa: 'Davi, ...', 'Fala Davi ...', 'Oi Davi ...'."""
+    m = re.match(r"^\s*(?:oi+|ol[aá]|opa|fala|e\s*a[ií]|salve)?[\s,]*([A-Za-zÀ-ÿ']{2,})\b", texto or "",
+                 re.IGNORECASE)
+    return bool(m) and nome_eh_da_casa(m.group(1))
+
+
+def parece_talvez_pessoal(texto: str) -> bool:
+    """Pode ser cliente ou conhecido do dono (sem pista de barbearia): vale perguntar."""
+    t = texto or ""
+    if assunto_salao(t) or parece_conversa_pessoal(t) or so_saudacao(t) or so_encerra(t):
+        return False
+    if _TALVEZ_PESSOAL.search(t):
+        return True
+    return _vocativo_da_casa(t) and len(t.split()) >= 3
+
+
+_ESCOLHEU_PESSOAL = re.compile(
+    r"\b(pessoal|particular|outro\s+assunto|outra\s+coisa|n[aã]o\s+[eé]\s+(da|sobre\s+a)\s+barbearia|"
+    r"com\s+ele|com\s+o\s+dono|fam[ií]lia)\b",
+    re.IGNORECASE,
+)
+
+
+def escolheu_pessoal(texto: str) -> bool:
+    t = texto or ""
+    if _DECLARA_PESSOAL.search(t) and not assunto_salao(t):
+        return True
+    return bool(_ESCOLHEU_PESSOAL.search(t)) and not assunto_salao(t)
 
 
 def foi_redirecionamento(texto_bot: str) -> bool:
@@ -160,6 +259,16 @@ def so_encerra(texto: str) -> bool:
     return bool(_SO_ENCERRA.match(texto or ""))
 
 
+# Palavras comuns em nome de salão que não são nome de gente ("Meu Salão", "Barbearia do Zé").
+_PALAVRAS_DE_SALAO = {
+    "meu", "minha", "nosso", "nossa", "salao", "barbearia", "barber", "barbers", "barbershop", "shop",
+    "studio", "estudio", "espaco", "casa", "club", "clube", "corte", "cortes", "cabelo", "cabelos",
+    "beleza", "hair", "men", "man", "king", "kings", "style", "estilo", "do", "da", "de", "dos", "das",
+    "the", "e", "and", "o", "a", "os", "as", "vip", "premium", "barba", "barbas", "navalha", "arte",
+    "point", "lounge", "spa", "bar", "garage", "garagem", "oficial", "original", "top", "elite",
+}
+
+
 def _primeiro(nome: str) -> str:
     partes = _sem_acento(nome or "").split()
     return re.sub(r"[^a-z]", "", partes[0]) if partes else ""
@@ -176,7 +285,10 @@ def nome_eh_da_casa(nome: str) -> bool:
     casa: set[str] = set()
     try:
         casa |= {_primeiro(b) for b in db.listar_barbeiros()}
-        casa |= {re.sub(r"[^a-z]", "", w) for w in _sem_acento(db.nome_salao() or "").split()}
+        casa |= {
+            w for w in (re.sub(r"[^a-z]", "", x) for x in _sem_acento(db.nome_salao() or "").split())
+            if len(w) >= 2 and w not in _PALAVRAS_DE_SALAO
+        }
         from barbearia import persona
         casa.add(_primeiro(persona._nome_assistente()))
     except Exception:  # noqa: BLE001

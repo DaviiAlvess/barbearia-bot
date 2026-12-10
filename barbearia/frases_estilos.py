@@ -38,6 +38,13 @@ PROFISSIONAL: dict[str, list[str]] = {
         "eu repasso ao responsável com seu nome e telefone.",
         "Certo{s}. Esse assunto não é da barbearia. Se desejar, deixe um recado e eu encaminho ao responsável.",
     ],
+    "pergunta_assunto": [
+        "Olá{s}! Gostaria de tratar de algo da barbearia (horários, valores, serviços) ou é um assunto "
+        "pessoal com o responsável?",
+    ],
+    "recado_oferta": [
+        "Entendido{s}. Se desejar, deixe seu recado aqui e eu encaminho ao responsável com seu nome e telefone.",
+    ],
     "recado_anotado": [
         "Recado registrado{s}. Já encaminhei ao responsável, que retornará por aqui.",
         "Pronto{s}, seu recado foi encaminhado. Em breve o responsável entrará em contato.",
@@ -311,6 +318,12 @@ DESCONTRAIDO: dict[str, list[str]] = {
         "Opa{s}, isso aí é assunto pessoal, né? Quer deixar um recado? Manda aqui que eu passo pro "
         "responsável com teu nome e número 👊",
         "Ah, isso foge da barbearia{s}! Se quiser, deixa um recado aqui que eu repasso e ele te chama.",
+    ],
+    "pergunta_assunto": [
+        "E aí{s}! É pra marcar um corte, ver preço, ou é papo pessoal com o responsável?",
+    ],
+    "recado_oferta": [
+        "Fechou{s}! Manda o recado aqui que eu passo pro responsável com teu nome e número 👊",
     ],
     "recado_anotado": [
         "Fechou{s}, recado anotado! Já mandei pro responsável, ele te dá um toque aqui 👊",

@@ -98,6 +98,20 @@ _def("conversa_pessoal", "Conversa", "Assunto pessoal (pergunta se quer deixar r
      "responsável e ele te chama.",
      "Isso já foge da barbearia{s}. Se quiser, deixa um recado aqui que eu mando pro responsável com "
      "seu contato.")
+_def("pergunta_assunto", "Conversa", "Barbearia ou assunto pessoal?",
+     "Não ficou claro se a pessoa é cliente ou alguém que quer falar com você (ex.: 'Davi, tô precisando "
+     "de você'). O bot pergunta uma vez; se for pessoal, oferece deixar recado.",
+     BASE,
+     "Opa{s}! Você quer falar sobre a barbearia (horário, preço, serviços) ou é um assunto pessoal "
+     "com o responsável?",
+     "Oi{s}! É sobre a barbearia (marcar, ver preço) ou é algo pessoal com o responsável?",
+     "Fala{s}! Posso te ajudar com horário e preços, ou é um assunto pessoal com o responsável?")
+_def("recado_oferta", "Conversa", "Escolheu assunto pessoal (oferece recado)",
+     "A pessoa disse que é assunto pessoal. O bot oferece deixar recado e avisa você.",
+     BASE,
+     "Beleza{s}! Quer deixar um recado? Escreve aqui que eu passo pro responsável com seu nome e número.",
+     "Entendido{s}. Pode deixar o recado aqui que eu repasso pro responsável e ele te chama.",
+     "Tranquilo{s}! Manda o recado que eu entrego pro responsável com seu contato.")
 _def("recado_anotado", "Conversa", "Recado anotado",
      "A pessoa deixou o recado; ele já foi enviado para o seu WhatsApp com nome e número dela.",
      BASE,

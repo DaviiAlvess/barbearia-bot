@@ -1045,3 +1045,68 @@ def test_persona_explica_chamado_pelo_nome():
     _equipe_davi()
     t = persona.montar(conversa_nova=True)
     assert "CHAMANDO alguém da casa" in t and "Davi Alves" in t
+
+
+def test_print_do_pai_assunto_pessoal_dito_com_todas_as_letras():
+    """Caso real: 'Quero conversar com você sobre um assunto pessoal' recebia o 'aqui eu cuido só da
+    barbearia' duas vezes. Agora: oferece recado uma vez e encaminha ao dono."""
+    from barbearia import db
+    db.salvar_config("telefone_dono", "5575900000000")
+    db.salvar_barbeiros([{"nome": "Davi Alves", "especialidade": "", "folgas": []}])
+    at, ia, enviados = _atendente_com_envio()
+    pai = "5575988110000"
+    db.salvar_cliente(pai, nome="José")
+    out = at.responder(pai, "Quero conversar com você sobre um assunto pessoal")
+    assert len(out) == 1 and "recado" in out[0].lower() and "cuido só da barbearia" not in out[0]
+    assert not ia.chamadas
+    enviados.clear()
+    # "Boa tarde Davi" não vira o recado: pede o texto e continua esperando
+    out = at.responder(pai, "Boa tarde Davi")
+    assert out and not any("Recado para você" in m for _, m in enviados)
+    # o recado de verdade vai para o dono
+    at.responder(pai, "Me liga quando sair do trabalho, é sobre a reforma da casa")
+    assert any("Recado para você" in m and "José" in m and "reforma da casa" in m for _, m in enviados)
+
+
+def test_insistir_depois_do_aviso_da_ia_tambem_passa_para_o_dono():
+    """Se a IA já mandou o 'aqui eu cuido só da barbearia' e a pessoa insiste em algo sem nada do salão."""
+    from barbearia import db
+    db.salvar_config("telefone_dono", "5575900000000")
+    at, ia, enviados = _atendente_com_envio()
+    tel = "5575988110001"
+    hist = [{"role": "user", "parts": [{"text": "oi"}]},
+            {"role": "model", "parts": [{"text": "Aqui eu cuido só da barbearia, marcar horário. Em que posso te ajudar?"}]}]
+    db.salvar_conversa(tel, hist, __import__("time").time())
+    out = at.responder(tel, "mas eu queria te contar uma novidade da família")
+    assert len(out) == 1 and "recado" in out[0].lower()
+
+
+def test_ambiguo_pergunta_barbearia_ou_pessoal_e_segue_a_escolha():
+    from barbearia import db
+    db.salvar_config("telefone_dono", "5575900000000")
+    db.salvar_barbeiros([{"nome": "Davi Alves", "especialidade": "", "folgas": []}])
+    at, ia, enviados = _atendente_com_envio()
+    # 1) ambíguo → pergunta uma vez, sem IA
+    tel = "5575988220001"
+    out = at.responder(tel, "Davi, tô precisando de você")
+    assert len(out) == 1 and "pessoal" in out[0].lower() and "barbearia" in out[0].lower()
+    assert not ia.chamadas
+    # escolheu pessoal → oferece recado e avisa o dono
+    out = at.responder(tel, "é pessoal")
+    assert out and "recado" in out[0].lower()
+    assert any("wa.me/" + tel in m for _, m in enviados)
+    # 2) outra pessoa: ambíguo → escolhe barbearia → segue com a IA normalmente
+    tel2 = "5575988220002"
+    at.responder(tel2, "posso te perguntar uma coisa?")
+    out = at.responder(tel2, "é sobre a barbearia, quanto custa o corte?")
+    assert out and ia.chamadas  # foi para o atendimento normal
+
+
+def test_mais_tipos_de_conversa_pessoal():
+    from barbearia import guardrails as g
+    for t in ("vai ter churrasco sábado, bora?", "me faz um favor", "atende o telefone", "cadê você?",
+              "tô com saudade", "minha mãe mandou um beijo", "não é da barbearia, é pessoal"):
+        assert g.parece_conversa_pessoal(t), t
+    for t in ("por favor, tem horário amanhã?", "quanto custa o corte?", "Davi, você corta degradê?",
+              "quero fazer o pezinho", "Boa tarde Davi", "tudo bem com você?"):
+        assert not g.parece_conversa_pessoal(t) and not g.parece_talvez_pessoal(t), t

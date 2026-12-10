@@ -378,7 +378,8 @@ class Atendente:
             txt = ""
         return (txt or "").strip() or padrao
 
-    def _passar_para_dono(self, telefone: str, texto: str, motivo: str) -> list[str]:
+    def _passar_para_dono(self, telefone: str, texto: str, motivo: str,
+                          frase: str = "conversa_pessoal") -> list[str]:
         """Conversa que não é da barbearia: UMA mensagem perguntando se quer deixar recado, avisa o
         dono e para de responder nesse número (a pausa garante que é só uma vez). A próxima mensagem,
         dentro de RECADO_JANELA_MIN, vira recado e vai para o WhatsApp do dono."""
@@ -393,9 +394,37 @@ class Atendente:
             f"Perguntei se quer deixar recado; se deixar, te mando aqui. O bot ficou quieto nesse número "
             f"por {PAUSA_PESSOAL_HORAS}h.\nPara nunca responder esse número: #semchat {telefone}"
         ))
-        return [self._frase("conversa_pessoal", telefone,
+        return [self._frase(frase, telefone,
                             "Isso parece ser um assunto pessoal. Quer deixar um recado? Escreve aqui que eu "
                             "passo pro responsável com seu nome e número.")]
+
+    def _perguntar_assunto(self, telefone: str, texto: str) -> list[str]:
+        """Ambíguo (cliente ou conhecido do dono?): pergunta uma vez e espera a resposta."""
+        db.salvar_config(f"escolha:{telefone}", str(time.time()))
+        log.info("Assunto ambíguo de %s: perguntei se é barbearia ou pessoal", telefone)
+        return [self._frase("pergunta_assunto", telefone,
+                            "Opa! Você quer falar sobre a barbearia (horário, preço, serviços) ou é um "
+                            "assunto pessoal com o responsável?")]
+
+    def _tratar_escolha(self, telefone: str, texto: str) -> list[str] | None:
+        """Resposta à pergunta 'barbearia ou pessoal?'. None = segue o atendimento normal."""
+        chave = f"escolha:{telefone}"
+        marcado = db.obter_config(chave)
+        if not marcado:
+            return None
+        db.apagar_config(chave)
+        try:
+            if time.time() - float(marcado) > RECADO_JANELA_MIN * 60:
+                return None
+        except ValueError:
+            return None
+        if guardrails.assunto_salao(texto) and not guardrails.escolheu_pessoal(texto):
+            return None  # é cliente: o atendimento continua com essa mensagem
+        if guardrails.escolheu_pessoal(texto) or not (
+            guardrails.so_sim(texto) or guardrails.so_saudacao(texto) or guardrails.so_encerra(texto)
+        ):
+            return self._passar_para_dono(telefone, texto, "Conversa pessoal", frase="recado_oferta")
+        return None
 
     def _tratar_recado(self, telefone: str, texto: str) -> list[str] | None:
         """Se o bot perguntou "quer deixar recado?", esta mensagem é a resposta. None = não era o caso."""
@@ -410,7 +439,7 @@ class Atendente:
         except ValueError:
             return None
         quem = self._quem(telefone)
-        if guardrails.so_sim(texto):  # quer deixar, mas ainda não escreveu: continua esperando
+        if guardrails.so_sim(texto) or guardrails.so_saudacao(texto):  # ainda não escreveu o recado
             db.salvar_config(chave, str(time.time()))
             return [self._frase("recado_pode_mandar", telefone, "Pode mandar o recado que eu passo pra ele.")]
         if guardrails.sem_recado(texto):
@@ -479,6 +508,9 @@ class Atendente:
                 recado = self._tratar_recado(telefone, texto)
                 if recado is not None:
                     return recado
+                escolha = self._tratar_escolha(telefone, texto)
+                if escolha is not None:
+                    return escolha
             if humano_ate > agora:
                 return []  # um atendente humano está cuidando dessa conversa
             conversa_nova = not hist or agora - atualizado > CONVERSA_EXPIRA_HORAS * 3600
@@ -557,11 +589,20 @@ class Atendente:
                     db.sinalizacao_recente(telefone, _MOTIVOS_DESVIO, 2 * 3600)
                 if guardrails.parece_conversa_pessoal(texto):
                     return self._passar_para_dono(telefone, texto, "Conversa pessoal")
-                if ja_desviou and guardrails.classificar_entrada(texto) == "fora":
+                insistiu = ja_desviou and not guardrails.assunto_salao(texto) and not (
+                    guardrails.so_encerra(texto) or guardrails.so_saudacao(texto)
+                    or guardrails.so_sim(texto) or len(texto.split()) < 3
+                )
+                if ja_desviou and guardrails.classificar_entrada(texto) == "fora" or insistiu:
                     return self._passar_para_dono(telefone, texto, "Insistiu em assunto fora da barbearia")
                 if ja_desviou and guardrails.so_encerra(texto):
                     log.info("Só encerrou depois do aviso (%s) — não respondo", telefone)
                     return []
+                if (guardrails.parece_talvez_pessoal(texto) and not ja_desviou
+                        and not db.obter_rascunho(telefone)
+                        and not db.sinalizacao_recente(telefone, ("Perguntou o assunto",), 6 * 3600)):
+                    db.registrar_sinalizacao(telefone, "Perguntou o assunto", texto)
+                    return self._perguntar_assunto(telefone, texto)
             if not modo_dono:
                 desvio = guardrails.classificar_entrada(texto)
                 if desvio:  # não gasta IA nem arrisca: volta pro assunto da barbearia
