@@ -1089,7 +1089,11 @@ def test_ambiguo_pergunta_barbearia_ou_pessoal_e_segue_a_escolha():
     # 1) ambíguo → pergunta uma vez, sem IA
     tel = "5575988220001"
     out = at.responder(tel, "Davi, tô precisando de você")
-    assert len(out) == 1 and "pessoal" in out[0].lower() and "barbearia" in out[0].lower()
+    baixo = out[0].lower()
+    # frases prontas variam: umas dizem "barbearia", outras "horário e preços"
+    assert len(out) == 1 and "pessoal" in baixo and (
+        "barbearia" in baixo or "horário" in baixo or "horario" in baixo
+    )
     assert not ia.chamadas
     # escolheu pessoal → oferece recado e avisa o dono
     out = at.responder(tel, "é pessoal")
