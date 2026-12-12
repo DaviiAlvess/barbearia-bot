@@ -1122,6 +1122,8 @@ def test_intervalo_configuravel_e_lista_pronta():
     pronta = r["lista_pronta_por_barbeiro"]["Rafael"]
     assert pronta.startswith("Manhã:") and livres[0] in pronta
     assert "MOSTRE TODOS" in r["mensagem"]
+    assert "texto_para_cliente" in r and livres[0] in r["texto_para_cliente"]
+    assert "mostre todos" in (r.get("como_falar") or "").lower()
     agenda.salvar_intervalo(15)
     livres15 = agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
     assert len(livres15) > len(livres) and any(h.endswith(":15") for h in livres15)
@@ -1134,7 +1136,9 @@ def test_horarios_manuais_so_oferece_a_lista_do_dono():
     livres = r["livres_por_barbeiro"]["Rafael"]
     assert set(livres) <= set(lista)
     assert "23:30" not in livres  # fora do expediente não aparece
-    assert "grade de horários" in r["mensagem"]
+    assert r.get("grade_manual") is True
+    assert "grade MANUAL" in r["mensagem"]
+    assert all(h in r["texto_para_cliente"] for h in livres)
     # quadro vazio volta para intervalo
     assert agenda.salvar_modo_horarios("manual", "")[0] == "intervalo"
 

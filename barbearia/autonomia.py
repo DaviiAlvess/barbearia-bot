@@ -1050,7 +1050,7 @@ def _fatos_preview_salao() -> str:
             "- ignore HH:MM que você citou em turnos anteriores se sumiram da lista;",
             "- AMANHÃ ou outro dia futuro: cite manhã, tarde e noite conforme a lista;",
             "- sem almoço cadastrado: cite do início ao fim do expediente;",
-            "- não resuma em 2–3 se o cliente pediu a lista;",
+            "- sempre liste TODOS os HH:MM da lista (nunca resuma em 2–3 nem diga 'por exemplo');",
             "- se o cliente mudar o serviço, os vagos mudam (duração diferente).",
             _linha_livres_dia(hoje, servico),
             _linha_livres_dia(hoje + timedelta(days=1), servico),
@@ -1133,7 +1133,8 @@ def preview_resposta_cliente(
         "na lista atual. "
         "Hoje às 14h → tarde e noite (sem manhã). "
         "Amanhã → manhã, tarde e noite conforme a lista. "
-        "Não invente período vazio; não resuma em 2–3 se pediu a lista. "
+        "Não invente período vazio; sempre liste TODOS os HH:MM da lista "
+        "(nunca resuma em 2–3 nem diga 'por exemplo'). "
         "Depois pergunte qual ele prefere. "
         "Se o assunto não for da barbearia, redirecione em uma frase."
     )
