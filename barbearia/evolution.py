@@ -260,6 +260,56 @@ def configurar_webhook(instance: str | None = None) -> None:
     log.info("Webhook da instância %s → %s", nome, url)
 
 
+def webhook_ativo(instance: str | None = None) -> bool:
+    """True se a Evolution tem webhook ligado apontando para o bot."""
+    url = url_webhook()
+    if not url:
+        return False
+    nome = _inst(instance)
+    try:
+        r = _req("GET", f"/webhook/find/{nome}", timeout=8)
+    except requests.RequestException as exc:
+        log.warning("webhook/find %s: %s", nome, exc)
+        return False
+    if r.status_code == 404:
+        return False
+    if r.status_code >= 300:
+        log.warning("webhook/find %s → %s %s", nome, r.status_code, r.text[:120])
+        return False
+    texto = (r.text or "").strip()
+    if not texto or texto == "null":
+        return False
+    try:
+        data = r.json()
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("enabled") is False:
+        return False
+    atual = str(data.get("url") or "").strip()
+    if not atual:
+        return False
+    # aceita com ou sem apikey na query
+    base_esp = url.split("?", 1)[0].rstrip("/")
+    base_atual = atual.split("?", 1)[0].rstrip("/")
+    return base_atual == base_esp
+
+
+def garantir_webhook(instance: str | None = None) -> bool:
+    """Se o webhook sumiu ou aponta errado, cadastra de novo. Devolve se ficou ativo."""
+    nome = _inst(instance)
+    if webhook_ativo(nome):
+        return True
+    log.warning("Webhook ausente/errado em %s — recadastrando", nome)
+    try:
+        configurar_webhook(nome)
+    except Exception:  # noqa: BLE001
+        log.exception("configurar_webhook %s", nome)
+        return False
+    return webhook_ativo(nome)
+
+
 def garantir_instancia(instance: str | None = None) -> None:
     if not API_KEY:
         raise RuntimeError("EVOLUTION_API_KEY não definida")
