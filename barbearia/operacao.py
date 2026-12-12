@@ -115,6 +115,9 @@ def garantir_conexao(instance: str) -> str:
     if baixo == "open":
         evo.limpar_connecting(instance)
         _religar.pop(instance, None)
+        # Sessão open sem webhook = bot surdo (mensagens não chegam). Recadastra sozinho.
+        with contextlib.suppress(Exception):
+            evo.garantir_webhook(instance)
         return st
     if baixo == "unknown":  # Evolution fora do ar: religar a sessão não adianta
         log.warning("Evolution não respondeu para %s", instance)
