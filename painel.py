@@ -521,6 +521,8 @@ a.slot:hover{background:var(--navy);color:#fff}
 .qtd-rapida button{padding:8px 12px;font-size:14px}
 .qtd-rapida .repor-form input{width:5.5rem;margin:0;padding:8px 10px}
 .presenca-lote{margin:0 0 10px}
+.diag-lista{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}
+.diag-lista li{background:var(--surface,#fff);padding:10px 12px;border-radius:10px;line-height:1.35}
 .alerta-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .alerta-acoes form{margin:0}
 .presenca-card{border-left:4px solid var(--accent,#c9a227)}
@@ -1193,6 +1195,7 @@ def _montar_nav(*, admin: bool, caminho: str, papel: str = "dono") -> tuple[str,
                 "/campanhas", "Campanhas" + (" · ligado" if _campanhas_ligado() else " · desligado"), caminho,
             ),
             _link_nav("/clientes-sumidos", "Clientes sumidos", caminho),
+            _link_nav("/diagnostico", "Por que o bot não respondeu?", caminho),
             *(
                 [_link_nav("/clube", "Clube", caminho)]
                 if (
@@ -2545,8 +2548,12 @@ def _faixa_atendimento_agenda() -> str:
         if tenancy.salao_id(obrigatorio=False) is None:
             return ""
         ativo, motivo = autonomia.bot_ativo_agora()
+        ia_auto = autonomia.ia_automatica()
     except Exception:  # noqa: BLE001
         return ""
+    if not ia_auto:
+        return ('<a class="resgate-chip resgate-off" href="/configuracoes#ia-conversa">IA em modo manual: o bot não está '
+                'respondendo ninguém. Tocar para ligar</a>')
     if ativo:
         return ""
     return (f'<a class="resgate-chip resgate-off" href="/configuracoes#atendimento-bot">'
@@ -2612,6 +2619,77 @@ def conversas_paradas_chamar(telefone: str = Form(...)):
     _enviar_whats_cliente(telefone, atendente.texto_retomada(telefone))
     db.marcar_followup(telefone, time.time())
     return RedirectResponse("/resgate?ok=" + quote("Mensagem enviada."), status_code=303)
+
+
+@app.get("/diagnostico", dependencies=[Depends(autenticar_dono)])
+def ver_diagnostico(telefone: str = "", ok: str = ""):
+    from barbearia import diagnostico as dg
+    cores = {"erro": "#c0392b", "aviso": "#c9a227", "ok": "#2e8b47"}
+    icones = {"erro": "⛔", "aviso": "⚠️", "ok": "✅"}
+
+    def _lista(itens):
+        return "<ul class=diag-lista>" + "".join(
+            f'<li style="border-left:4px solid {cores[n]}">{icones[n]} {e(t)}</li>' for n, t in itens
+        ) + "</ul>"
+
+    estados = {"pendente": "sem resposta ainda", "respondida": "respondida", "antiga": "antiga, não respondida"}
+
+    def _msgs(ms):
+        if not ms:
+            return '<p class=vazio>Nenhuma mensagem registrada.</p>'
+        return "<ul class=sinal-lista>" + "".join(
+            f'<li><div><b>{e(_tel_bonito(m["telefone"]))}</b> <small>{e(_quando_ts(m.get("ts_msg") or 0))} · '
+            f'{e(estados.get(m.get("estado") or "", m.get("estado") or ""))}</small>'
+            f'<div class=trecho>{e((m.get("texto") or "")[:140])}</div></div></li>'
+            for m in ms
+        ) + "</ul>"
+
+    bloco_num = ""
+    if telefone.strip():
+        tel = db.normalizar_telefone_br(telefone) or db.normalizar_telefone(telefone) or telefone.strip()
+        bloco_num = f"""
+        <div class=card><h3>Número {e(_tel_bonito(tel))}</h3>
+          {_lista(dg.motivos_numero(tel))}
+          <form method=post action=/diagnostico/liberar>
+            <input type=hidden name=telefone value="{e(tel)}">
+            <button type=submit>Liberar o bot para este número</button></form>
+          <h3 style="margin-top:14px">Últimas mensagens dele</h3>
+          {_msgs(db.ultimas_recebidas(8, tel))}
+        </div>"""
+    msg = f'<p class="ok">{e(ok)}</p>' if ok else ""
+    return pagina("Por que o bot não respondeu?", f"""
+    <section class="page-head"><span class="eyebrow">DIAGNÓSTICO</span>
+      <h1>Por que o bot não respondeu?</h1>
+      <p>Mostra o que está deixando o bot em silêncio agora. Digite o número do cliente para ver o caso dele.</p>
+    </section>{msg}
+    <div class=card><h3>Situação geral</h3>{_lista(dg.status_geral())}</div>
+    <div class=card>
+      <form method=get action=/diagnostico class=stack-form>
+        <label for=dtel>Número do cliente (com DDD)</label>
+        <input id=dtel name=telefone inputmode=tel value="{e(telefone)}" placeholder="(75) 99123-4567">
+        <button type=submit>Ver por que não respondeu</button>
+      </form>
+    </div>
+    {bloco_num}
+    <div class=card><h3>Últimas mensagens que chegaram ao bot</h3>
+      <p class=vazio>Se o cliente mandou e não aparece aqui, o bot nem recebeu: é a conexão do WhatsApp.</p>
+      {_msgs(db.ultimas_recebidas(15))}
+    </div>""")
+
+
+def _quando_ts(ts) -> str:
+    try:
+        return datetime.fromtimestamp(float(ts), agenda.TZ).strftime("%d/%m %H:%M")
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+@app.post("/diagnostico/liberar", dependencies=[Depends(autenticar_dono)])
+def diagnostico_liberar(telefone: str = Form(...)):
+    from barbearia import diagnostico as dg
+    dg.liberar_numero(telefone)
+    return RedirectResponse(f"/diagnostico?telefone={quote(telefone)}&ok=" + quote("Bot liberado para esse número."),
+                            status_code=303)
 
 
 @app.post("/sinalizadas/religar", dependencies=[Depends(autenticar_dono)])

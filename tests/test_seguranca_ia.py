@@ -1168,3 +1168,28 @@ def test_painel_salva_modo_manual_e_intervalo(monkeypatch):
     _post(c, "/configuracoes", {"modo_horarios": "intervalo", "horarios_manuais": "08:00, 09:15",
                                 "intervalo_agenda": "30"})
     assert agenda.modo_horarios() == "intervalo" and agenda.intervalo_min() == 30
+
+
+def test_diagnostico_mostra_motivos_de_silencio(monkeypatch):
+    import time as _t
+
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import autonomia, diagnostico
+    tel = "5575991234567"
+    # sem nenhuma mensagem registrada: avisa que o bot nem recebeu
+    assert any("Nenhuma mensagem" in t for _, t in diagnostico.motivos_numero(tel))
+    db.registrar_recebida(tel, "Tem como cortar hoje q horas", "X1", _t.time())
+    db.pausar_bot(tel, _t.time() + 3600)
+    autonomia.salvar_ia({"modo": "manual"})
+    gerais = diagnostico.status_geral()
+    assert any(n == "erro" and "MANUAL" in t for n, t in gerais)
+    assert any(n == "erro" and "pausada" in t for n, t in diagnostico.motivos_numero(tel))
+    c = _login_painel(TestClient(painel.app))
+    pg = c.get(f"/diagnostico?telefone={tel}").text
+    assert "Por que o bot não respondeu?" in pg and "Tem como cortar hoje" in pg and "Liberar o bot" in pg
+    assert "IA em modo manual" in c.get("/").text  # aviso na Agenda
+    _post(c, "/diagnostico/liberar", {"telefone": tel})
+    assert not any("pausada" in t for _, t in diagnostico.motivos_numero(tel))

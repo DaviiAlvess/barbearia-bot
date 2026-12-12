@@ -2178,6 +2178,21 @@ def marcar_recebidas(ids: list[int], estado: str) -> None:
         )
 
 
+def ultimas_recebidas(limite: int = 15, telefone: str | None = None) -> list[dict]:
+    with conexao() as con:
+        if telefone:
+            rows = con.execute(
+                "SELECT * FROM mensagens_recebidas WHERE salao_id = ? AND telefone = ? ORDER BY id DESC LIMIT ?",
+                (_sid(), telefone, int(limite)),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT * FROM mensagens_recebidas WHERE salao_id = ? ORDER BY id DESC LIMIT ?",
+                (_sid(), int(limite)),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def recebidas_pendentes(max_idade_seg: float = 24 * 3600) -> list[dict]:
     """Mensagens que o cliente mandou e ficaram sem resposta (bot fora do ar, erro…), da mais antiga."""
     import time as _t
