@@ -1193,3 +1193,23 @@ def test_diagnostico_mostra_motivos_de_silencio(monkeypatch):
     assert "IA em modo manual" in c.get("/").text  # aviso na Agenda
     _post(c, "/diagnostico/liberar", {"telefone": tel})
     assert not any("pausada" in t for _, t in diagnostico.motivos_numero(tel))
+
+
+def test_whatsapp_conectar_com_codigo_sem_qr(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    from barbearia import evolution as evo
+    pedidos = []
+    monkeypatch.setattr(evo, "codigo_pareamento", lambda num, inst=None: pedidos.append(num) or "ABCD1234")
+    monkeypatch.setattr(painel, "_status_whatsapp", lambda inst: {"estado": "close", "temQr": False,
+                                                                  "pareado": False, "numero": ""})
+    monkeypatch.setattr(evo, "numero_conectado", lambda inst=None: "")
+    c = _login_painel(TestClient(painel.app))
+    assert "Conectar com código" in c.get("/whatsapp").text
+    r = _post(c, "/whatsapp/codigo", {"numero": "(75) 99123-4567"}, follow_redirects=False)
+    assert r.status_code == 303 and "codigo=ABCD1234" in r.headers["location"]
+    assert pedidos == ["5575991234567"]
+    pg = c.get("/whatsapp?codigo=ABCD1234").text
+    assert "ABCD-1234" in pg and "Conectar com número de telefone" in pg

@@ -326,6 +326,25 @@ def conectar(instance: str | None = None) -> dict:
     return r.json() if r.content else {}
 
 
+def codigo_pareamento(numero: str, instance: str | None = None) -> str:
+    """Código de 8 letras para conectar SEM escanear QR (WhatsApp > Aparelhos conectados >
+    Conectar com número de telefone). Útil quando o dono só tem o celular na mão."""
+    nome = _inst(instance)
+    num = "".join(ch for ch in str(numero or "") if ch.isdigit())
+    if len(num) < 12:
+        return ""
+    r = _req("GET", f"/instance/connect/{nome}?number={num}", timeout=30)
+    if r.status_code >= 300:
+        log.warning("pairing code %s: %s", r.status_code, r.text[:200])
+        return ""
+    try:
+        dados = r.json() if r.content else {}
+    except ValueError:
+        return ""
+    cod = str(dados.get("pairingCode") or dados.get("code_pairing") or "").strip()
+    return cod if 6 <= len(cod) <= 12 else ""
+
+
 def _limpar_qr_cache(instance: str | None = None) -> None:
     nome = _inst(instance)
     _qr_cache.pop(nome, None)

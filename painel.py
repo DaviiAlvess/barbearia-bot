@@ -521,6 +521,7 @@ a.slot:hover{background:var(--navy);color:#fff}
 .qtd-rapida button{padding:8px 12px;font-size:14px}
 .qtd-rapida .repor-form input{width:5.5rem;margin:0;padding:8px 10px}
 .presenca-lote{margin:0 0 10px}
+.codigo-grande{font:800 34px/1.1 ui-monospace,Menlo,monospace;letter-spacing:4px;text-align:center;margin:10px 0}
 .diag-lista{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}
 .diag-lista li{background:var(--surface,#fff);padding:10px 12px;border-radius:10px;line-height:1.35}
 .alerta-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -5745,8 +5746,47 @@ def _aviso_whatsapp_fora(dono: bool = True) -> str:
     )
 
 
+def _card_codigo_pareamento(codigo: str = "", erro: str = "") -> str:
+    """Conectar sem QR: o WhatsApp do celular aceita um código de 8 letras."""
+    num = db.wa_conectado_salvo() or (contas.obter_salao(int(tenancy.salao_id())) or {}).get("telefone") or ""
+    if codigo:
+        return f"""<div class="card codigo-par"><h3>Seu código</h3>
+          <p class="codigo-grande">{e(codigo[:4])}-{e(codigo[4:])}</p>
+          <ol class="passos-num">
+            <li>No WhatsApp do salão, toque em <b>⋮</b> ou <b>Configurações</b> → <b>Aparelhos conectados</b></li>
+            <li>Toque em <b>Conectar um aparelho</b> → <b>Conectar com número de telefone</b></li>
+            <li>Digite o código acima. Ele vale por poucos minutos.</li>
+          </ol>
+          <p><a class="text-link" href="/whatsapp">Já digitei, ver se conectou</a></p></div>"""
+    aviso = f'<p class=erro>{e(erro)}</p>' if erro else ""
+    return f"""<details class="detalhes-tec" open><summary>Só tem este celular? Conectar com código, sem QR</summary>
+      {aviso}<form method=post action=/whatsapp/codigo class=stack-form>
+        <label for=wa-num>Número do WhatsApp do salão (com DDD)</label>
+        <input id=wa-num name=numero inputmode=tel value="{e(_tel_bonito(num) if num else "")}"
+          placeholder="(75) 99999-0000" required>
+        <button type=submit>Gerar código</button>
+      </form></details>"""
+
+
+@app.post("/whatsapp/codigo", dependencies=[Depends(autenticar_dono)])
+def whatsapp_codigo(numero: str = Form(...)):
+    tel = db.normalizar_telefone_br(numero) or ""
+    if len(tel) < 12:
+        return RedirectResponse("/whatsapp?codigo_erro=" + quote("Número incompleto: use DDD + número."),
+                                status_code=303)
+    try:
+        cod = evo.codigo_pareamento(tel, _instance_whatsapp_atual())
+    except Exception:  # noqa: BLE001
+        logging.getLogger("painel").exception("Falha ao pedir código de pareamento")
+        cod = ""
+    if not cod:
+        return RedirectResponse("/whatsapp?codigo_erro=" + quote(
+            "Não consegui gerar o código agora. Toque em Gerar QR novo e tente de novo."), status_code=303)
+    return RedirectResponse(f"/whatsapp?codigo={quote(cod)}", status_code=303)
+
+
 @app.get("/whatsapp", dependencies=[Depends(autenticar_dono)])
-def ver_whatsapp(ok: str | None = None):
+def ver_whatsapp(ok: str | None = None, codigo: str = "", codigo_erro: str = ""):
     """Status + QR do WhatsApp deste salão (instância Evolution própria)."""
     instance = _instance_whatsapp_atual()
     st = _status_whatsapp(instance)
@@ -5828,9 +5868,10 @@ def ver_whatsapp(ok: str | None = None):
           <form method=post action=/whatsapp/reiniciar style="text-align:center">
             <button type=submit class="btn-leve">Gerar QR novo</button>
           </form>
+          {_card_codigo_pareamento(codigo, codigo_erro)}
           {tecnico}
         </div>{aviso_gemini}"""
-        return pagina("WhatsApp", corpo, refresh=8)
+        return pagina("WhatsApp", corpo, refresh=None if codigo else 8)
 
     estado = (st.get("estado") or "").lower()
     num_pareado = st.get("numero") or ""
@@ -5880,9 +5921,10 @@ def ver_whatsapp(ok: str | None = None):
       <form method=post action=/whatsapp/reiniciar>
         <button type=submit class="btn-leve">Gerar QR novo</button>
       </form>
+      {_card_codigo_pareamento(codigo, codigo_erro)}
       {tecnico}</div>
     </div>{aviso_gemini}"""
-    return pagina("WhatsApp", corpo, refresh=refresh)
+    return pagina("WhatsApp", corpo, refresh=None if codigo else refresh)
 
 
 @app.get("/whatsapp/qr.png", dependencies=[Depends(autenticar_dono)])
