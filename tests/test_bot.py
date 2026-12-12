@@ -543,6 +543,38 @@ def test_garantir_conexao_nao_religar_em_connecting(monkeypatch):
     assert reset["n"] == 0
 
 
+def test_garantir_conexao_open_recadastra_webhook_sumido(monkeypatch):
+    """WhatsApp open sem webhook: watchdog recadastra (senão o bot fica surdo)."""
+    from barbearia import operacao
+
+    operacao._religar.clear()
+    wh = {"n": 0}
+    monkeypatch.setattr(operacao.evo, "estado_conexao", lambda instance: "open")
+    monkeypatch.setattr(operacao.evo, "limpar_connecting", lambda instance=None: None)
+    monkeypatch.setattr(
+        operacao.evo, "garantir_webhook",
+        lambda instance=None: wh.__setitem__("n", wh["n"] + 1) or True,
+    )
+    assert operacao.garantir_conexao("barbearia") == "open"
+    assert wh["n"] == 1
+
+
+def test_webhook_ativo_false_quando_evolution_devolve_null(monkeypatch):
+    from barbearia import evolution as evo
+
+    class _R:
+        status_code = 200
+        text = "null"
+
+        def json(self):
+            return None
+
+    monkeypatch.setattr(evo, "WEBHOOK_URL", "http://bot:8000/webhook")
+    monkeypatch.setattr(evo, "WEBHOOK_SECRET", "segredo")
+    monkeypatch.setattr(evo, "_req", lambda *a, **k: _R())
+    assert evo.webhook_ativo("barbearia") is False
+
+
 def test_garantir_conexao_nunca_faz_logout_nem_apaga_sozinho(monkeypatch):
     """Connecting eterno NÃO apaga a sessão: no máximo um restart do socket (sem logout)."""
     from barbearia import evolution as evo
