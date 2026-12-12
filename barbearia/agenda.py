@@ -583,6 +583,82 @@ def _ocupados_detalhe(con, barbeiro, d: date) -> list[dict]:
     ]
 
 
+INTERVALOS_PERMITIDOS = (10, 15, 20, 30, 40, 45, 60)
+
+
+def intervalo_min() -> int:
+    """De quantos em quantos minutos a agenda oferece horário (ex.: 30 → 08:00, 08:30, 09:00…)."""
+    try:
+        v = int(db.obter_config("intervalo_agenda") or 0)
+    except (TypeError, ValueError):
+        v = 0
+    return v if v in INTERVALOS_PERMITIDOS else int(config.INTERVALO_AGENDA)
+
+
+def salvar_intervalo(minutos) -> int:
+    v = int(minutos)
+    if v not in INTERVALOS_PERMITIDOS:
+        raise ErroAgenda("Intervalo inválido.")
+    db.salvar_config("intervalo_agenda", str(v))
+    return v
+
+
+def modo_horarios() -> str:
+    """'intervalo' (de X em X min) ou 'manual' (só os horários que o dono digitou)."""
+    return "manual" if (db.obter_config("modo_horarios") or "") == "manual" and horarios_manuais() else "intervalo"
+
+
+def ler_lista_horarios(texto: str) -> list[str]:
+    """'8, 8:30, 9h15 10:00' → ['08:00', '08:30', '09:15', '10:00'] (sem repetidos, em ordem)."""
+    import re as _re
+    saida = set()
+    for h, m in _re.findall(r"(?<!\d)([01]?\d|2[0-3])\s*(?:[:hH.]\s*([0-5]\d))?(?!\d)", texto or ""):
+        saida.add(f"{int(h):02d}:{m or '00'}")
+    return sorted(saida)
+
+
+def horarios_manuais() -> list[str]:
+    return ler_lista_horarios(db.obter_config("horarios_manuais") or "")
+
+
+def salvar_modo_horarios(modo: str, lista_txt: str = "") -> tuple[str, list[str]]:
+    lista = ler_lista_horarios(lista_txt)
+    db.salvar_config("horarios_manuais", ",".join(lista))
+    modo = "manual" if modo == "manual" and lista else "intervalo"
+    db.salvar_config("modo_horarios", modo)
+    return modo, lista
+
+
+def _inicios_do_dia(d: date, abre, fecha, duracao, passo) -> list:
+    """Horários de início candidatos: a grade manual (dentro do expediente) ou de passo em passo."""
+    if modo_horarios() == "manual":
+        out = []
+        for hhmm in horarios_manuais():
+            t = _hm(d, hhmm)
+            if abre <= t and t + duracao <= fecha:
+                out.append(t)
+        return out
+    out, t = [], abre
+    while t + duracao <= fecha:
+        out.append(t)
+        t += passo
+    return out
+
+
+def horario_na_grade(d: date, hora: str) -> bool:
+    """No modo manual, só vale início que está na lista do dono."""
+    return modo_horarios() != "manual" or hora in horarios_manuais()
+
+
+def lista_por_periodo(horas: list[str]) -> str:
+    """'Manhã: 08:00, 08:30 · Tarde: 13:00 · Noite: 18:30' (só os períodos que têm horário)."""
+    grupos = {"Manhã": [], "Tarde": [], "Noite": []}
+    for h in horas:
+        hh = int(h[:2])
+        grupos["Manhã" if hh < 12 else "Tarde" if hh < 18 else "Noite"].append(h)
+    return " · ".join(f"{nome}: {', '.join(hs)}" for nome, hs in grupos.items() if hs)
+
+
 def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dias=None):
     """Horários em que o serviço INTEIRO cabe — desconta o que já está marcado.
 
@@ -606,7 +682,7 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
 
     preco, mins = servicos()[servico]
     duracao = timedelta(minutes=mins)
-    passo = timedelta(minutes=config.INTERVALO_AGENDA)
+    passo = timedelta(minutes=intervalo_min())
     equipe = [barbeiro] if barbeiro else disponiveis
     if barbeiro and barbeiro not in disponiveis:
         return {"data": d.isoformat(), "dia_semana": DIAS_SEMANA[d.weekday()],
@@ -639,11 +715,10 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
                     for a1, a2, motivo in faixas
                 ],
             }
-            livres, t = [], abre
-            while t + duracao <= fecha:
-                if _cabe(t, t + duracao, d, ocup, b, janela=janela):
-                    livres.append(t.strftime("%H:%M"))
-                t += passo
+            livres = [
+                t.strftime("%H:%M") for t in _inicios_do_dia(d, abre, fecha, duracao, passo)
+                if _cabe(t, t + duracao, d, ocup, b, janela=janela)
+            ]
             livres_por[b] = livres
 
     total_livres = sum(len(v) for v in livres_por.values())
@@ -680,22 +755,6 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
             "Dia lotado: avise sem enrolação e pergunte se quer outro dia "
             "ou entrar na lista de espera."
         )
-    elif dia_todo_vago:
-        faixa = f" (primeiro {primeiro}, último {ultimo})" if primeiro and ultimo else ""
-        mensagem = (
-            f"{relogio} "
-            f"Dia todo livre em {DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) "
-            f"para {servico}{faixa} ({total_livres} slots). "
-            "NÃO despeje a lista inteira e NÃO fale em faixa 'das 12:00 às 17:30'. "
-            "Diga que tem horário e PERGUNTE qual ele quer, OU cite 2–3 HH:MM "
-            "concretos de livres_por_barbeiro (ex.: 13:00, 14:30, 16:00). "
-            "Sempre 24h (13:00), nunca '1h' / 'das 1 às 2'. "
-            "Se pedir manhã/tarde/noite: 2–3 HH:MM desse período na lista."
-        )
-        como_falar = (
-            "Dia todo vago: diga que tem horário e pergunte qual horário "
-            "ele prefere, ou cite 2–3 HH:MM 24h da lista — sem faixa 'das X às Y'."
-        )
     elif total_livres == 1:
         unico = next((h for livres in livres_por.values() for h in livres), None)
         mensagem = (
@@ -703,29 +762,29 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
             f"Só 1 horário livre: {unico}. Informe esse horário e pergunte se serve "
             "(ou se prefere outro dia). Nunca invente outra vaga."
         )
-        como_falar = (
-            "Só um vago: diga o horário e pergunte se quer esse."
-        )
+        como_falar = "Só um vago: diga o horário e pergunte se quer esse."
     else:
+        ritmo = (" (grade de horários do salão)" if modo_horarios() == "manual"
+                 else f", de {intervalo_min()} em {intervalo_min()} min")
+        ocup_txt = ""
+        if total_ocupados and not dia_todo_vago:
+            ocup_txt = (
+                " Diga também numa linha curta os horários JÁ OCUPADOS (ocupados_por_barbeiro), "
+                "só o horário, NUNCA o nome ou telefone de quem está marcado."
+            )
         mensagem = (
             f"{relogio} "
-            f"{total_livres} horário(s) livre(s) reais (já tem gente marcada nesse dia). "
-            "Se o cliente só estiver marcando sem pedir a lista, ofereça 2 ou 3 opções "
-            "de livres_por_barbeiro e PERGUNTE qual prefere. "
-            "Se perguntar 'quais horários', 'o que tem', 'disponíveis', 'lista' ou "
-            "'todos' → liste TODOS os de livres_por_barbeiro, só nos períodos que "
-            "tiverem vaga (manhã/tarde/noite). Hoje de tarde = sem manhã; "
-            "amanhã = manhã/tarde/noite conforme a lista. Pergunte qual quer. "
-            "Ao listar, diga também numa linha curta os que JÁ ESTÃO OCUPADOS "
-            "(use ocupados_por_barbeiro), para o cliente ver o quadro completo "
-            "(ex.: 'livres: 11:00, 15:00; já marcados: 10:00, 14:00'). "
-            "PRIVACIDADE: cite só o HORÁRIO ocupado, NUNCA o nome ou telefone de quem está marcado. "
-            "Horário fora da lista = marcado/indisponível — nunca invente vaga."
+            f"{'Dia todo livre' if dia_todo_vago else f'{total_livres} horário(s) livre(s)'} em "
+            f"{DIAS_SEMANA[d.weekday()]} ({d.strftime('%d/%m')}) para {servico}{ritmo}"
+            ". MOSTRE TODOS os horários livres do profissional: copie a "
+            "lista pronta de lista_pronta_por_barbeiro (já separada em Manhã/Tarde/Noite), sem "
+            "resumir e sem faixa 'das X às Y'. Se o cliente disse 'tanto faz', mostre a de cada "
+            "profissional com o nome dele. Depois pergunte qual horário prefere."
+            f"{ocup_txt} Horário fora da lista = indisponível, nunca invente vaga."
         )
         como_falar = (
-            "Tem alguns vagos: no fluxo normal cite 2–3 e pergunte; "
-            "se pediu quais/lista/disponíveis, liste os livres E diga numa linha "
-            "os já ocupados (hoje sem período passado; amanhã manhã/tarde/noite)."
+            "Mostre todos os horários livres (copie lista_pronta_por_barbeiro) e pergunte qual "
+            "prefere; nunca invente horário fora da lista."
         )
     return {
         "data": d.isoformat(),
@@ -733,7 +792,9 @@ def horarios_livres(data_txt, servico, barbeiro=None, *, janela=None, limite_dia
         "servico": servico,
         "preco": preco,
         "duracao_min": mins,
-        "intervalo_min": config.INTERVALO_AGENDA,
+        "intervalo_min": intervalo_min(),
+        "modo_horarios": modo_horarios(),
+        "lista_pronta_por_barbeiro": {b: lista_por_periodo(h) for b, h in livres_por.items() if h},
         "agora": agora_hhmm if eh_hoje else None,
         "nao_oferecer_antes": minimo_hhmm,
         "livres_por_barbeiro": livres_por,

@@ -85,12 +85,14 @@ def test_dia_todo_vago_pede_horario_do_cliente():
     assert r["faixa_livre"]["inicio"] == "08:00"
     assert "todo livre" in r["mensagem"].lower() or "dia todo" in r["mensagem"].lower()
     assert "pergunte" in r["mensagem"].lower()
-    assert "qual horário" in (r.get("como_falar") or "").lower()
+    # agora o bot mostra TODOS os horários livres (lista pronta) e pergunta qual prefere
+    assert "mostre todos" in (r.get("como_falar") or "").lower()
+    assert r["lista_pronta_por_barbeiro"]["Rafael"].startswith("Manhã: 08:00")
 
     agenda.agendar(TEL, "Ana", SABADO, "10:00", "Corte", "Rafael")
     r2 = agenda.horarios_livres(SABADO, "Corte", "Rafael")
     assert r2["dia_todo_vago"] is False and r2["total_ocupados"] >= 1
-    assert "2 ou 3" in r2["mensagem"] or "pergunte" in r2["mensagem"].lower()
+    assert "MOSTRE TODOS" in r2["mensagem"] and "OCUPADOS" in r2["mensagem"]
 
 
 def test_dia_todo_vago_falso_com_reserva_temp():

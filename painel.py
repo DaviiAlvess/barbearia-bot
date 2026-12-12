@@ -1351,6 +1351,33 @@ No Android: menu ⋮ → Instalar app / Adicionar à tela inicial.
     i.type='hidden'; i.name='csrf_token'; i.value=csrfTok;
     form.appendChild(i);
   }
+  function modoHorarios(){
+    var m = document.querySelector('input[name=modo_horarios]:checked');
+    var manual = m && m.value === 'manual';
+    var bi = document.getElementById('bloco-intervalo'), bm = document.getElementById('bloco-manual');
+    if(bi) bi.style.display = manual ? 'none' : '';
+    if(bm) bm.style.display = manual ? '' : 'none';
+  }
+  document.querySelectorAll('input[name=modo_horarios]').forEach(function(r){
+    r.addEventListener('change', modoHorarios); });
+  modoHorarios();
+  var taMan = document.getElementById('horarios_manuais');
+  if(taMan){ taMan.addEventListener('input', function(){
+    var achados = {}, re = /(^|[^0-9])([01]?[0-9]|2[0-3])\\s*(?:[:hH.]\\s*([0-5][0-9]))?(?![0-9])/g, x;
+    while((x = re.exec(taMan.value))){ var h=('0'+x[2]).slice(-2), mi=x[3]||'00'; achados[h+':'+mi]=1; }
+    var lista = Object.keys(achados).sort();
+    var p = document.getElementById('prev-manual');
+    if(p) p.textContent = lista.length ? (lista.length + ' horário(s): ' + lista.join(', ')) :
+      'Quadro em branco: escreva os horários e salve.';
+  }); }
+  var selIv = document.getElementById('intervalo_agenda');
+  if(selIv){ selIv.addEventListener('change', function(){
+    var m = parseInt(selIv.value, 10), t = 8*60, out = [];
+    for(var k=0;k<5;k++){ var h=Math.floor(t/60), mi=t%60;
+      out.push((h<10?'0':'')+h+':'+(mi<10?'0':'')+mi); t+=m; }
+    var p = document.getElementById('prev-intervalo');
+    if(p) p.firstChild && (p.childNodes[0].nodeValue = 'Ex.: ' + out.join(', ') + '… ');
+  }); }
   document.addEventListener('click', function(ev){
     var b = ev.target.closest && ev.target.closest('.abrir-edicao');
     if(!b) return;
@@ -3898,6 +3925,20 @@ def ver_configuracoes(
         },
         ensure_ascii=False,
     )
+    # --- intervalo da agenda (08:00, 08:30, 09:00…) ---
+    _iv = agenda.intervalo_min()
+    op_intervalo = "".join(
+        f'<option value="{m}"{" selected" if m == _iv else ""}>de {m} em {m} minutos</option>'
+        for m in agenda.INTERVALOS_PERMITIDOS
+    )
+    modo_h = agenda.modo_horarios()
+    _man = agenda.horarios_manuais()
+    manuais_txt = ", ".join(_man)
+    prev_manual = (f"{len(_man)} horário(s): " + agenda.lista_por_periodo(_man)) if _man else \
+        "Quadro em branco: escreva os horários e salve."
+    _base_prev = datetime(2000, 1, 1, 8, 0)
+    prev_intervalo = ", ".join((_base_prev + timedelta(minutes=_iv * k)).strftime("%H:%M") for k in range(5))
+
     # --- "Quando o bot atende": pausa + horário por dia ---
     _ativo_now, _motivo_now = autonomia.bot_ativo_agora()
     estado_atend = _estado(_ativo_now, "Atendendo", "Em silêncio")
@@ -4037,6 +4078,25 @@ def ver_configuracoes(
         <a class=text-link href="/bloqueios">Folgas</a> · se não cadastrar almoço,
         a lista vai <b>do abre ao fecha</b>, sem buraco.</p>
         {dias_h}
+        <h3 style="margin-top:16px">Horários que o bot oferece</h3>
+        <div class=choice-grid>
+          {_choice("modo_horarios", "intervalo", modo_h, "Intervalo fixo", "De X em X minutos, do abre ao fecha.")}
+          {_choice("modo_horarios", "manual", modo_h, "Horários manuais", "Você escreve cada horário.")}
+        </div>
+        <div id=bloco-intervalo>
+          <label for=intervalo_agenda>De quanto em quanto tempo?</label>
+          <select id=intervalo_agenda name=intervalo_agenda>{op_intervalo}</select>
+          <p class=vazio id=prev-intervalo>Ex.: {e(prev_intervalo)}… </p>
+        </div>
+        <div id=bloco-manual>
+          <label for=horarios_manuais>Seus horários (separe por vírgula, espaço ou linha)</label>
+          <textarea id=horarios_manuais name=horarios_manuais rows=4
+            placeholder="08:00, 08:30, 09:00, 09:30, 10:15, 11:00, 14:00, 15:30">{e(manuais_txt)}</textarea>
+          <p class=vazio id=prev-manual>{e(prev_manual)}</p>
+        </div>
+        <p class=vazio>O bot mostra ao cliente <b>todos</b> os horários livres, separados em manhã, tarde e
+        noite. Só aparecem os que cabem no horário de funcionamento do dia e no tempo do serviço, e que
+        ninguém marcou.</p>
       </div>
       <div class="card auto-sec" id="lembretes">
         <h2>Lembretes {_estado(lem.get("modo") == "automatico", "Automático", "Manual")}</h2>
@@ -4266,6 +4326,11 @@ async def salvar_atendimento_bot(request: Request):
 @app.post("/configuracoes", dependencies=[Depends(autenticar_dono)])
 async def salvar_configuracoes(request: Request):
     form = await request.form()
+    if form.get("intervalo_agenda"):
+        with contextlib.suppress(ValueError, agenda.ErroAgenda):
+            agenda.salvar_intervalo(int(form.get("intervalo_agenda")))
+    if form.get("modo_horarios"):
+        agenda.salvar_modo_horarios(str(form.get("modo_horarios")), str(form.get("horarios_manuais") or ""))
     from barbearia import frases
     apres = (form.get("ia_apresentacao") or "").strip()
     erros_apres = frases.validar("saudacao", [apres]) if apres else []

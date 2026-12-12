@@ -429,6 +429,11 @@ def executar(nome, args, telefone, enviar=None):
             return agenda.interpretar_hora(args.get("quando") or args.get("hora") or "")
         if nome == "ver_horarios_livres":
             return agenda.horarios_livres(args.get("data"), args.get("servico", ""), args.get("barbeiro"))
+        if nome in ("agendar", "remarcar_agendamento"):
+            hora_pedida = agenda.ler_lista_horarios(str(args.get("hora") or args.get("nova_hora") or ""))
+            if hora_pedida and not agenda.horario_na_grade(None, hora_pedida[0]):
+                return {"erro": "Esse horário não está na grade de horários do salão. Chame "
+                                "ver_horarios_livres e ofereça só os horários da lista pronta."}
         if nome == "agendar":
             if not _nome_do_cliente_ok(telefone, args.get("nome_cliente")):
                 return {"erro": _AVISO_NOME_DA_CASA.format(n=str(args.get("nome_cliente")).strip())}

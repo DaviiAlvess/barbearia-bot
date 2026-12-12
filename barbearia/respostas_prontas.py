@@ -230,9 +230,11 @@ def _marcar_com_agenda(
         perto = sorted(todas, key=lambda h: abs(_min(h) - _min(hora)))[:3]
         perto.sort(key=_min)
         return _f("ocupado_alternativas", telefone, s, hora=hora, opcoes=_ou_lista(perto))
-    opcoes = _escolher_tres(todas)
-    chave = "oferta_um" if len(opcoes) == 1 else "oferta_horarios"
-    return _f(chave, telefone, s, dia=_dia_txt(info), opcoes=_ou_lista(opcoes), servico=servico)
+    # Mostra TODOS os horários válidos (no intervalo da agenda), separados por período.
+    if len(todas) == 1:
+        return _f("oferta_um", telefone, s, dia=_dia_txt(info), opcoes=todas[0], servico=servico)
+    return _f("oferta_horarios", telefone, s, dia=_dia_txt(info), opcoes=agenda.lista_por_periodo(todas),
+              servico=servico)
 
 
 def _nome_ia() -> str:

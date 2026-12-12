@@ -42,7 +42,7 @@ Corte + Barba tá R$ (preço da tabela). Quer que eu veja um horário?
 D) Marcar com dia vago
 Cliente: tem horário amanhã de manhã?
 Você: [resolver_data amanhã] [ver_horarios_livres] [nome se faltar]
-Amanhã (dia_semana da ferramenta) de manhã tenho (2–3 horários livres). Qual serviço e qual horário prefere?
+Amanhã (dia_semana) de manhã tenho: (todos os livres da manhã, da lista pronta). Qual serviço e horário prefere?
 
 E) Cliente manda tudo de uma vez
 Cliente: quero corte sábado 15h com o Rafael, meu nome é João
@@ -154,7 +154,7 @@ Você: Beleza — Corte. Qual dia você prefere?
 Y) Typo / mensagem bagunçada
 Cliente: kero corta sabdo de tarde c o rafael
 Você: [lembrar_cliente se faltar] [resolver_data sábado] [ver_horarios_livres Corte Rafael]
-Entendi — Corte no sábado à tarde com o Rafael. Tenho (2–3 livres). Qual horário?
+Entendi, Corte no sábado à tarde com o Rafael. Tarde: (todos os livres da tarde, da lista pronta). Qual horário?
 
 Z) Prefere barbeiro específico
 Cliente: tem com o Diego amanhã?

@@ -1110,3 +1110,61 @@ def test_mais_tipos_de_conversa_pessoal():
     for t in ("por favor, tem horário amanhã?", "quanto custa o corte?", "Davi, você corta degradê?",
               "quero fazer o pezinho", "Boa tarde Davi", "tudo bem com você?"):
         assert not g.parece_conversa_pessoal(t) and not g.parece_talvez_pessoal(t), t
+
+
+# ---------- grade de horários: intervalo configurável e horários manuais ----------
+def test_intervalo_configuravel_e_lista_pronta():
+    agenda.salvar_intervalo(30)
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    livres = r["livres_por_barbeiro"]["Rafael"]
+    assert all(h[3:] in ("00", "30") for h in livres)
+    assert r["intervalo_min"] == 30
+    pronta = r["lista_pronta_por_barbeiro"]["Rafael"]
+    assert pronta.startswith("Manhã:") and livres[0] in pronta
+    assert "MOSTRE TODOS" in r["mensagem"]
+    agenda.salvar_intervalo(15)
+    livres15 = agenda.horarios_livres(SABADO, "Corte", "Rafael")["livres_por_barbeiro"]["Rafael"]
+    assert len(livres15) > len(livres) and any(h.endswith(":15") for h in livres15)
+
+
+def test_horarios_manuais_so_oferece_a_lista_do_dono():
+    modo, lista = agenda.salvar_modo_horarios("manual", "8, 8:30, 9h15 10:00\n14:00 23:30")
+    assert modo == "manual" and lista == ["08:00", "08:30", "09:15", "10:00", "14:00", "23:30"]
+    r = agenda.horarios_livres(SABADO, "Corte", "Rafael")
+    livres = r["livres_por_barbeiro"]["Rafael"]
+    assert set(livres) <= set(lista)
+    assert "23:30" not in livres  # fora do expediente não aparece
+    assert "grade de horários" in r["mensagem"]
+    # quadro vazio volta para intervalo
+    assert agenda.salvar_modo_horarios("manual", "")[0] == "intervalo"
+
+
+def test_bot_nao_marca_fora_da_grade_manual():
+    from barbearia import ferramentas
+    agenda.salvar_modo_horarios("manual", "09:00, 10:00, 11:00")
+    tel = "5575999334455"
+    ferramentas.iniciar_turno(tel, "sim", "Confirma corte sábado 09:30 com o Rafael?")
+    try:
+        r = ferramentas.executar("agendar", {"nome_cliente": "Ana", "data": SABADO, "hora": "09:30",
+                                             "servico": "Corte", "barbeiro": "Rafael"}, tel)
+    finally:
+        ferramentas.encerrar_turno(tel)
+    assert "erro" in r and "grade" in r["erro"]
+    assert not agenda.agendamentos_futuros(tel)
+
+
+def test_painel_salva_modo_manual_e_intervalo(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_bot import _login_painel, _post
+
+    import painel
+    c = _login_painel(TestClient(painel.app))
+    pg = c.get("/configuracoes").text
+    assert "Horários manuais" in pg and "Intervalo fixo" in pg
+    _post(c, "/configuracoes", {"modo_horarios": "manual", "horarios_manuais": "08:00, 09:15",
+                                "intervalo_agenda": "20"})
+    assert agenda.modo_horarios() == "manual" and agenda.horarios_manuais() == ["08:00", "09:15"]
+    assert agenda.intervalo_min() == 20
+    _post(c, "/configuracoes", {"modo_horarios": "intervalo", "horarios_manuais": "08:00, 09:15",
+                                "intervalo_agenda": "30"})
+    assert agenda.modo_horarios() == "intervalo" and agenda.intervalo_min() == 30
