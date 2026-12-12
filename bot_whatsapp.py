@@ -345,15 +345,23 @@ def tratar_mensagem(payload: dict) -> None:
             return
         salao_id = contas.salao_da_instance(instance)
 
-        # Sessão oscilou: religa e tenta destravar a fila na hora
+        # Sessão oscilou. Dono falando no celular gera muitos flaps: NÃO chamar
+        # connect/reiniciar_qr nem webhook/set em loop — isso derruba a sessão e
+        # o bot para de responder clientes enquanto o dono conversa com outra pessoa.
+        # Quem religa em queda é o watchdog (espera crescente). Aqui só registra,
+        # garante webhook com throttle e, no open, drena a fila.
         if ev in ("CONNECTION_UPDATE", "CONNECTIONUPDATE", "CONNECTION_UPDATE"):
             if not salao_id:
                 return
             dados = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-            estado_wh = str(dados.get("state") or "").lower()
+            estado_wh = str(
+                dados.get("state") or dados.get("status") or payload.get("state") or "",
+            ).lower()
             motivo_wh = str(dados.get("statusReason") or "")
-            log.warning("CONNECTION_UPDATE salão %s instance=%s state=%s reason=%s",
-                        salao_id, instance, estado_wh or "?", motivo_wh or "-")
+            log.warning(
+                "CONNECTION_UPDATE salão %s instance=%s state=%s reason=%s",
+                salao_id, instance, estado_wh or "?", motivo_wh or "-",
+            )
             if estado_wh:
                 texto_motivo = {
                     "401": "WhatsApp desvinculou o aparelho (precisa de QR novo)",
@@ -361,10 +369,29 @@ def tratar_mensagem(payload: dict) -> None:
                     "428": "conexão fechada pelo WhatsApp",
                     "515": "reinício pedido pelo WhatsApp",
                 }.get(motivo_wh, motivo_wh)
-                db.registrar_wa_evento(int(salao_id), estado_wh, texto_motivo, "webhook")
+                try:
+                    db.registrar_wa_evento(int(salao_id), estado_wh, texto_motivo, "webhook")
+                except Exception:  # noqa: BLE001
+                    log.exception("registrar_wa_evento salão %s", salao_id)
+            # Regrava webhook só se sumiu (com throttle). Storm de /set causa 500 na Evolution.
+            try:
+                evo.garantir_webhook(instance)
+            except Exception:  # noqa: BLE001
+                log.exception("garantir_webhook após CONNECTION_UPDATE %s", instance)
             if estado_wh and estado_wh != "open":
-                # Quem religar é o watchdog, com espera. Webhook mandando connect na hora em que o
-                # próprio WhatsApp reconecta cria sockets duplicados e piora a queda.
+                # Watchdog religa com espera. Connect imediato no flap piora a queda.
+                return
+            st = estado_wh
+            if not st:
+                try:
+                    st = evo.estado_conexao(instance)
+                except Exception:  # noqa: BLE001
+                    st = "unknown"
+            if st != "open":
+                log.info(
+                    "CONNECTION_UPDATE salão %s ainda %s — sem connect forçado (protege sessão)",
+                    salao_id, st or "?",
+                )
                 return
             token = tenancy.definir_salao(int(salao_id))
             try:
@@ -374,6 +401,7 @@ def tratar_mensagem(payload: dict) -> None:
                 log.exception("garantir_disparos_seguros no CONNECTION_UPDATE salão %s", salao_id)
             finally:
                 tenancy.limpar_salao(token)
+            evo.limpar_connecting(instance)
             try:
                 sync = operacao.sincronizar_wa_conectado(instance, salao_id=int(salao_id))
                 if sync.get("trocou"):
@@ -384,10 +412,13 @@ def tratar_mensagem(payload: dict) -> None:
             except Exception:  # noqa: BLE001
                 log.exception("sincronizar_wa_conectado salão %s", salao_id)
             try:
-                info = operacao.ciclo_salao({"id": salao_id})
-                log.info("Pós-conexão salão %s: %s", salao_id, info)
+                n = operacao.drenar_fila(int(salao_id), instance)
+                log.info(
+                    "Pós-conexão salão %s: estado=open enviados=%s pendentes=%s",
+                    salao_id, n, db.contar_fila_envio(int(salao_id)),
+                )
             except Exception:  # noqa: BLE001
-                log.exception("Falha ao recuperar conexão salão %s", salao_id)
+                log.exception("Falha ao drenar fila pós-open salão %s", salao_id)
             return
 
         if ev and ev not in ("MESSAGES_UPSERT", "MESSAGESUPSERT"):
@@ -430,7 +461,12 @@ def tratar_mensagem(payload: dict) -> None:
                 if numero and evo.eh_eco_envio(numero, texto):
                     log.debug("fromMe eco ignorado (%s): %s", numero, texto[:60])
                     return
-                # Dono respondeu no chat do cliente → pausa a IA nesse número
+                # Conversa particular (Sem chat): dono falando com amiga/família.
+                # Não pausa ninguém e não entra no pipeline — não pode afetar clientes.
+                if numero and db.eh_sem_bot(numero):
+                    log.debug("fromMe particular ignorado (%s)", numero)
+                    return
+                # Dono respondeu no chat do cliente → pausa a IA SÓ nesse número
                 if numero and not _eh_dono(numero):
                     try:
                         from barbearia import autonomia
@@ -454,7 +490,12 @@ def tratar_mensagem(payload: dict) -> None:
                 return
 
             if not numero:
-                log.debug("Ignorada (sem telefone): %s", remote)
+                # LID sem remoteJidAlt / telefone — precisa aparecer no log
+                log.warning(
+                    "Mensagem ignorada sem telefone (salão %s instance=%s remote=%s alt=%s)",
+                    salao_id, instance, remote,
+                    key.get("remoteJidAlt") or data.get("remoteJidAlt") or "",
+                )
                 return
 
             log.info("Mensagem de %s (salão %s): %s", numero, salao_id, texto[:80])

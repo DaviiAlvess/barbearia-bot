@@ -42,8 +42,10 @@ WEBHOOK_EVENTS = [
 # Bot e painel são containers separados — grava em /app/dados (volume compartilhado).
 _QR_TTL_SEG = 20
 _CONNECTING_TRAVADO_SEG = 8 * 60  # connecting sem QR usable → reset
+_WEBHOOK_THROTTLE_SEG = 45  # evita storm de webhook/set em flap do celular
 _qr_cache: dict[str, dict[str, Any]] = {}
 _connecting_desde: dict[str, float] = {}
+_webhook_ok_em: dict[str, float] = {}
 
 
 def _qr_dir() -> str:
@@ -257,7 +259,70 @@ def configurar_webhook(instance: str | None = None) -> None:
                 r.status_code, r2.status_code, r.text[:120], r2.text[:120],
             )
             return
+    _webhook_ok_em[nome] = time.time()
     log.info("Webhook da instância %s → %s", nome, url)
+
+
+def webhook_ativo(instance: str | None = None) -> bool:
+    """True se o webhook da instância aponta para o bot com MESSAGES_UPSERT."""
+    url = url_webhook()
+    if not url:
+        return False
+    nome = _inst(instance)
+    try:
+        r = _req("GET", f"/webhook/find/{nome}", timeout=12)
+    except requests.RequestException as exc:
+        log.warning("webhook/find %s: %s", nome, exc)
+        return False
+    if r.status_code >= 300 or not (r.text or "").strip() or (r.text or "").strip() == "null":
+        return False
+    try:
+        data = r.json() or {}
+    except ValueError:
+        return False
+    wh = data.get("webhook") if isinstance(data.get("webhook"), dict) else data
+    if not isinstance(wh, dict):
+        return False
+    if wh.get("enabled") is False:
+        return False
+    atual = str(wh.get("url") or "").rstrip("/")
+    esperado = url.rstrip("/")
+    if not atual or atual.split("?")[0] != esperado.split("?")[0]:
+        return False
+    events = wh.get("events") or []
+    if isinstance(events, list) and events:
+        nomes = {str(e).upper().replace(".", "_") for e in events}
+        if "MESSAGES_UPSERT" not in nomes and "MESSAGESUPSERT" not in nomes:
+            return False
+    return True
+
+
+def garantir_webhook(
+    instance: str | None = None,
+    *,
+    forcar: bool = False,
+    min_intervalo_seg: float | None = None,
+) -> bool:
+    """Regrava webhook só se faltar/errada. Em flap do celular, evita storm de /set.
+
+    Retorna True se o webhook está (ou ficou) ok.
+    """
+    nome = _inst(instance)
+    agora = time.time()
+    limite = float(
+        min_intervalo_seg if min_intervalo_seg is not None else _WEBHOOK_THROTTLE_SEG
+    )
+    ultimo = float(_webhook_ok_em.get(nome) or 0)
+    if not forcar and ultimo and (agora - ultimo) < limite:
+        return True
+    if not forcar and webhook_ativo(nome):
+        _webhook_ok_em[nome] = agora
+        return True
+    configurar_webhook(nome)
+    ok = webhook_ativo(nome) or bool(_webhook_ok_em.get(nome))
+    if ok:
+        _webhook_ok_em[nome] = time.time()
+    return ok
 
 
 def garantir_instancia(instance: str | None = None) -> None:
