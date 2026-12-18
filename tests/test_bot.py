@@ -326,6 +326,10 @@ def test_conversa_com_ferramentas_e_memoria():
     ia = FakeIA([
         ("ver_horarios_livres", {"data": SABADO, "servico": "Corte", "barbeiro": "Rafael"}),
         "Sábado com o Rafael tenho 08:00, 08:30 e 09:00.\n\nQual fica melhor pra você?",
+        # a IA tenta marcar assim que o cliente escolhe a hora: o sistema recusa e ela tem que perguntar
+        ("agendar", {"nome_cliente": "Marcos", "data": SABADO, "hora": "09:00",
+                     "servico": "Corte", "barbeiro": "Rafael"}),
+        "Tenho Corte sábado às 09:00 com o Rafael, R$ 35,00.\n\nPosso marcar no seu nome, Marcos?",
         ("agendar", {"nome_cliente": "Marcos", "data": SABADO, "hora": "09:00",
                      "servico": "Corte", "barbeiro": "Rafael"}),
         "Fechado, Marcos! Sábado 21/11 às 09:00 com o Rafael. R$ 35,00.",
@@ -340,7 +344,11 @@ def test_conversa_com_ferramentas_e_memoria():
     assert "início da conversa" in ia.chamadas[0][0]
 
     b2 = bot.responder(TEL, "9h, meu nome é Marcos")
-    assert "Fechado" in b2[0]
+    assert "Posso marcar" in b2[-1] and "Fechado" not in b2[0]
+    assert not agenda.agendamentos_futuros(TEL)  # escolher a hora ainda não marca
+
+    b3 = bot.responder(TEL, "Pode!")
+    assert "Fechado" in b3[0]
     assert agenda.agendamentos_futuros(TEL)[0]["hora"] == "09:00"
     assert db.obter_cliente(TEL)["nome"] == "Marcos"
     assert "NÃO cumprimente" in ia.chamadas[2][0]  # não repete o "oi"

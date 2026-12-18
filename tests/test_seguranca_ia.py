@@ -1213,3 +1213,47 @@ def test_whatsapp_conectar_com_codigo_sem_qr(monkeypatch):
     assert pedidos == ["5575991234567"]
     pg = c.get("/whatsapp?codigo=ABCD1234").text
     assert "ABCD-1234" in pg and "Conectar com número de telefone" in pg
+
+
+# ---- confirmação do horário antes de marcar ----
+def _tentar_marcar(tel, mensagem, ultima_bot, hora="14:00"):
+    from barbearia import ferramentas
+    ferramentas.iniciar_turno(tel, mensagem, ultima_bot)
+    try:
+        return ferramentas.executar("agendar", {"nome_cliente": "Marcos", "data": SABADO, "hora": hora,
+                                                "servico": "Corte", "barbeiro": "Rafael"}, tel)
+    finally:
+        ferramentas.encerrar_turno(tel)
+
+
+def test_escolher_o_horario_nao_marca_ainda():
+    tel = "5575999440001"
+    r = _tentar_marcar(tel, "14h, corte, sou o Marcos", "Sábado com o Rafael tenho 14:00, 14:30 ou 15:30. Qual fica melhor?")
+    assert r.get("aguardando_confirmacao") and "Posso marcar" in r["erro"]
+    assert not agenda.agendamentos_futuros(tel)
+
+
+def test_marca_so_depois_do_sim_a_proposta():
+    tel = "5575999440002"
+    r = _tentar_marcar(tel, "Pode!", "Tenho Corte sábado às 14:00 com o Rafael, R$ 40,00. Posso marcar no seu nome, Marcos?")
+    assert not r.get("aguardando_confirmacao"), r
+    assert agenda.agendamentos_futuros(tel)
+
+
+def test_sim_para_outro_horario_nao_vale():
+    tel = "5575999440003"
+    r = _tentar_marcar(tel, "sim", "Tenho Corte sábado às 14:30 com o Rafael. Posso marcar?", hora="14:00")
+    assert r.get("aguardando_confirmacao")
+    r = _tentar_marcar(tel, "sim", "Tenho 14:00, 14:30 ou 15:30. Qual prefere?")
+    assert r.get("aguardando_confirmacao")
+    assert not agenda.agendamentos_futuros(tel)
+
+
+def test_resposta_que_muda_o_horario_nao_confirma():
+    from barbearia import ferramentas
+    assert ferramentas.e_confirmacao_horario("sim pode marcar", "14:00")
+    assert ferramentas.e_confirmacao_horario("pode ser às 14:00", "14:00")
+    assert not ferramentas.e_confirmacao_horario("sim, mas às 15h", "14:00")
+    assert not ferramentas.e_confirmacao_horario("não, outro dia", "14:00")
+    assert not ferramentas.e_confirmacao_horario("quero 15h", "14:00")
+    assert not ferramentas.e_confirmacao_horario("pode?", "14:00")

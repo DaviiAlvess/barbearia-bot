@@ -157,6 +157,11 @@ def test_ia_que_mente_que_marcou_e_corrigida():
         ("agendar", {"nome_cliente": "Davi", "data": SABADO, "hora": "10:00", "servico": "Corte"}),
         "Fechado! Corte sábado às 10:00 com o Rafael.",
     ])
+    import time
+    db.salvar_conversa(TEL, [
+        {"role": "user", "parts": [{"text": "quero corte sábado às 10h"}]},
+        {"role": "model", "parts": [{"text": "Tenho Corte sábado às 10:00 com o Rafael. Posso marcar no seu nome, Davi?"}]},
+    ], time.time())
     baloes = Atendente(ia).responder(TEL, "sim, pode marcar")
     assert "Fechado" in " ".join(baloes)
     assert len(agenda.agendamentos_futuros(TEL)) == 1

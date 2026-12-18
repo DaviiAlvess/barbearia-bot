@@ -160,7 +160,7 @@ def _fechar_marcacao(telefone: str, nome: str, rasc: dict, s: str) -> str:
         r = ferramentas.executar("remarcar_agendamento", {
             "id": rasc["remarcar_id"], "nova_data": rasc["data"], "nova_hora": rasc["hora"],
             "barbeiro": rasc.get("barbeiro_vaga"),
-        }, telefone)
+        }, telefone, confirmado=True)
         if r.get("ok"):
             limpar_rascunho(telefone)
             novo = r["novo"]
@@ -172,7 +172,7 @@ def _fechar_marcacao(telefone: str, nome: str, rasc: dict, s: str) -> str:
     r = ferramentas.executar("agendar", {
         "nome_cliente": nome, "data": rasc["data"], "hora": rasc["hora"],
         "servico": rasc["servico"], "barbeiro": rasc.get("barbeiro_vaga"),
-    }, telefone)
+    }, telefone, confirmado=True)
     if r.get("ok"):
         limpar_rascunho(telefone)
         end = (db.endereco() or "").strip()

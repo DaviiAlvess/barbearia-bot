@@ -68,7 +68,8 @@ DECLARACOES = [
         "name": "agendar",
         "description": "Marca o horário. Só chame DEPOIS de: (1) ter o nome, (2) serviço da tabela, "
                        "(3) data via resolver_data, (4) horários via ver_horarios_livres, "
-                       "(5) cliente confirmou com 'sim'. A data deve ser AAAA-MM-DD.",
+                       "(5) você PERGUNTOU 'Posso marcar?' repetindo serviço, dia, hora e barbeiro e o cliente "
+                       "respondeu que sim. Sem esse sim o sistema recusa. A data deve ser AAAA-MM-DD.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -382,6 +383,62 @@ def _falta_confirmar(nome: str, telefone: str) -> dict | None:
     }
 
 
+# ---------- confirmação do horário antes de marcar ----------
+# Marcar/remarcar só roda se o bot acabou de PROPOR aquele horário (uma única hora na pergunta)
+# e o cliente respondeu que sim. Escolher a hora ("14h") ainda não é confirmar: o bot tem que
+# repetir o pacote e perguntar "posso marcar?". Vale mesmo se a IA ignorar o prompt.
+_ACOES_HORARIO = {"agendar", "remarcar_agendamento"}
+_RX_HORA = re.compile(r"\b([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)?)\b", re.IGNORECASE)
+_AFIRMA_MARCAR = {
+    "sim", "s", "pode", "isso", "ok", "okay", "claro", "confirmo", "confirma", "confirmado", "fechado",
+    "fechou", "beleza", "blz", "bora", "show", "perfeito", "combinado", "marca", "marque", "marcar",
+    "certo", "uhum", "aham", "positivo", "quero", "vamos", "manda", "fecha", "fecho", "isso mesmo",
+}
+_RECUSA_MARCAR = re.compile(r"\bnao\b|\boutro\b|\boutra\b|\bmudar\b|\btrocar\b|\bdepois\b|\bmas\b|\bsera\b")
+
+
+def _horas_em(texto: str) -> set[str]:
+    return {f"{int(h):02d}:{(m or m2 or '00')}" for h, m, m2 in _RX_HORA.findall(texto or "")}
+
+
+def e_confirmacao_horario(texto: str, hora: str) -> bool:
+    """'sim', 'pode', 'sim pode marcar', 'pode ser às 14:00'. Não vale 'quero 15h', 'não' nem pergunta."""
+    t = " ".join(_norm(texto).split())
+    if not t or "?" in (texto or "") or _RECUSA_MARCAR.search(t):
+        return False
+    horas = _horas_em(texto)
+    if horas and horas != {hora}:
+        return False
+    palavras = [p for p in t.split() if not _RX_HORA.fullmatch(p)]
+    return 0 < len(palavras) <= 7 and palavras[0] in _AFIRMA_MARCAR
+
+
+def _hora_do_pedido(args: dict) -> str:
+    bruta = str(args.get("hora") or args.get("nova_hora") or "")
+    achadas = _horas_em(bruta) or ({bruta.strip()} if re.fullmatch(r"\d{2}:\d{2}", bruta.strip()) else set())
+    return next(iter(achadas)) if len(achadas) == 1 else ""
+
+
+def _falta_confirmar_horario(nome: str, args: dict, telefone: str) -> dict | None:
+    """None = pode marcar. Fora de um atendimento (painel/testes/dono) não bloqueia."""
+    if nome not in _ACOES_HORARIO or telefone not in _turno:
+        return None
+    mensagem, ultima = _turno[telefone]
+    hora = _hora_do_pedido(args if isinstance(args, dict) else {})
+    propos = bool(ultima) and "?" in ultima and bool(hora) and _horas_em(ultima) == {hora}
+    if propos and e_confirmacao_horario(mensagem, hora):
+        return None
+    return {
+        "ok": False,
+        "erro": "NÃO marcado: o cliente ainda não confirmou ESTE horário. Agora, neste turno, "
+                "pergunte uma vez, citando serviço, dia, hora (24h) e barbeiro, e o valor se souber: "
+                "'Tenho Corte + Barba sábado às 14:00 com o Rafael, R$ 55,00. Posso marcar no seu nome?'. "
+                "NÃO diga 'fechado', 'marcado' nem 'agendado' e só chame a ferramenta de novo depois "
+                "que o cliente responder que sim.",
+        "aguardando_confirmacao": True,
+    }
+
+
 def _sanear_cliente(nome, observacoes):
     """Nome e observações entram no prompt nas próximas conversas: só texto curto e inofensivo."""
     import re as _re
@@ -409,8 +466,11 @@ _AVISO_NOME_DA_CASA = (
 )
 
 
-def executar(nome, args, telefone, enviar=None):
+def executar(nome, args, telefone, enviar=None, confirmado=False):
+    """confirmado=True: quem chama já conferiu o "sim" do cliente (fluxo de respostas prontas)."""
     barrado = _falta_confirmar(nome, telefone)
+    if not barrado and not confirmado:
+        barrado = _falta_confirmar_horario(nome, args, telefone)
     if barrado:
         return barrado
     """Roda a ferramenta e devolve um dict (que volta para a IA).
